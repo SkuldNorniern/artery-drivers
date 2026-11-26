@@ -8,3 +8,4 @@ Cargo.lock.bak
 /dist/
 /build/
 .DS_Store
+/drivercat/target

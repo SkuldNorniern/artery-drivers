@@ -1,0 +1,36 @@
+[package]
+name = "drivercat"
+version = "0.0.1"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[workspace]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+absolute_paths = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "drivercat"
+path = "src/main.rs"
+
+[dependencies]
+serum-feed = { path = "../../serum/serum-feed" }
+serum-package = { path = "../../serum/serum-package" }
+
+[dev-dependencies]
+artery-update = { path = "../../Artery/artery-update" }
+
+[lints]
+workspace = true

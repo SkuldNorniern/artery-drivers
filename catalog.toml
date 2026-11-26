@@ -1,0 +1,45 @@
+[[driver]]
+name = "e1000d"
+path = "net/e1000d"
+version = "0.0.1"
+class = "net"
+arch = ["x86_64"]
+interface = "nicport"
+interface_version = 1
+match = ["pci:8086:100e"]
+grants = ["console", "pci-function", "service-control"]
+firmware = []
+
+[[driver]]
+name = "vmxnet3d"
+path = "net/vmxnet3d"
+version = "0.0.1"
+class = "net"
+arch = ["x86_64"]
+interface = "nicport"
+interface_version = 1
+match = ["pci:15ad:07b0"]
+grants = ["console", "pci-function", "service-control"]
+firmware = []
+
+[[driver]]
+name = "pvscsid"
+path = "storage/pvscsid"
+version = "0.0.1"
+class = "storage"
+arch = ["x86_64"]
+interface = "blockport"
+match = ["pci:15ad:07c0"]
+grants = ["console", "pci-function", "service-control"]
+firmware = []
+
+[[driver]]
+name = "virtioblkd"
+path = "storage/virtioblkd"
+version = "0.0.1"
+class = "storage"
+arch = ["x86_64"]
+interface = "blockport"
+match = ["pci:1af4:1001"]
+grants = ["console", "pci-function", "service-control"]
+firmware = []
