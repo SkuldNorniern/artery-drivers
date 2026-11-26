@@ -104,6 +104,7 @@ version = "0.0.1"
 dependencies = [
  "artery-abi",
  "artery-program",
+ "artery-syscall",
  "controlport",
 ]
 
