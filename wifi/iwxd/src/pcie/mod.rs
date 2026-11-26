@@ -38,6 +38,30 @@ pub enum Error {
     Firmware(firmware::Error),
 }
 
+impl Error {
+    pub const fn reason(&self) -> &'static [u8] {
+        match self {
+            Self::NoDevice => b"registers read all ones",
+            Self::WrongDevice(_) => b"hardware revision is not AX210",
+            Self::NotReady => b"card did not hand over ownership",
+            Self::ClockStuck => b"mac clock did not stabilise",
+            Self::BusMaster => b"bus mastering was refused",
+            Self::NoInterrupt => b"no message interrupt enabled",
+            Self::Dma(_) => b"dma memory was refused",
+            Self::Rx(_) => b"receive ring held a bad descriptor",
+            Self::Fault => b"device raised an error interrupt",
+            Self::Timeout => b"no answer from firmware",
+            Self::AliveRefused(_) => b"firmware reported failure",
+            Self::AliveShape(_) => b"alive notification has an unknown size",
+            Self::PnvmShape => b"pnvm image shape is not supported",
+            Self::Firmware(_) => b"firmware image invalid",
+            Self::QueueFull => b"command queue is full",
+            Self::TooLarge => b"command payload is too large",
+            Self::Mismatch(_) => b"response matches no command",
+        }
+    }
+}
+
 impl From<dma::Error> for Error {
     fn from(error: dma::Error) -> Self {
         Self::Dma(error)

@@ -14,6 +14,8 @@ artery-panic = { path = "../Artery/artery-panic" }
 artery-program = { path = "../Artery/artery-program" }
 artery-syscall = { path = "../Artery/artery-syscall" }
 blockport = { path = "../Artery/blockport" }
+controlport = { path = "../Artery/controlport" }
+firmwareport = { path = "../Artery/firmwareport", features = ["channel"] }
 nicport = { path = "../Artery/nicport" }
 
 [workspace.lints.rust]

@@ -19,6 +19,8 @@ artery-abi.workspace = true
 artery-panic.workspace = true
 artery-program.workspace = true
 artery-syscall.workspace = true
+controlport.workspace = true
+firmwareport.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true
