@@ -28,12 +28,24 @@ impl Scratch {
     }
 
     fn driver(&self, folder: &str, class: &str, grants: &str, id: &str) {
+        self.with_role(folder, class, grants, id, "ethernet", "ethernet");
+    }
+
+    fn with_role(
+        &self,
+        folder: &str,
+        class: &str,
+        grants: &str,
+        id: &str,
+        declared: &str,
+        manifest: &str,
+    ) {
         let dir = self.0.join(folder).join("nicd");
         fs::create_dir_all(dir.join("manifests")).unwrap();
         fs::write(
             dir.join("driver.toml"),
             format!(
-                "name = \"nicd\"\nclass = \"{class}\"\narch = [\"x86_64\"]\ninterface = \"nicport\"\nmatch = [\"pci:{id}\"]\ngrants = [{grants}]\nfirmware = []\n"
+                "name = \"nicd\"\nclass = \"{class}\"\nrole = \"{declared}\"\narch = [\"x86_64\"]\ninterface = \"nicport\"\nmatch = [\"pci:{id}\"]\ngrants = [{grants}]\nfirmware = []\n"
             ),
         )
         .unwrap();
@@ -44,7 +56,7 @@ impl Scratch {
         .unwrap();
         fs::write(
             dir.join("manifests/nicd.manifest"),
-            "required console console write\nrequired pci-function pci-function read,write pci=8086:100e\n",
+            format!("role {manifest}\nrequired console console write\nrequired pci-function pci-function read,write pci=8086:100e\n"),
         )
         .unwrap();
         fs::write(self.0.join("Cargo.toml"), "members = [\"net/*\"]\n").unwrap();
@@ -131,6 +143,30 @@ fn match_id_differing_from_the_manifest_selector_is_reported() {
             .problems()
             .iter()
             .any(|p| p.contains("pci selectors"))
+    );
+}
+
+#[test]
+fn a_role_the_abi_does_not_define_is_reported() {
+    let scratch = Scratch::new("unknown-role");
+    scratch.with_role("net", "net", GRANTS, "8086:100e", "radio", "radio");
+    assert!(
+        scratch
+            .problems()
+            .iter()
+            .any(|p| p.contains("unknown role radio"))
+    );
+}
+
+#[test]
+fn a_role_differing_from_the_manifest_is_reported() {
+    let scratch = Scratch::new("role-differs");
+    scratch.with_role("net", "net", GRANTS, "8086:100e", "ethernet", "wifi");
+    assert!(
+        scratch
+            .problems()
+            .iter()
+            .any(|p| p.contains("differs from manifest role"))
     );
 }
 

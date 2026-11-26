@@ -26,6 +26,7 @@ name = "drivercat"
 path = "src/main.rs"
 
 [dependencies]
+artery-abi = { path = "../../Artery/artery-abi" }
 serum-feed = { path = "../../serum/serum-feed" }
 serum-package = { path = "../../serum/serum-package" }
 

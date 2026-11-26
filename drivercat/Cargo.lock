@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "artery-abi"
+version = "0.0.1"
+
+[[package]]
 name = "artery-boot"
 version = "0.0.1"
 dependencies = [
@@ -94,6 +98,7 @@ dependencies = [
 name = "drivercat"
 version = "0.0.1"
 dependencies = [
+ "artery-abi",
  "artery-update",
  "serum-feed",
  "serum-package",

@@ -20,7 +20,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 - `storage/pvscsid`: VMware PVSCSI, storage
 - `wifi/iwxd`: Intel AX210 Wi-Fi, wifi
 
-`catalog.toml` lists every driver with its match ids, class, interface, grants, firmware and arch. it is generated, see drivercat below.
+`catalog.toml` lists every driver with its match ids, class, role, interface, grants, firmware and arch. it is generated, see drivercat below.
 
 ## layout
 
@@ -48,6 +48,7 @@ the manifest is the format Artery already uses. the kernel enforces it, nothing 
 ```
 name = "e1000d"
 class = "net"
+role = "ethernet"
 arch = ["x86_64"]
 interface = "nicport"
 interface_version = 1
@@ -57,6 +58,7 @@ firmware = []
 ```
 
 - `class`: net, storage, input, wifi, audio, display or platform. same as the folder
+- `role`: what the system starts around the driver, wifi, ethernet, storage, input, audio, display or other. the manifest says it too, with a `role ethernet` line, and `drivercat check` fails when the two differ or the word is not one of these. at boot a `wifi` driver listed in the system image gets `wland` and `netd` wired to it and the shell gets the Wi-Fi session, an `ethernet` driver gets `netd` wired to it, and the other roles start on their own
 - `arch`: arches the driver is built and packaged for
 - `interface`: the port library the driver speaks, nicport or blockport
 - `interface_version`: the version that port reports. leave it out if the port has none
@@ -69,7 +71,7 @@ firmware = []
 host tool in `drivercat/`, its own workspace so the artery build of the drivers does not pick it up.
 
 ```
-drivercat <repo> check      folder equals class, grants and match equal the manifest, catalog.toml is current
+drivercat <repo> check      folder equals class, role is defined and equals the manifest's, grants and match equal the manifest, catalog.toml is current
 drivercat <repo> catalog    write catalog.toml
 drivercat <repo> index <binaries> <archives> <index> <url-base> <abi>
 ```
