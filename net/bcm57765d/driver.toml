@@ -1,0 +1,8 @@
+name = "bcm57765d"
+class = "net"
+arch = ["x86_64"]
+interface = "nicport"
+interface_version = 1
+match = ["pci:14e4:16b4"]
+grants = ["console", "pci-function", "service-control"]
+firmware = []
