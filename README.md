@@ -13,6 +13,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 
 ## drivers
 
+- `net/bcm57765d`: Broadcom BCM57765 gigabit, network
 - `net/e1000d`: Intel 82540EM, network
 - `net/vmxnet3d`: VMware vmxnet3, network
 - `storage/virtioblkd`: virtio block, storage

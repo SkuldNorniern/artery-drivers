@@ -1,0 +1,28 @@
+[package]
+name = "bcm57765d"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "bcm57765d"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+artery-abi.workspace = true
+artery-panic.workspace = true
+artery-program.workspace = true
+artery-syscall.workspace = true
+nicport.workspace = true
+
+[build-dependencies]
+artery-pack.workspace = true
+
+[lints]
+workspace = true
