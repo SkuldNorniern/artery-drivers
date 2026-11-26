@@ -1,4 +1,5 @@
 pub mod boot;
+pub mod command;
 pub mod context;
 pub mod device;
 pub mod dma;
@@ -31,6 +32,9 @@ pub enum Error {
     AliveRefused(u16),
     AliveShape(usize),
     PnvmShape,
+    QueueFull,
+    TooLarge,
+    Mismatch(u16),
     Firmware(firmware::Error),
 }
 
@@ -54,3 +58,6 @@ impl From<rx::Error> for Error {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod command_tests;

@@ -154,6 +154,13 @@ impl Fake {
         self.schedule(100, Event::Deliver(frames));
     }
 
+    pub fn wait_for_event(&mut self) {
+        let next = self.events.iter().map(|(at, _)| *at).min();
+        if let Some(at) = next {
+            self.advance_to(at);
+        }
+    }
+
     pub fn fault_after(&mut self, micros: u64) {
         self.schedule(micros, Event::Fault);
     }

@@ -87,6 +87,18 @@ pub fn parse_alive(payload: &[u8]) -> Result<Alive, Error> {
     })
 }
 
+pub fn pump(hw: &mut impl Hardware, interrupts: &Interrupts, deadline: u64) -> Result<(), Error> {
+    let now = hw.now_us();
+    if now >= deadline {
+        return Err(Error::Timeout);
+    }
+    let slice = (deadline - now).min(u64::from(SLICE_US)) as u32;
+    if hw.wait_interrupt(slice) && interrupts.take(hw).error {
+        return Err(Error::Fault);
+    }
+    Ok(())
+}
+
 pub fn wait_for(
     hw: &mut impl Hardware,
     interrupts: &Interrupts,
@@ -101,14 +113,7 @@ pub fn wait_for(
                 return Ok(packet);
             }
         }
-        let now = hw.now_us();
-        if now >= deadline {
-            return Err(Error::Timeout);
-        }
-        let slice = (deadline - now).min(u64::from(SLICE_US)) as u32;
-        if hw.wait_interrupt(slice) && interrupts.take(hw).error {
-            return Err(Error::Fault);
-        }
+        pump(hw, interrupts, deadline)?;
     }
 }
 
