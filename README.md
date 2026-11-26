@@ -2,7 +2,7 @@
 
 Drivers for Artery that run in ring 3, outside the kernel.
 
-network, storage, input and audio live here. VM devices too (vmxnet3, pvscsi, virtio).
+network, storage, input, wifi and audio live here. VM devices too (vmxnet3, pvscsi, virtio).
 display and GPU drivers are in artery-graphics.
 
 each driver is one package with a `driver.toml` that says which devices it matches,
@@ -13,31 +13,40 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 
 ## drivers
 
-- `e1000d`: Intel 82540EM, network
-- `vmxnet3d`: VMware vmxnet3, network
-- `virtioblkd`: virtio block, storage
-- `pvscsid`: VMware PVSCSI, storage
+- `net/e1000d`: Intel 82540EM, network
+- `net/vmxnet3d`: VMware vmxnet3, network
+- `storage/virtioblkd`: virtio block, storage
+- `storage/pvscsid`: VMware PVSCSI, storage
+
+`catalog.toml` lists every driver with its match ids, class, interface, grants, firmware and arch. it is generated, see drivercat below.
 
 ## layout
 
-flat workspace, one package per driver. the package name is the binary name.
+one workspace, one package per driver, drivers grouped in a folder per class. the package name is the binary name.
+this is the one place the Artery repos are not flat, so a driver is easy to find as the list grows.
 
 ```
-e1000d/
+net/e1000d/
   Cargo.toml
   driver.toml
   build.rs
   manifests/e1000d.manifest
   src/
+storage/pvscsid/
+net/ storage/ input/ wifi/ audio/ display/ platform/
+drivercat/
+catalog.toml
 ```
 
+the folder is the driver's `class`. a test fails if they differ. add a folder to `members` in the root `Cargo.toml` when its first driver lands.
 the manifest is the format Artery already uses. the kernel enforces it, nothing else does.
 
 ## driver.toml
 
 ```
 name = "e1000d"
-class = "network"
+class = "net"
+arch = ["x86_64"]
 interface = "nicport"
 interface_version = 1
 match = ["pci:8086:100e"]
@@ -45,14 +54,27 @@ grants = ["console", "pci-function", "service-control"]
 firmware = []
 ```
 
-- `class`: network, storage, input or audio
+- `class`: net, storage, input, wifi, audio, display or platform. same as the folder
+- `arch`: arches the driver is built and packaged for
 - `interface`: the port library the driver speaks, nicport or blockport
 - `interface_version`: the version that port reports. leave it out if the port has none
 - `match`: device ids, `pci:vendor:device`
 - `grants`: names of the manifest entries the driver needs
 - `firmware`: serum packages it needs. empty if none
 
-nothing reads this file yet. keep `match` and `grants` in step with the manifest by hand.
+## drivercat
+
+host tool in `drivercat/`, its own workspace so the artery build of the drivers does not pick it up.
+
+```
+drivercat <repo> check      folder equals class, grants and match equal the manifest, catalog.toml is current
+drivercat <repo> catalog    write catalog.toml
+drivercat <repo> index <binaries> <archives> <index> <url-base> <abi>
+```
+
+`check` is also a test, so `cargo test` in `drivercat/` catches a driver that was moved, renamed or got out of step with its manifest.
+`index` packs the built binaries (`<binaries>/<arch>/<name>`) into serum archives and writes a signed index with serum-feed. it signs with the serum test keys, so what it writes is for tests only. artery-index keeps one such sample.
+drivercat needs `../serum` and `../Artery` checked out next to this repo.
 
 ## building
 
@@ -63,8 +85,8 @@ Artery/
 artery-drivers/
 ```
 
-Artery's `isobuild.sh` finds `../artery-drivers` and packs every driver into the image.
-run `cargo fmt`, `clippy` and `test` here as usual, they work on the host.
+Artery's `isobuild.sh` finds `../artery-drivers` and packs every driver in the workspace into the image.
+run `cargo fmt`, `clippy` and `test` here as usual, they work on the host. run them in `drivercat/` too.
 
 ## releases
 
