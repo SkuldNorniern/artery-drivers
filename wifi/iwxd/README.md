@@ -71,8 +71,9 @@ packages `ty-a0-gf-a0-ucode` and `ty-a0-gf-a0-pnvm`, version `77`, installed thr
    77)` and `(ty-a0-gf-a0, pnvm, 77)`, length and hash as expected.
 2. Check the kernel's IOMMU report. Without an enforcing IOMMU the card's firmware can reach
    host memory and `iwxd` is a crash domain only.
-3. Start `iwxd` and read the console. It starts at boot when `/bin/iwxd` is in the system image's
-   driver list and a `8086:2725` function is present. By hand:
+3. Start `iwxd` and read the console. On a desktop boot it starts when `/bin/iwxd` is in the system
+   image's driver list and a `8086:2725` function is present, and its `role wifi` gets `netd` and
+   `wland` wired to it and the shell its Wi-Fi panel. To run it alone, by hand:
    `supervise --no-client /bin/iwxd,connect=firmwared /bin/firmwared` and `svc wait iwxd 10000`.
    The driver is first on the line because the sealed PCI function is bound to the first image. A failure prints `iwxd: <stage>: <reason>`. Work through the
    stages below, stopping at the first one that fails.
