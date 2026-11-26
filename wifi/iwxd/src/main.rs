@@ -3,9 +3,9 @@
 
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::pci::CAPABILITY_PCI_FUNCTION;
-use artery_panic as _;
 use artery_program::line::{Part, write};
 use artery_program::{exit, kernel, require};
+use iwxd as _;
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text._start")]
