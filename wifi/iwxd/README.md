@@ -65,13 +65,16 @@ Needs a machine with an AX210 that Artery owns, either the Razer or a host that 
 through with vfio-pci. Remove the card from the host driver first. For passthrough, add
 `-device vfio-pci,host=<bus:dev.fn>` to the QEMU command line. Firmware needs the signed
 packages `ty-a0-gf-a0-ucode` and `ty-a0-gf-a0-pnvm`, version `77`, installed through serum, and
-`firmwared` supervised with a service connector in slot 1 for `iwxd`.
+`firmwared` on the same `supervise` line, reached through `iwxd`'s declared connector.
 
 1. Check that `firmwared` returns both blobs: `fwprobe`-style request for `(ty-a0-gf-a0, ucode,
    77)` and `(ty-a0-gf-a0, pnvm, 77)`, length and hash as expected.
 2. Check the kernel's IOMMU report. Without an enforcing IOMMU the card's firmware can reach
    host memory and `iwxd` is a crash domain only.
-3. Start `iwxd` and read the console. A failure prints `iwxd: <stage>: <reason>`. Work through the
+3. Start `iwxd` and read the console. It starts at boot when `/bin/iwxd` is in the system image's
+   driver list and a `8086:2725` function is present. By hand:
+   `supervise --no-client /bin/iwxd,connect=firmwared /bin/firmwared` and `svc wait iwxd 10000`.
+   The driver is first on the line because the sealed PCI function is bound to the first image. A failure prints `iwxd: <stage>: <reason>`. Work through the
    stages below, stopping at the first one that fails.
 4. Registers: `registers read all ones` means BAR0 did not map or the card is in D3. Read config
    space and the BAR from the kernel before touching the driver. `hardware revision is not AX210`
