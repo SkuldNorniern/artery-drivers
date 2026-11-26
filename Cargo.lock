@@ -135,6 +135,7 @@ dependencies = [
  "controlport",
  "firmwareport",
  "ieee80211",
+ "nicport",
  "wifiport",
  "wifisim",
  "wland",
