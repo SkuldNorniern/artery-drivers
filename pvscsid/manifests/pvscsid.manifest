@@ -1,0 +1,3 @@
+required console console write
+required pci-function pci-function read,write pci=15ad:07c0
+required service-control channel/endpoint read,write,wait
