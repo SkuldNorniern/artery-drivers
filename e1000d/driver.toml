@@ -1,0 +1,7 @@
+name = "e1000d"
+class = "network"
+interface = "nicport"
+interface_version = 1
+match = ["pci:8086:100e"]
+grants = ["console", "pci-function", "service-control"]
+firmware = []

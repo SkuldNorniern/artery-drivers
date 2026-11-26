@@ -1,0 +1,33 @@
+[workspace]
+members = ["e1000d"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "MPL-2.0"
+
+[workspace.dependencies]
+artery-abi = { path = "../Artery/artery-abi" }
+artery-pack = { path = "../Artery/artery-pack" }
+artery-panic = { path = "../Artery/artery-panic" }
+artery-program = { path = "../Artery/artery-program" }
+artery-syscall = { path = "../Artery/artery-syscall" }
+nicport = { path = "../Artery/nicport" }
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("artery"))'] }
+
+[workspace.lints.clippy]
+absolute_paths = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
