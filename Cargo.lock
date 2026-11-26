@@ -62,6 +62,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bcm43d"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "controlport",
+ "firmwareport",
+ "ieee80211",
+ "wifiport",
+]
+
+[[package]]
 name = "blake3"
 version = "1.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -252,6 +267,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ieee80211"
+version = "0.0.1"
+
+[[package]]
 name = "iwxd"
 version = "0.0.1"
 dependencies = [
@@ -432,4 +451,12 @@ dependencies = [
  "artery-program",
  "artery-syscall",
  "nicport",
+]
+
+[[package]]
+name = "wifiport"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
 ]
