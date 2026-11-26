@@ -16,7 +16,9 @@ artery-syscall = { path = "../Artery/artery-syscall" }
 blockport = { path = "../Artery/blockport" }
 controlport = { path = "../Artery/controlport" }
 firmwareport = { path = "../Artery/firmwareport", features = ["channel"] }
+ieee80211 = { path = "../Artery/ieee80211" }
 nicport = { path = "../Artery/nicport" }
+wifiport = { path = "../Artery/wifiport", features = ["channel"] }
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("artery"))'] }

@@ -252,6 +252,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ieee80211"
+version = "0.0.1"
+
+[[package]]
 name = "iwxd"
 version = "0.0.1"
 dependencies = [
@@ -432,4 +436,12 @@ dependencies = [
  "artery-program",
  "artery-syscall",
  "nicport",
+]
+
+[[package]]
+name = "wifiport"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
 ]
