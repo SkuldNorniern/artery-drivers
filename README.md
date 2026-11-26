@@ -18,6 +18,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 - `storage/virtioblkd`: virtio block, storage
 - `storage/pvscsid`: VMware PVSCSI, storage
 - `wifi/iwxd`: Intel AX210 Wi-Fi, wifi
+- `wifi/bcm43d`: Broadcom BCM4331 Wi-Fi, wifi
 
 `catalog.toml` lists every driver with its match ids, class, interface, grants, firmware and arch. it is generated, see drivercat below.
 
