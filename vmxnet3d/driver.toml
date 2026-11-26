@@ -1,0 +1,7 @@
+name = "vmxnet3d"
+class = "network"
+interface = "nicport"
+interface_version = 1
+match = ["pci:15ad:07b0"]
+grants = ["console", "pci-function", "service-control"]
+firmware = []
