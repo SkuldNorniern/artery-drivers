@@ -2,23 +2,32 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use artery_abi::driver_role::driver_role_of_name;
+
 use crate::catalog::{ARCHES, CATALOG, CLASSES, Driver, load, render};
 
 pub struct Needs {
     pub names: BTreeSet<String>,
     pub devices: BTreeSet<String>,
+    pub role: Option<String>,
 }
 
 pub fn needs_of(manifest: &str) -> Needs {
     let mut needs = Needs {
         names: BTreeSet::new(),
         devices: BTreeSet::new(),
+        role: None,
     };
     for line in manifest.lines() {
         let line = line.split('#').next().unwrap_or("");
         let mut fields = line.split_whitespace();
-        if !matches!(fields.next(), Some("required" | "optional")) {
-            continue;
+        match fields.next() {
+            Some("role") => {
+                needs.role = fields.next().map(String::from);
+                continue;
+            }
+            Some("required" | "optional") => {}
+            _ => continue,
         }
         needs.names.extend(fields.next().map(String::from));
         needs.devices.extend(
@@ -49,6 +58,12 @@ fn disagreement(driver: &Driver, problems: &mut Vec<String>) {
             needs.names
         ));
     }
+    if needs.role.as_deref() != Some(driver.spec.role.as_str()) {
+        problems.push(format!(
+            "{name}: role {:?} differs from manifest role {:?}",
+            driver.spec.role, needs.role
+        ));
+    }
     if devices != needs.devices {
         problems.push(format!(
             "{name}: match {devices:?} differs from manifest pci selectors {:?}",
@@ -61,6 +76,9 @@ fn placement(driver: &Driver, members: &str, problems: &mut Vec<String>) {
     let name = &driver.name;
     if !CLASSES.contains(&driver.spec.class.as_str()) {
         problems.push(format!("{name}: unknown class {}", driver.spec.class));
+    }
+    if driver_role_of_name(&driver.spec.role).is_none() {
+        problems.push(format!("{name}: unknown role {}", driver.spec.role));
     }
     match &driver.folder {
         None => problems.push(format!("{name}: sits outside a class folder")),

@@ -1,3 +1,4 @@
+role wifi
 stack-size 65536
 required console console write
 required pci-function pci-function read,write pci=8086:2725 dma=16

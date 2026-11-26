@@ -1,5 +1,6 @@
 name = "pvscsid"
 class = "storage"
+role = "storage"
 arch = ["x86_64"]
 interface = "blockport"
 match = ["pci:15ad:07c0"]

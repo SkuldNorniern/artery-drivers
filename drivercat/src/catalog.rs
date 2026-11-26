@@ -109,11 +109,12 @@ pub fn render(drivers: &[Driver]) -> String {
     for driver in drivers {
         let spec = &driver.spec;
         out.push_str(&format!(
-            "[[driver]]\nname = \"{}\"\npath = \"{}\"\nversion = \"{}\"\nclass = \"{}\"\narch = {}\ninterface = \"{}\"\n",
+            "[[driver]]\nname = \"{}\"\npath = \"{}\"\nversion = \"{}\"\nclass = \"{}\"\nrole = \"{}\"\narch = {}\ninterface = \"{}\"\n",
             driver.name,
             driver.path(),
             driver.version,
             spec.class,
+            spec.role,
             list(&driver.arch),
             spec.interface,
         ));

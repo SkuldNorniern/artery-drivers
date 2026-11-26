@@ -1,5 +1,6 @@
 name = "iwxd"
 class = "wifi"
+role = "wifi"
 arch = ["x86_64"]
 interface = "wifiport"
 interface_version = 1

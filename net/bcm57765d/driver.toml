@@ -1,5 +1,6 @@
 name = "bcm57765d"
 class = "net"
+role = "ethernet"
 arch = ["x86_64"]
 interface = "nicport"
 interface_version = 1
