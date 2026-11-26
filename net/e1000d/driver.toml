@@ -1,5 +1,6 @@
 name = "e1000d"
 class = "net"
+arch = ["x86_64"]
 interface = "nicport"
 interface_version = 1
 match = ["pci:8086:100e"]

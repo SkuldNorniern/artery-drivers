@@ -1,5 +1,6 @@
 name = "virtioblkd"
 class = "storage"
+arch = ["x86_64"]
 interface = "blockport"
 match = ["pci:1af4:1001"]
 grants = ["console", "pci-function", "service-control"]

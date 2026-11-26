@@ -1,5 +1,6 @@
 name = "vmxnet3d"
 class = "net"
+arch = ["x86_64"]
 interface = "nicport"
 interface_version = 1
 match = ["pci:15ad:07b0"]
