@@ -1,0 +1,10 @@
+/target
+Cargo.lock.bak
+**/*.rs.bk
+*.pdb
+*.log
+*.iso
+*.img
+/dist/
+/build/
+.DS_Store
