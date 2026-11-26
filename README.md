@@ -11,6 +11,13 @@ the supervisor only hands a driver what its manifest asks for.
 
 the driver ABI and the port libraries (nicport, blockport) live in the Artery repo and are tagged by version.
 
+## drivers
+
+- `e1000d`: Intel 82540EM, network
+- `vmxnet3d`: VMware vmxnet3, network
+- `virtioblkd`: virtio block, storage
+- `pvscsid`: VMware PVSCSI, storage
+
 ## layout
 
 flat workspace, one package per driver. the package name is the binary name.
