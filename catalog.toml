@@ -45,6 +45,18 @@ grants = ["console", "pci-function", "service-control"]
 firmware = []
 
 [[driver]]
+name = "bcm43d"
+path = "wifi/bcm43d"
+version = "0.0.1"
+class = "wifi"
+arch = ["x86_64"]
+interface = "wifiport"
+interface_version = 1
+match = ["pci:14e4:4331"]
+grants = ["console", "pci-function", "service-control", "service-connector"]
+firmware = ["bcm4331-ucode@6.30.163.46", "bcm4331-initvals@6.30.163.46", "bcm4331-bsinit@6.30.163.46"]
+
+[[driver]]
 name = "iwxd"
 path = "wifi/iwxd"
 version = "0.0.1"
