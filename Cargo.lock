@@ -67,6 +67,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "iwxd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,4 @@
+required console console write
+required pci-function pci-function read,write pci=8086:2725 dma=16
+required service-control channel/endpoint read,write,wait
+required service-connector channel/endpoint read,write,wait

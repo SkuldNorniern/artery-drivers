@@ -1,5 +1,5 @@
 [workspace]
-members = ["net/*", "storage/*"]
+members = ["net/*", "storage/*", "wifi/*"]
 exclude = ["drivercat"]
 resolver = "3"
 

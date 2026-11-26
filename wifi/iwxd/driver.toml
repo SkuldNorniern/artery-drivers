@@ -1,0 +1,8 @@
+name = "iwxd"
+class = "wifi"
+arch = ["x86_64"]
+interface = "wifiport"
+interface_version = 1
+match = ["pci:8086:2725"]
+grants = ["console", "pci-function", "service-control", "service-connector"]
+firmware = ["ty-a0-gf-a0-ucode@77", "ty-a0-gf-a0-pnvm@77"]

@@ -17,6 +17,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 - `net/vmxnet3d`: VMware vmxnet3, network
 - `storage/virtioblkd`: virtio block, storage
 - `storage/pvscsid`: VMware PVSCSI, storage
+- `wifi/iwxd`: Intel AX210 Wi-Fi, wifi
 
 `catalog.toml` lists every driver with its match ids, class, interface, grants, firmware and arch. it is generated, see drivercat below.
 
