@@ -38,6 +38,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "blockport"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
+ "controlport",
+]
+
+[[package]]
 name = "controlport"
 version = "0.0.1"
 dependencies = [
@@ -88,6 +97,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
  "lock_api",
+]
+
+[[package]]
+name = "virtioblkd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "blockport",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
 [workspace]
-members = ["e1000d", "vmxnet3d"]
+members = ["e1000d", "vmxnet3d", "virtioblkd"]
 resolver = "3"
 
 [workspace.package]
@@ -12,6 +12,7 @@ artery-pack = { path = "../Artery/artery-pack" }
 artery-panic = { path = "../Artery/artery-panic" }
 artery-program = { path = "../Artery/artery-program" }
 artery-syscall = { path = "../Artery/artery-syscall" }
+blockport = { path = "../Artery/blockport" }
 nicport = { path = "../Artery/nicport" }
 
 [workspace.lints.rust]
