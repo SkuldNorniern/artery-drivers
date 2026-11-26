@@ -1,0 +1,242 @@
+use super::device::{Device, set_bits, write64};
+use super::dma::{Arena, Span};
+use super::interrupt::{self, Interrupts};
+use super::nic::{self, Identity};
+use super::plan::Plan;
+use super::regs::{
+    AUTO_FUNC_BOOT_ENA, CTXT_INFO_ADDR, CTXT_INFO_BOOT_CTRL, DOORBELL_PNVM, IML_DATA_ADDR,
+    IML_SIZE, INT, LTR_LONG_VAL, LTR_VALUE, MAC_SHADOW_CTRL, SHADOW_ENABLE, UCODE_DRV_GP1_CLR,
+    UREG_CPU_INIT_RUN, UREG_DOORBELL_TO_ISR6,
+};
+use super::rx::{PACKET_MAX, Packet, Rx};
+use super::{Error, Hardware};
+use crate::firmware::pnvm::{Pnvm, Target};
+use crate::firmware::ucode::{CAPA_FRAGMENTED_PNVM_IMG, Ucode};
+
+pub const WAIT_US: u32 = 2_000_000;
+pub const ALIVE_COMMAND: u8 = 0x01;
+pub const ALIVE_GROUP: u8 = 0x00;
+pub const ALIVE_OK: u16 = 0xcafe;
+pub const PNVM_GROUP: u8 = 0x0c;
+pub const PNVM_COMMAND: u8 = 0xfe;
+const RFKILL_HANDSHAKE: u32 = 0x2;
+const COMMAND_BLOCKED: u32 = 0x4;
+const SLICE_US: u32 = 10_000;
+const LMAC_ALIVE_BYTES: usize = 48;
+const UMAC_ALIVE_BYTES: usize = 16;
+const ALIVE_HEAD_BYTES: usize = 4;
+const SKU_BYTES: usize = 12;
+const PNVM_DESCRIPTORS: u32 = 64 * 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Alive {
+    pub flags: u16,
+    pub lmac_major: u32,
+    pub lmac_minor: u32,
+    pub umac_major: u32,
+    pub umac_minor: u32,
+    pub sku: [u32; 3],
+}
+
+#[derive(Debug)]
+pub struct Running {
+    pub identity: Identity,
+    pub interrupts: Interrupts,
+    pub plan: Plan,
+    pub rx: Rx,
+    pub alive: Alive,
+}
+
+fn word(payload: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([
+        payload[at],
+        payload[at + 1],
+        payload[at + 2],
+        payload[at + 3],
+    ])
+}
+
+pub fn parse_alive(payload: &[u8]) -> Result<Alive, Error> {
+    let lmac_copies = match payload.len() {
+        len if len == ALIVE_HEAD_BYTES + LMAC_ALIVE_BYTES + UMAC_ALIVE_BYTES => 1,
+        len if len >= ALIVE_HEAD_BYTES + 2 * LMAC_ALIVE_BYTES + UMAC_ALIVE_BYTES => 2,
+        len => return Err(Error::AliveShape(len)),
+    };
+    let status = u16::from_le_bytes([payload[0], payload[1]]);
+    if status != ALIVE_OK {
+        return Err(Error::AliveRefused(status));
+    }
+    let umac = ALIVE_HEAD_BYTES + lmac_copies * LMAC_ALIVE_BYTES;
+    let sku_at = umac + UMAC_ALIVE_BYTES;
+    let sku = if payload.len() >= sku_at + SKU_BYTES {
+        [
+            word(payload, sku_at),
+            word(payload, sku_at + 4),
+            word(payload, sku_at + 8),
+        ]
+    } else {
+        [0; 3]
+    };
+    Ok(Alive {
+        flags: u16::from_le_bytes([payload[2], payload[3]]),
+        lmac_major: word(payload, ALIVE_HEAD_BYTES),
+        lmac_minor: word(payload, ALIVE_HEAD_BYTES + 4),
+        umac_major: word(payload, umac),
+        umac_minor: word(payload, umac + 4),
+        sku,
+    })
+}
+
+pub fn wait_for(
+    hw: &mut impl Hardware,
+    interrupts: &Interrupts,
+    rx: &mut Rx,
+    expect: (u8, u8),
+    out: &mut [u8; PACKET_MAX],
+) -> Result<Packet, Error> {
+    let deadline = hw.now_us() + u64::from(WAIT_US);
+    loop {
+        while let Some(packet) = rx.poll(hw, out)? {
+            if (packet.group, packet.command) == expect {
+                return Ok(packet);
+            }
+        }
+        let now = hw.now_us();
+        if now >= deadline {
+            return Err(Error::Timeout);
+        }
+        let slice = (deadline - now).min(u64::from(SLICE_US)) as u32;
+        if hw.wait_interrupt(slice) && interrupts.take(hw).error {
+            return Err(Error::Fault);
+        }
+    }
+}
+
+fn quiesce(hw: &mut impl Device) -> Result<(), Error> {
+    nic::take_ownership(hw)?;
+    nic::power_down(hw);
+    nic::take_ownership(hw)?;
+    hw.write32(INT, u32::MAX);
+    hw.write32(UCODE_DRV_GP1_CLR, RFKILL_HANDSHAKE);
+    hw.write32(UCODE_DRV_GP1_CLR, COMMAND_BLOCKED);
+    Ok(())
+}
+
+fn kick(hw: &mut impl Hardware, plan: &Plan, interrupts: &Interrupts) -> Result<(), Error> {
+    interrupts.enable_load(hw);
+    write64(hw, CTXT_INFO_ADDR, plan.context.device);
+    write64(hw, IML_DATA_ADDR, plan.loader.device);
+    hw.write32(IML_SIZE, plan.loader.bytes);
+    set_bits(hw, CTXT_INFO_BOOT_CTRL, AUTO_FUNC_BOOT_ENA);
+    hw.write32(LTR_LONG_VAL, LTR_VALUE);
+    nic::umac_prph_write(hw, UREG_CPU_INIT_RUN, 1)
+}
+
+pub fn start(
+    hw: &mut impl Hardware,
+    arena: &mut Arena,
+    ucode: &Ucode<'_>,
+) -> Result<Running, Error> {
+    let identity = nic::identify(hw)?;
+    quiesce(hw)?;
+    nic::enable_bus_master(hw)?;
+    let mode = interrupt::detect(hw)?;
+    nic::power_up(hw)?;
+    let interrupts = interrupt::configure(hw, mode)?;
+    interrupts.disable(hw);
+    set_bits(hw, MAC_SHADOW_CTRL, SHADOW_ENABLE);
+    let plan = Plan::build(hw, arena, ucode)?;
+    plan.program(hw, identity.hw_rev as u16);
+    let mut rx = Rx::new(plan);
+    rx.post_all(hw);
+    kick(hw, &plan, &interrupts)?;
+    let mut buffer = [0u8; PACKET_MAX];
+    let packet = wait_for(
+        hw,
+        &interrupts,
+        &mut rx,
+        (ALIVE_GROUP, ALIVE_COMMAND),
+        &mut buffer,
+    )?;
+    let alive = parse_alive(&buffer[..packet.bytes])?;
+    interrupts.enable_all(hw);
+    Ok(Running {
+        identity,
+        interrupts,
+        plan,
+        rx,
+        alive,
+    })
+}
+
+impl Running {
+    pub fn needs_pnvm(&self) -> bool {
+        self.alive.sku != [0; 3]
+    }
+
+    pub fn pnvm_target(&self) -> Target {
+        Target {
+            mac_type: self.identity.mac_type(),
+            rf_id: self.identity.rf_type(),
+            sku: self.alive.sku,
+        }
+    }
+
+    pub fn stop(&self, hw: &mut impl Hardware) {
+        self.interrupts.disable(hw);
+        nic::power_down(hw);
+    }
+
+    fn stage_pnvm(
+        &self,
+        hw: &mut impl Hardware,
+        arena: &mut Arena,
+        ucode: &Ucode<'_>,
+        pnvm: &Pnvm<'_>,
+    ) -> Result<Span, Error> {
+        if ucode.has_capa(CAPA_FRAGMENTED_PNVM_IMG) {
+            let table = arena.alloc(hw, PNVM_DESCRIPTORS, 64)?;
+            table.zero(hw);
+            for (index, chunk) in pnvm.chunks().iter().enumerate() {
+                let span = arena.alloc(hw, chunk.len() as u32, 64)?;
+                span.write(hw, 0, chunk);
+                table.write(hw, index as u32 * 8, &span.device.to_le_bytes());
+            }
+            return Ok(table);
+        }
+        if pnvm.chunks().len() != 2 {
+            return Err(Error::PnvmShape);
+        }
+        let span = arena.alloc(hw, pnvm.bytes() as u32, 64)?;
+        let mut at = 0;
+        for chunk in pnvm.chunks() {
+            span.write(hw, at, chunk);
+            at += chunk.len() as u32;
+        }
+        Ok(span)
+    }
+
+    pub fn load_pnvm(
+        &mut self,
+        hw: &mut impl Hardware,
+        arena: &mut Arena,
+        ucode: &Ucode<'_>,
+        pnvm: &Pnvm<'_>,
+    ) -> Result<(), Error> {
+        let span = self.stage_pnvm(hw, arena, ucode, pnvm)?;
+        let config = super::context::pnvm_config(span.device, pnvm.bytes() as u32);
+        self.plan
+            .scratch
+            .write(hw, super::context::scratch_at::PNVM as u32, &config);
+        nic::umac_prph_write(hw, UREG_DOORBELL_TO_ISR6, DOORBELL_PNVM)?;
+        let mut buffer = [0u8; PACKET_MAX];
+        wait_for(
+            hw,
+            &self.interrupts,
+            &mut self.rx,
+            (PNVM_GROUP, PNVM_COMMAND),
+            &mut buffer,
+        )?;
+        Ok(())
+    }
+}

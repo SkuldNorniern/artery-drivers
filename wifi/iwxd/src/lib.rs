@@ -4,6 +4,10 @@
 use artery_panic as _;
 
 pub mod firmware;
+pub mod pcie;
 
 #[cfg(test)]
 mod synthetic;
+
+#[cfg(test)]
+mod fake;

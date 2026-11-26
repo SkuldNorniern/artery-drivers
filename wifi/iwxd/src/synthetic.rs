@@ -3,7 +3,7 @@ use crate::firmware::ucode::{CPU_SEPARATOR, MAGIC, PAGING_SEPARATOR};
 use std::vec::Vec;
 
 pub const MAC_TYPE: u16 = 0x042;
-pub const RF_ID: u16 = 0x00a;
+pub const RF_ID: u16 = 0x10d;
 pub const SKU: [u32; 3] = [0x1111_0001, 0x2222_0002, 0x3333_0003];
 pub const LOADER: &[u8] = b"synthetic-loader-image";
 
@@ -60,10 +60,15 @@ pub fn runtime_sections() -> Vec<Vec<u8>> {
 }
 
 pub fn ucode() -> Vec<u8> {
+    ucode_with(true)
+}
+
+pub fn ucode_with(fragmented: bool) -> Vec<u8> {
+    let capa = if fragmented { 1 } else { 0 };
     let mut tlvs = vec![
         tlv(18, &word(0x0400_0004)),
         tlv(29, &[word(0), word(1 << 20)].concat()),
-        tlv(30, &[word(1), word(1)].concat()),
+        tlv(30, &[word(1), word(capa)].concat()),
         tlv(27, &word(2)),
         tlv(36, &[word(77), word(0xdead), word(3)].concat()),
         tlv(23, &word(0x0030)),
@@ -102,4 +107,17 @@ pub fn pnvm() -> Vec<u8> {
         out.extend(entry);
     }
     out
+}
+
+pub fn expected_sections() -> Vec<Vec<u8>> {
+    vec![
+        vec![1u8; 300],
+        vec![2u8; 17],
+        vec![3u8; 4096],
+        vec![4u8; 64],
+    ]
+}
+
+pub fn pnvm_chunks() -> Vec<Vec<u8>> {
+    vec![vec![0xa5; 96], vec![0x5a; 40]]
 }
