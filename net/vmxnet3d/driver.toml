@@ -1,7 +1,7 @@
-name = "e1000d"
-class = "network"
+name = "vmxnet3d"
+class = "net"
 interface = "nicport"
 interface_version = 1
-match = ["pci:8086:100e"]
+match = ["pci:15ad:07b0"]
 grants = ["console", "pci-function", "service-control"]
 firmware = []

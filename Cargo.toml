@@ -1,5 +1,6 @@
 [workspace]
-members = ["e1000d", "vmxnet3d", "virtioblkd", "pvscsid"]
+members = ["net/*", "storage/*"]
+exclude = ["drivercat"]
 resolver = "3"
 
 [workspace.package]
