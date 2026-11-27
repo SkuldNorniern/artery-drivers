@@ -192,6 +192,14 @@ fn folder_missing_from_workspace_members_is_reported() {
 }
 
 #[test]
+fn a_folder_listed_by_its_driver_suffix_is_a_workspace_member_for_names_ending_in_d() {
+    let scratch = Scratch::new("suffix");
+    scratch.driver("net", "net", GRANTS, "8086:100e");
+    fs::write(scratch.0.join("Cargo.toml"), "members = [\"net/*d\"]\n").unwrap();
+    assert!(scratch.problems().is_empty());
+}
+
+#[test]
 fn published_index_pins_every_driver_to_artery_arch_and_abi() {
     let scratch = Scratch::new("index");
     scratch.driver("net", "net", GRANTS, "8086:100e");

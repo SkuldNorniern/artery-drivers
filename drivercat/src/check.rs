@@ -88,8 +88,10 @@ fn placement(driver: &Driver, members: &str, problems: &mut Vec<String>) {
             driver.spec.class
         )),
         Some(folder) => {
+            let by_suffix =
+                driver.name.ends_with('d') && members.contains(&format!("\"{folder}/*d\""));
             let covered = [format!("\"{folder}/*\""), format!("\"{}\"", driver.path())];
-            if !covered.iter().any(|entry| members.contains(entry)) {
+            if !by_suffix && !covered.iter().any(|entry| members.contains(entry)) {
                 problems.push(format!("{name}: {folder}/ is not a workspace member"));
             }
         }
