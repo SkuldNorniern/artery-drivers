@@ -407,7 +407,7 @@ impl NicDriver for Nic {
         })
     }
 
-    fn acknowledge(&self) {
+    fn acknowledge(&mut self) {
         let _ = self.control_read(REG_ICR);
         self.doorbell(REG_IMR, 0);
     }
