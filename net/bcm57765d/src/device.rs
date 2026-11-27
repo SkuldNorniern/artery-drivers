@@ -259,6 +259,7 @@ impl NicDriver for Nic {
 
     fn reap_received(&mut self, out: &mut [Frame]) -> usize {
         let producer = self.status_u16(STATUS_RETURN_PRODUCER) % RETURN_RING;
+        fence(Ordering::Acquire);
         let mut count = 0;
         while count < out.len() && self.returns.pending(producer) != 0 {
             let at = RETURN_AT + self.returns.index() as usize * RECEIVE_DESCRIPTOR_BYTES;
