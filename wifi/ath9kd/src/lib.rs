@@ -10,6 +10,7 @@ pub mod firmware;
 pub mod htc;
 pub mod ini;
 pub mod regs;
+pub mod reset;
 pub mod transport;
 pub mod wmi;
 
