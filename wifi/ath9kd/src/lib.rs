@@ -4,6 +4,7 @@
 use artery_panic as _;
 
 pub mod bringup;
+pub mod chip;
 pub mod error;
 pub mod firmware;
 pub mod htc;

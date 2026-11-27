@@ -5,14 +5,16 @@ use crate::htc;
 use crate::regs::{WRITES_PER_COMMAND, Write};
 use crate::transport::Fault;
 use crate::wmi::{Command, Wmi};
+mod chip;
+
 use std::vec;
 use std::vec::Vec;
 
-fn image(length: usize) -> Vec<u8> {
+pub(crate) fn image(length: usize) -> Vec<u8> {
     vec![0xA5; length]
 }
 
-fn connected(device: &Device) -> Wmi<Device> {
+pub(crate) fn connected(device: &Device) -> Wmi<Device> {
     let (wmi, _) = start(device.clone(), &image(64)).expect("bring-up against the scripted device");
     wmi
 }
