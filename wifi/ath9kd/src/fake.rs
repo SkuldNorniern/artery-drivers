@@ -15,6 +15,7 @@ pub struct State {
     pub sent: Vec<Vec<u8>>,
     pub registers: BTreeMap<u32, u32>,
     pub trace: Vec<Op>,
+    pub clears: BTreeMap<u32, (u32, u32)>,
     pub ready: bool,
     pub connect_status: u8,
     pub connect_endpoint: u8,
@@ -42,6 +43,7 @@ impl Device {
             sent: Vec::new(),
             registers: BTreeMap::new(),
             trace: Vec::new(),
+            clears: BTreeMap::new(),
             ready: true,
             connect_status: 0,
             connect_endpoint: 2,
@@ -108,7 +110,15 @@ impl State {
                 let (addresses, _) = params.as_chunks::<4>();
                 for address in addresses {
                     let address = u32::from_be_bytes(*address);
-                    let value = self.registers.get(&address).copied().unwrap_or(0);
+                    let mut value = self.registers.get(&address).copied().unwrap_or(0);
+                    if let Some((mask, reads)) = self.clears.get_mut(&address) {
+                        if *reads == 0 {
+                            value &= !*mask;
+                            self.registers.insert(address, value);
+                        } else {
+                            *reads -= 1;
+                        }
+                    }
                     if (0x2000..0x2400).contains(&address) {
                         self.registers.insert(0x407C, value);
                     }

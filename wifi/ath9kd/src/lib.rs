@@ -4,6 +4,7 @@
 use artery_panic as _;
 
 pub mod bringup;
+pub mod calib;
 pub mod chip;
 pub mod eeprom;
 pub mod error;
