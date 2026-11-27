@@ -109,6 +109,9 @@ impl State {
                 for address in addresses {
                     let address = u32::from_be_bytes(*address);
                     let value = self.registers.get(&address).copied().unwrap_or(0);
+                    if (0x2000..0x2400).contains(&address) {
+                        self.registers.insert(0x407C, value);
+                    }
                     body.extend_from_slice(&value.to_be_bytes());
                 }
                 self.wmi_reply(command, sequence, &body);

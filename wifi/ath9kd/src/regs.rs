@@ -5,6 +5,7 @@ use crate::wmi::{Command, MAX_PARAMS, Wmi};
 const WRITE_BYTES: usize = 8;
 const RMW_BYTES: usize = 12;
 const POLL_US: u32 = 100;
+const READS_PER_COMMAND: usize = 8;
 pub const WRITES_PER_COMMAND: usize = MAX_PARAMS / WRITE_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,5 +92,29 @@ impl<T: Transport> Wmi<T> {
             self.pause(POLL_US);
         }
         Err(Error::Timeout(address))
+    }
+}
+
+impl<T: Transport> Wmi<T> {
+    pub fn read_many(&mut self, addresses: &[u32], out: &mut [u32]) -> Result<(), Error> {
+        let mut params = [0u8; 4 * READS_PER_COMMAND];
+        for (chunk, values) in addresses
+            .chunks(READS_PER_COMMAND)
+            .zip(out.chunks_mut(READS_PER_COMMAND))
+        {
+            for (slot, address) in params.as_chunks_mut::<4>().0.iter_mut().zip(chunk) {
+                *slot = address.to_be_bytes();
+            }
+            let mut reply = [0u8; 4 * READS_PER_COMMAND];
+            let used = 4 * chunk.len();
+            let count = self.command(Command::RegRead, &params[..used], &mut reply[..used])?;
+            if count < used {
+                return Err(Error::Malformed);
+            }
+            for (value, bytes) in values.iter_mut().zip(reply.as_chunks::<4>().0) {
+                *value = u32::from_be_bytes(*bytes);
+            }
+        }
+        Ok(())
     }
 }
