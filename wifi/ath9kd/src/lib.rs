@@ -12,6 +12,7 @@ pub mod error;
 pub mod firmware;
 pub mod htc;
 pub mod ini;
+pub mod keys;
 pub mod mac;
 pub mod radio;
 pub mod regs;
