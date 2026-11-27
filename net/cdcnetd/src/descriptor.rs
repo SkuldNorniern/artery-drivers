@@ -1,29 +1,21 @@
+pub use usbgrant::descriptor::Endpoint;
+use usbgrant::descriptor::{
+    ENDPOINT_BULK, ENDPOINT_IN, ENDPOINT_INTERRUPT, Interface, TYPE_ENDPOINT, TYPE_INTERFACE, walk,
+};
+
 pub const CLASS_COMMUNICATIONS: u8 = 0x02;
 pub const CLASS_DATA: u8 = 0x0A;
 pub const SUBCLASS_ECM: u8 = 0x06;
 pub const SUBCLASS_NCM: u8 = 0x0D;
 
-const TYPE_INTERFACE: u8 = 4;
-const TYPE_ENDPOINT: u8 = 5;
 const TYPE_CS_INTERFACE: u8 = 0x24;
 const CS_UNION: u8 = 0x06;
 const CS_ETHERNET: u8 = 0x0F;
-const ENDPOINT_IN: u8 = 0x80;
-const ENDPOINT_TYPE_MASK: u8 = 0x03;
-const ENDPOINT_BULK: u8 = 2;
-const ENDPOINT_INTERRUPT: u8 = 3;
-const ENDPOINT_MAX_PACKET_MASK: u16 = 0x7FF;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Ecm,
     Ncm,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Endpoint {
-    pub address: u8,
-    pub max_packet: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,14 +38,6 @@ pub enum Error {
     NoDataEndpoints,
 }
 
-#[derive(Clone, Copy)]
-struct Seen {
-    number: u8,
-    alternate: u8,
-    class: u8,
-    subclass: u8,
-}
-
 #[derive(Default)]
 struct Draft {
     kind: Option<Kind>,
@@ -66,14 +50,7 @@ struct Draft {
     bulk_out: Option<Endpoint>,
 }
 
-fn endpoint(bytes: &[u8]) -> Endpoint {
-    Endpoint {
-        address: bytes[2],
-        max_packet: u16::from_le_bytes([bytes[4], bytes[5]]) & ENDPOINT_MAX_PACKET_MASK,
-    }
-}
-
-fn notice_interface(draft: &mut Draft, seen: Seen) {
+fn notice_interface(draft: &mut Draft, seen: Interface) {
     let kind = match (seen.class, seen.subclass) {
         (CLASS_COMMUNICATIONS, SUBCLASS_ECM) => Some(Kind::Ecm),
         (CLASS_COMMUNICATIONS, SUBCLASS_NCM) => Some(Kind::Ncm),
@@ -87,12 +64,11 @@ fn notice_interface(draft: &mut Draft, seen: Seen) {
     }
 }
 
-fn notice_endpoint(draft: &mut Draft, seen: Seen, bytes: &[u8]) {
-    let found = endpoint(bytes);
+fn notice_endpoint(draft: &mut Draft, seen: Interface, found: Endpoint, transfer: u8) {
     let inbound = found.address & ENDPOINT_IN != 0;
     match (
         seen.class,
-        bytes[3] & ENDPOINT_TYPE_MASK,
+        transfer,
         draft.kind.is_some() && seen.number == draft.control,
     ) {
         (CLASS_COMMUNICATIONS, ENDPOINT_INTERRUPT, true) if inbound && seen.alternate == 0 => {
@@ -118,7 +94,7 @@ fn notice_endpoint(draft: &mut Draft, seen: Seen, bytes: &[u8]) {
     }
 }
 
-fn notice_functional(draft: &mut Draft, seen: Seen, bytes: &[u8]) {
+fn notice_functional(draft: &mut Draft, seen: Interface, bytes: &[u8]) {
     if draft.kind.is_none() || seen.number != draft.control {
         return;
     }
@@ -135,29 +111,21 @@ fn notice_functional(draft: &mut Draft, seen: Seen, bytes: &[u8]) {
 pub fn parse(configuration: &[u8]) -> Result<Function, Error> {
     let mut draft = Draft::default();
     let mut seen = None;
-    let mut rest = configuration;
-    while let Some(&length) = rest.first() {
-        let length = usize::from(length);
-        if length < 2 || length > rest.len() {
-            return Err(Error::Malformed);
-        }
-        let bytes = &rest[..length];
-        rest = &rest[length..];
-        match (bytes[1], seen) {
-            (TYPE_INTERFACE, _) if length >= 9 => {
-                let found = Seen {
-                    number: bytes[2],
-                    alternate: bytes[3],
-                    class: bytes[5],
-                    subclass: bytes[6],
-                };
-                notice_interface(&mut draft, found);
-                seen = Some(found);
+    for item in walk(configuration) {
+        let item = item.map_err(|_| Error::Malformed)?;
+        match (item.kind, seen) {
+            (TYPE_INTERFACE, _) => {
+                if let Some(found) = item.interface() {
+                    notice_interface(&mut draft, found);
+                    seen = Some(found);
+                }
             }
-            (TYPE_ENDPOINT, Some(found)) if length >= 7 => {
-                notice_endpoint(&mut draft, found, bytes)
+            (TYPE_ENDPOINT, Some(found)) => {
+                if let (Some(endpoint), Some(transfer)) = (item.endpoint(), item.transfer()) {
+                    notice_endpoint(&mut draft, found, endpoint, transfer);
+                }
             }
-            (TYPE_CS_INTERFACE, Some(found)) => notice_functional(&mut draft, found, bytes),
+            (TYPE_CS_INTERFACE, Some(found)) => notice_functional(&mut draft, found, item.bytes),
             _ => {}
         }
     }

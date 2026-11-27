@@ -241,6 +241,7 @@ dependencies = [
  "artery-program",
  "artery-syscall",
  "nicport",
+ "usbgrant",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 extern crate std;
 
-use crate::attach::{Control, Error, Fault, attach};
+use crate::attach::{Error, attach};
 use crate::descriptor::{self, Endpoint, Function, Kind};
 use crate::engine::{Buffer, Engine, Lane, Memory, Outcome, Request, Transfer};
 use crate::ncm::{self, Ntb};
@@ -8,6 +8,7 @@ use nicport::message::{Frame, SlotRef};
 use nicport::pool::Layout;
 use std::vec;
 use std::vec::Vec;
+use usbgrant::bus::{Control, Fault};
 
 const LAYOUT: Layout = Layout {
     receive_slots: 4,
@@ -149,7 +150,7 @@ fn parameters() -> Vec<u8> {
 }
 
 impl Control for Scripted {
-    fn transfer(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
+    fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
         self.calls.push(setup);
         let value = u16::from_le_bytes([setup[2], setup[3]]);
         let reply: Vec<u8> = match (setup[0], setup[1]) {
@@ -163,12 +164,12 @@ impl Control for Scripted {
                 2 => self.configurations[usize::from(value & 0xFF)].clone(),
                 _ if value == 0x0300 => vec![4, 3, 0x09, 0x04],
                 _ if value == 0x0304 => mac_string(),
-                _ => return Err(Fault),
+                _ => return Err(Fault::Stalled),
             },
             (0xA1, 0x80) if self.ncm => parameters(),
             (0x21, 0x86) if self.ncm => return Ok(data.len()),
             (0x21, 0x43) if !self.stall_filter => return Ok(0),
-            _ => return Err(Fault),
+            _ => return Err(Fault::Stalled),
         };
         let count = reply.len().min(data.len());
         data[..count].copy_from_slice(&reply[..count]);
@@ -179,6 +180,8 @@ impl Control for Scripted {
         self.alternates.push((interface, alternate));
         Ok(())
     }
+
+    fn pause(&mut self, _: u32) {}
 }
 
 #[test]
