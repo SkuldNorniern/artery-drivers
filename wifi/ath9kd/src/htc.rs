@@ -8,6 +8,14 @@ pub const MAX_SEND: usize = 512;
 pub const FRAMES_PER_REPLY: usize = 16;
 pub const CONTROL_ENDPOINT: u8 = 0;
 pub const WMI_CONTROL_SERVICE: u16 = 0x0100;
+pub const WMI_BEACON_SERVICE: u16 = 0x0101;
+pub const WMI_CAB_SERVICE: u16 = 0x0102;
+pub const WMI_UAPSD_SERVICE: u16 = 0x0103;
+pub const WMI_MGMT_SERVICE: u16 = 0x0104;
+pub const WMI_DATA_VO_SERVICE: u16 = 0x0105;
+pub const WMI_DATA_VI_SERVICE: u16 = 0x0106;
+pub const WMI_DATA_BE_SERVICE: u16 = 0x0107;
+pub const WMI_DATA_BK_SERVICE: u16 = 0x0108;
 
 const FLAG_TRAILER: u8 = 0x02;
 const ENDPOINT_MAX: u8 = 22;

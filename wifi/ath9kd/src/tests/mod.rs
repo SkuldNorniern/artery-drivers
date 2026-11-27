@@ -22,7 +22,8 @@ pub(crate) fn image(length: usize) -> Vec<u8> {
 }
 
 pub(crate) fn connected(device: &Device) -> Wmi<Device> {
-    let (wmi, _) = start(device.clone(), &image(64)).expect("bring-up against the scripted device");
+    let (wmi, _, _) =
+        start(device.clone(), &image(64)).expect("bring-up against the scripted device");
     wmi
 }
 
@@ -59,15 +60,15 @@ fn firmware_longer_than_the_load_window_is_refused_before_any_transfer() {
 fn bringup_connects_wmi_on_the_endpoint_the_target_assigns() {
     let device = Device::new();
     device.state().set_wmi_endpoint(5);
-    let (_, version) = start(device.clone(), &image(64)).expect("bring-up");
+    let (_, version, _) = start(device.clone(), &image(64)).expect("bring-up");
     assert_eq!((version.major, version.minor), (1, 4));
     let state = device.state();
     let sent = &state.sent;
     assert_eq!(sent[0][..8], [0, 0, 0, 10, 0, 0, 0, 0]);
     assert_eq!(sent[0][8..], [0, 2, 1, 0, 0, 0, 3, 4, 0, 0]);
-    assert_eq!(sent[1][8..], [0, 5, 1, 33]);
-    assert_eq!(sent[2][8..], [0, 4]);
-    assert_eq!(sent[3][0], 5);
+    assert_eq!(sent[9][8..], [0, 5, 1, 33]);
+    assert_eq!(sent[10][8..], [0, 4]);
+    assert_eq!(sent[11][0], 5);
 }
 
 #[test]
@@ -258,4 +259,26 @@ fn cck_detect_keeps_the_bits_outside_the_weak_signal_mask() {
     let mut wmi = connected(&device);
     ini::load_ani(&mut wmi, 1).expect("ani values");
     assert_eq!(wmi.read(0xA208), Ok(0xFFFF_FFC8));
+}
+
+#[test]
+fn bringup_connects_every_data_service_on_the_wlan_pipes_before_pipe_credits() {
+    let device = Device::new();
+    let (_, _, endpoints) = start(device.clone(), &image(64)).expect("bring-up");
+    let state = device.state();
+    let services: Vec<u16> = state.sent[..9]
+        .iter()
+        .map(|frame| u16::from_be_bytes([frame[10], frame[11]]))
+        .collect();
+    assert_eq!(
+        services,
+        [
+            0x100, 0x101, 0x102, 0x103, 0x104, 0x105, 0x106, 0x107, 0x108
+        ]
+    );
+    for frame in &state.sent[1..9] {
+        assert_eq!(frame[8 + 6..8 + 8], [2, 1]);
+    }
+    assert_eq!(state.sent[9][8..], [0, 5, 1, 33]);
+    assert_ne!(endpoints.management, endpoints.data);
 }

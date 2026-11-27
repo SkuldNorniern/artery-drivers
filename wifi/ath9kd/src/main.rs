@@ -65,7 +65,7 @@ pub extern "C" fn _start() -> ! {
         Ok(image) => image,
         Err(why) => fail(&mut kernel, console, b"firmware", why),
     };
-    let (_wmi, version) = match bringup::start(Usb::new(interface), image) {
+    let (_wmi, version, _) = match bringup::start(Usb::new(interface), image) {
         Ok(started) => started,
         Err(_) => fail(&mut kernel, console, b"bring-up", b"target did not start"),
     };
