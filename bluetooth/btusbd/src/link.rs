@@ -1,0 +1,76 @@
+use crate::transport::{Fault, Transport};
+use hci::Error as PacketError;
+use hci::command::{self, Opcode};
+use hci::event::{self, Event};
+
+const COMMAND_CAPACITY: usize = 4 + u8::MAX as usize;
+const EVENT_CAPACITY: usize = 2 + u8::MAX as usize;
+const EVENTS_PER_COMMAND: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Transport(Fault),
+    Packet(PacketError),
+    Status { opcode: Opcode, status: u8 },
+    NoReply,
+    ReplyBuffer,
+}
+
+pub struct Link<T> {
+    transport: T,
+}
+
+impl<T: Transport> Link<T> {
+    pub const fn new(transport: T) -> Self {
+        Self { transport }
+    }
+
+    pub fn command(
+        &mut self,
+        opcode: Opcode,
+        params: &[u8],
+        reply: &mut [u8],
+    ) -> Result<usize, Error> {
+        let mut packet = [0u8; COMMAND_CAPACITY];
+        let len = command::encode(opcode, params, &mut packet).map_err(Error::Packet)?;
+        self.transport
+            .send_command(&packet[..len])
+            .map_err(Error::Transport)?;
+        for _ in 0..EVENTS_PER_COMMAND {
+            let mut bytes = [0u8; EVENT_CAPACITY];
+            let len = self
+                .transport
+                .receive_event(&mut bytes)
+                .map_err(Error::Transport)?;
+            match event::parse(&bytes[..len]).map_err(Error::Packet)? {
+                Event::CommandComplete {
+                    opcode: done,
+                    params,
+                    ..
+                } if done == opcode => {
+                    let &status = params
+                        .first()
+                        .ok_or(Error::Packet(PacketError::Truncated))?;
+                    if status != 0 {
+                        return Err(Error::Status { opcode, status });
+                    }
+                    let target = reply.get_mut(..params.len()).ok_or(Error::ReplyBuffer)?;
+                    target.copy_from_slice(params);
+                    return Ok(params.len());
+                }
+                Event::CommandStatus {
+                    opcode: done,
+                    status,
+                    ..
+                } if done == opcode => {
+                    if status != 0 {
+                        return Err(Error::Status { opcode, status });
+                    }
+                    return Ok(0);
+                }
+                _ => {}
+            }
+        }
+        Err(Error::NoReply)
+    }
+}
