@@ -9,10 +9,13 @@ use artery_abi::usb::CAPABILITY_USB_INTERFACE;
 use artery_abi::wait::{CapabilityHandle, WAIT_TIMEOUT_NONE};
 use artery_panic as _;
 use artery_program::line::{Part, write};
+use artery_program::time::monotonic_ns;
 use artery_program::{Kernel, exit, granted, kernel as machine, require};
 use artery_syscall::heap::Allocator;
 use ath9kd::bringup;
+use ath9kd::channel::Channel;
 use ath9kd::hardware::Usb;
+use ath9kd::radio::Radio;
 use ath9kd::service_blob;
 use controlport::channel::{ServiceInput, receive_service_input, send_service};
 use firmwareport::message::Request;
@@ -27,6 +30,10 @@ const CONNECTOR: u32 = match capability_service_connector(1) {
 const CHIP: &[u8] = b"ar9271";
 const ROLE: &[u8] = b"htc";
 const VERSION: &[u8] = b"1.4.0";
+
+fn milliseconds() -> u64 {
+    monotonic_ns().map_or(0, |nanos| nanos / 1_000_000)
+}
 
 fn fail(kernel: &mut Kernel, console: CapabilityHandle, what: &[u8], why: &[u8]) -> ! {
     write(
@@ -68,7 +75,7 @@ pub extern "C" fn _start() -> ! {
     let Some(usb) = Usb::new(interface) else {
         fail(&mut kernel, console, b"usb", b"bulk memory refused");
     };
-    let (_wmi, version, _) = match bringup::start(usb, image) {
+    let (wmi, version, endpoints) = match bringup::start(usb, image) {
         Ok(started) => started,
         Err(_) => fail(&mut kernel, console, b"bring-up", b"target did not start"),
     };
@@ -81,6 +88,46 @@ pub extern "C" fn _start() -> ! {
             Part::Text(b"."),
             Part::Number(u32::from(version.minor)),
             Part::Text(b" command channel up\n"),
+        ],
+    );
+    let mut radio = match Radio::open(wmi, endpoints) {
+        Ok(radio) => radio,
+        Err(_) => fail(
+            &mut kernel,
+            console,
+            b"chip",
+            b"not an AR9271 or EEPROM unreadable",
+        ),
+    };
+    write(
+        &mut kernel,
+        console,
+        &[
+            Part::Text(b"ath9kd: AR9271 revision "),
+            Part::Number(radio.chip.revision),
+            Part::Text(b" EEPROM revision "),
+            Part::Number(u32::from(radio.eeprom.revision())),
+            Part::Text(b"\n"),
+        ],
+    );
+    let Some(first) = Channel::new(Channel::FIRST) else {
+        fail(&mut kernel, console, b"channel", b"no first channel");
+    };
+    if radio.tune(first, milliseconds()).is_err() || radio.attach().is_err() {
+        fail(
+            &mut kernel,
+            console,
+            b"radio",
+            b"reset or calibration did not complete",
+        );
+    }
+    write(
+        &mut kernel,
+        console,
+        &[
+            Part::Text(b"ath9kd: tuned channel "),
+            Part::Number(u32::from(first.number())),
+            Part::Text(b", calibrated, receive enabled\n"),
         ],
     );
     let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
