@@ -1,6 +1,7 @@
 use super::device::{Device, set_bits, write64};
 use super::dma::{Arena, Span};
 use super::interrupt::{self, Interrupts};
+use super::model::{self, MODELS};
 use super::nic::{self, Identity};
 use super::plan::Plan;
 use super::regs::{
@@ -142,7 +143,8 @@ pub fn start(
     arena: &mut Arena,
     ucode: &Ucode<'_>,
 ) -> Result<Running, Error> {
-    let identity = nic::identify(hw)?;
+    let row = model::identify(hw, MODELS)?;
+    let identity = nic::identify(hw, row.hw_type)?;
     quiesce(hw)?;
     nic::enable_bus_master(hw)?;
     let mode = interrupt::detect(hw)?;
@@ -150,7 +152,7 @@ pub fn start(
     let interrupts = interrupt::configure(hw, mode)?;
     interrupts.disable(hw);
     set_bits(hw, MAC_SHADOW_CTRL, SHADOW_ENABLE);
-    let plan = Plan::build(hw, arena, ucode)?;
+    let plan = Plan::build(hw, arena, ucode, row)?;
     plan.program(hw, identity.hw_rev as u16);
     let mut rx = Rx::new(plan);
     rx.post_all(hw);

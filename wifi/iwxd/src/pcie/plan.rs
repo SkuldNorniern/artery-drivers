@@ -1,17 +1,12 @@
 use super::Error;
 use super::context::{CONTEXT_BYTES, Context, SCRATCH_BYTES, Scratch};
 use super::dma::{Arena, Dma, Error as DmaError, PAGE, Span};
+use super::model::Model;
 use crate::firmware::ucode::{IMAGE_ENTRIES, Section, Ucode};
 
-pub const RX_ENTRIES: u32 = 256;
-pub const RX_BUFFER_BYTES: u32 = 4096;
 pub const RX_DESCRIPTOR_BYTES: u32 = 16;
 pub const RX_COMPLETION_BYTES: u32 = 32;
 pub const RX_STATUS_BYTES: u32 = 16;
-pub const CMD_ENTRIES: u32 = 128;
-pub const TFD_BYTES: u32 = 256;
-pub const FIRST_TB_STRIDE: u32 = 64;
-pub const CMD_BUFFER_BYTES: u32 = 320;
 const INFO_BYTES: u32 = PAGE;
 const TRANSFER_TAIL_AT: u32 = PAGE / 2;
 const COMPLETION_TAIL_AT: u32 = 3 * PAGE / 4;
@@ -20,6 +15,7 @@ const RING_ALIGN: u32 = 256;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Plan {
+    pub model: &'static Model,
     pub context: Span,
     pub scratch: Span,
     pub info: Span,
@@ -54,7 +50,12 @@ fn place(
 }
 
 impl Plan {
-    pub fn build(dma: &mut impl Dma, arena: &mut Arena, ucode: &Ucode<'_>) -> Result<Self, Error> {
+    pub fn build(
+        dma: &mut impl Dma,
+        arena: &mut Arena,
+        ucode: &Ucode<'_>,
+        model: &'static Model,
+    ) -> Result<Self, Error> {
         let image = ucode.image()?;
         let mut umac = [0; IMAGE_ENTRIES];
         let mut lmac = [0; IMAGE_ENTRIES];
@@ -66,17 +67,21 @@ impl Plan {
         loader.write(dma, 0, ucode.loader);
         let mut ring = |bytes: u32, align: u32| arena.alloc(dma, bytes, align);
         let plan = Self {
+            model,
             context: ring(CONTEXT_BYTES as u32, RING_ALIGN)?,
             scratch: ring(SCRATCH_BYTES as u32, RING_ALIGN)?,
             info: ring(INFO_BYTES, PAGE)?,
             loader,
-            cmd_ring: ring(CMD_ENTRIES * TFD_BYTES, PAGE)?,
-            cmd_first: ring(CMD_ENTRIES * FIRST_TB_STRIDE, FIRST_TB_STRIDE)?,
-            cmd_buffers: ring(CMD_ENTRIES * CMD_BUFFER_BYTES, RING_ALIGN)?,
-            rx_ring: ring(RX_ENTRIES * RX_DESCRIPTOR_BYTES, PAGE)?,
-            rx_used: ring(RX_ENTRIES * RX_COMPLETION_BYTES, PAGE)?,
+            cmd_ring: ring(model.cmd_entries * model.tfd_bytes, PAGE)?,
+            cmd_first: ring(
+                model.cmd_entries * model.first_tb_stride,
+                model.first_tb_stride,
+            )?,
+            cmd_buffers: ring(model.cmd_entries * model.cmd_buffer_bytes, RING_ALIGN)?,
+            rx_ring: ring(model.rx_entries * RX_DESCRIPTOR_BYTES, PAGE)?,
+            rx_used: ring(model.rx_entries * RX_COMPLETION_BYTES, PAGE)?,
             rx_status: ring(RX_STATUS_BYTES, 64)?,
-            rx_buffers: ring(RX_ENTRIES * RX_BUFFER_BYTES, PAGE)?,
+            rx_buffers: ring(model.rx_entries * model.rx_buffer_bytes, PAGE)?,
             umac,
             lmac,
             paging,
@@ -104,8 +109,8 @@ impl Plan {
             completion_tail: self.info.device + u64::from(COMPLETION_TAIL_AT),
             transfer_base: self.cmd_ring.device,
             completion_base: self.rx_used.device,
-            transfer_size: (CMD_ENTRIES.ilog2() - 3) as u16,
-            completion_size: RX_ENTRIES.ilog2() as u16,
+            transfer_size: (self.model.cmd_entries.ilog2() - 3) as u16,
+            completion_size: self.model.rx_entries.ilog2() as u16,
             scratch_base: self.scratch.device,
         };
         self.context.write(dma, 0, &context.encode());

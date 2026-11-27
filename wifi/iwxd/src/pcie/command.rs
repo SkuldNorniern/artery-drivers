@@ -1,15 +1,13 @@
 use super::boot::{Running, pump};
 use super::interrupt::Interrupts;
-use super::plan::{CMD_BUFFER_BYTES, CMD_ENTRIES, FIRST_TB_STRIDE, Plan, TFD_BYTES};
+use super::model::{MAX_CMD_BUFFER_BYTES, MAX_CMD_ENTRIES, MAX_TFD_BYTES};
+use super::plan::Plan;
 use super::regs::TX_WRPTR;
 use super::rx::{PACKET_MAX, Packet, Rx};
 use super::{Error, Hardware};
 
 pub const FIRST_TB_BYTES: usize = 20;
 pub const HEADER_BYTES: usize = 8;
-pub const PAYLOAD_MAX: usize = CMD_BUFFER_BYTES as usize - HEADER_BYTES;
-const SLOTS: usize = CMD_ENTRIES as usize;
-const IN_FLIGHT_MAX: u32 = CMD_ENTRIES - 1;
 const UNSOLICITED: u16 = 0x8000;
 const QUEUE_SHIFT: u32 = 8;
 const QUEUE_MASK: u16 = 0x1f;
@@ -39,7 +37,7 @@ pub struct Host {
     plan: Plan,
     rx: Rx,
     interrupts: Interrupts,
-    pending: [Option<(u8, u8)>; SLOTS],
+    pending: [Option<(u8, u8)>; MAX_CMD_ENTRIES as usize],
     write: u32,
     read: u32,
 }
@@ -50,26 +48,34 @@ impl Host {
             plan: running.plan,
             rx: running.rx,
             interrupts: running.interrupts,
-            pending: [None; SLOTS],
+            pending: [None; MAX_CMD_ENTRIES as usize],
             write: 0,
             read: 0,
         }
     }
 
+    pub fn payload_max(&self) -> usize {
+        (self.plan.model.cmd_buffer_bytes - HEADER_BYTES as u32) as usize
+    }
+
+    fn entries(&self) -> u32 {
+        self.plan.model.cmd_entries
+    }
+
     pub fn in_flight(&self) -> u32 {
-        (self.write + CMD_ENTRIES - self.read) % CMD_ENTRIES
+        (self.write + self.entries() - self.read) % self.entries()
     }
 
     pub fn send(&mut self, hw: &mut impl Hardware, command: &Command<'_>) -> Result<Ticket, Error> {
-        if command.payload.len() > PAYLOAD_MAX {
+        if command.payload.len() > self.payload_max() {
             return Err(Error::TooLarge);
         }
-        if self.in_flight() >= IN_FLIGHT_MAX {
+        if self.in_flight() >= self.entries() - 1 {
             return Err(Error::QueueFull);
         }
         let index = self.write;
         let total = HEADER_BYTES + command.payload.len();
-        let mut bytes = [0u8; CMD_BUFFER_BYTES as usize];
+        let mut bytes = [0u8; MAX_CMD_BUFFER_BYTES];
         bytes[0] = command.opcode;
         bytes[1] = command.group;
         bytes[2..4].copy_from_slice(&(index as u16).to_le_bytes());
@@ -78,33 +84,34 @@ impl Host {
         bytes[HEADER_BYTES..total].copy_from_slice(command.payload);
         self.place(hw, index, &bytes[..total]);
         self.pending[index as usize] = Some((command.group, command.opcode));
-        self.write = (index + 1) % CMD_ENTRIES;
+        self.write = (index + 1) % self.entries();
         hw.write32(TX_WRPTR, self.write);
         Ok(Ticket(index as u16))
     }
 
     fn place(&self, hw: &mut impl Hardware, index: u32, bytes: &[u8]) {
         let head = bytes.len().min(FIRST_TB_BYTES);
-        let first = self.plan.cmd_first.device + u64::from(index * FIRST_TB_STRIDE);
+        let stride = self.plan.model.first_tb_stride;
+        let cmd_bytes = self.plan.model.cmd_buffer_bytes;
+        let first = self.plan.cmd_first.device + u64::from(index * stride);
         self.plan
             .cmd_first
-            .write(hw, index * FIRST_TB_STRIDE, &bytes[..head]);
-        let mut tfd = [0u8; TFD_BYTES as usize];
+            .write(hw, index * stride, &bytes[..head]);
+        let mut tfd = [0u8; MAX_TFD_BYTES];
         put_block(&mut tfd, 0, head, first);
         let mut blocks = 1u16;
         if bytes.len() > head {
-            let rest = self.plan.cmd_buffers.device
-                + u64::from(index * CMD_BUFFER_BYTES + FIRST_TB_BYTES as u32);
-            self.plan.cmd_buffers.write(
-                hw,
-                index * CMD_BUFFER_BYTES + FIRST_TB_BYTES as u32,
-                &bytes[head..],
-            );
+            let at = index * cmd_bytes + FIRST_TB_BYTES as u32;
+            let rest = self.plan.cmd_buffers.device + u64::from(at);
+            self.plan.cmd_buffers.write(hw, at, &bytes[head..]);
             put_block(&mut tfd, 1, bytes.len() - head, rest);
             blocks = 2;
         }
         tfd[..2].copy_from_slice(&blocks.to_le_bytes());
-        self.plan.cmd_ring.write(hw, index * TFD_BYTES, &tfd);
+        let tfd_bytes = self.plan.model.tfd_bytes as usize;
+        self.plan
+            .cmd_ring
+            .write(hw, index * self.plan.model.tfd_bytes, &tfd[..tfd_bytes]);
     }
 
     pub fn poll(
@@ -129,7 +136,7 @@ impl Host {
         }
         self.pending[index] = None;
         while self.read != self.write && self.pending[self.read as usize].is_none() {
-            self.read = (self.read + 1) % CMD_ENTRIES;
+            self.read = (self.read + 1) % self.entries();
         }
         Ok(Some(Incoming {
             ticket: Some(Ticket(packet.sequence)),

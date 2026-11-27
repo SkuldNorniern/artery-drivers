@@ -1,8 +1,8 @@
 use super::Error;
 use super::boot::start;
-use super::command::{Command, Host, PAYLOAD_MAX};
+use super::command::{Command, Host};
 use super::dma::Arena;
-use super::plan::CMD_ENTRIES;
+use super::model::AX210;
 use super::rx::PACKET_MAX;
 use crate::fake::{Fake, Frame, Options};
 use crate::firmware::ucode::Ucode;
@@ -61,12 +61,12 @@ fn a_command_that_fits_in_the_first_buffer_uses_one_block() {
 #[test]
 fn the_largest_payload_is_accepted_and_one_byte_more_is_refused() {
     let (mut fake, mut host) = host(Options::synthetic());
-    let big = vec![0x42u8; PAYLOAD_MAX + 1];
+    let big = vec![0x42u8; host.payload_max() + 1];
     assert_eq!(
         host.send(&mut fake, &echo(&big)).unwrap_err(),
         Error::TooLarge
     );
-    let exact = vec![0x42u8; PAYLOAD_MAX];
+    let exact = vec![0x42u8; host.payload_max()];
     assert!(host.send(&mut fake, &echo(&exact)).is_ok());
 }
 
@@ -95,7 +95,7 @@ fn responses_are_matched_to_commands_by_sequence() {
 fn the_ring_wraps_many_times_without_losing_a_command() {
     let (mut fake, mut host) = host(Options::synthetic());
     let mut out = [0u8; PACKET_MAX];
-    for round in 0..(CMD_ENTRIES * 3 + 5) {
+    for round in 0..(AX210.cmd_entries * 3 + 5) {
         let payload = round.to_le_bytes();
         let packet = host
             .call(&mut fake, &echo(&payload), TIMEOUT_US, &mut out, ignore)
@@ -103,7 +103,7 @@ fn the_ring_wraps_many_times_without_losing_a_command() {
         assert_eq!(&out[..packet.bytes], &payload);
     }
     assert!(fake.violations.is_empty(), "{:?}", fake.violations);
-    assert_eq!(fake.received.len() as u32, CMD_ENTRIES * 3 + 5);
+    assert_eq!(fake.received.len() as u32, AX210.cmd_entries * 3 + 5);
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn a_full_command_queue_refuses_instead_of_overwriting() {
         ..Options::synthetic()
     };
     let (mut fake, mut host) = host(options);
-    for _ in 0..CMD_ENTRIES - 1 {
+    for _ in 0..AX210.cmd_entries - 1 {
         host.send(&mut fake, &echo(&[1])).unwrap();
     }
     assert_eq!(

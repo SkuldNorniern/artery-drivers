@@ -4,6 +4,7 @@ pub mod context;
 pub mod device;
 pub mod dma;
 pub mod interrupt;
+pub mod model;
 pub mod nic;
 pub mod plan;
 pub mod regs;
@@ -28,6 +29,7 @@ pub enum Error {
     Dma(dma::Error),
     Rx(rx::Error),
     Fault,
+    UnknownDevice(u32),
     Timeout,
     Clock,
     AliveRefused(u16),
@@ -53,6 +55,7 @@ impl Error {
             Self::Fault => b"device raised an error interrupt",
             Self::Timeout => b"no answer from firmware",
             Self::Clock => b"monotonic clock cannot be read",
+            Self::UnknownDevice(_) => b"no driver model for this pci device",
             Self::AliveRefused(_) => b"firmware reported failure",
             Self::AliveShape(_) => b"alive notification has an unknown size",
             Self::PnvmShape => b"pnvm image shape is not supported",
