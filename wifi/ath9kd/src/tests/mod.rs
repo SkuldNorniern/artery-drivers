@@ -8,6 +8,7 @@ use crate::wmi::{Command, Wmi};
 mod calib;
 mod chip;
 mod eeprom;
+mod frames;
 mod gain;
 mod radio;
 mod reset;
