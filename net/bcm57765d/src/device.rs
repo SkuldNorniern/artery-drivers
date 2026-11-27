@@ -1,3 +1,4 @@
+use artery_abi::pci::CAPABILITY_PCI_FUNCTION;
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 use bcm57765d::bringup::{self, Memory, Registers};
@@ -210,6 +211,7 @@ impl Nic {
 impl NicDriver for Nic {
     const NAME: &'static [u8] = b"bcm57765d";
     const LAYOUT: Layout = LAYOUT;
+    const GRANT: u32 = CAPABILITY_PCI_FUNCTION;
 
     fn open(kernel: &mut Kernel, function: &CapabilityHandle) -> Result<Self, &'static [u8]> {
         Self::attach(kernel, function)
@@ -231,7 +233,7 @@ impl NicDriver for Nic {
         self.link.megabits
     }
 
-    fn await_link(&self, kernel: &mut Kernel) -> bool {
+    fn await_link(&mut self, kernel: &mut Kernel) -> bool {
         for _ in 0..LINK_POLLS {
             let mut bar = self.bar(kernel);
             if let Ok(link) = bringup::poll_link(&mut bar)
