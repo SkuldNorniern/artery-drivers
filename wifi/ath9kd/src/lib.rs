@@ -7,6 +7,7 @@ pub mod bringup;
 pub mod error;
 pub mod firmware;
 pub mod htc;
+pub mod ini;
 pub mod regs;
 pub mod transport;
 pub mod wmi;

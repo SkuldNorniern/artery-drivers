@@ -148,7 +148,7 @@ fn register_writes_are_split_into_commands_of_at_most_sixty_two_entries() {
             value: i,
         })
         .collect();
-    wmi.write(&writes).expect("writes");
+    wmi.write(writes.iter().copied()).expect("writes");
     let state = device.state();
     let sent = &state.sent[before..];
     assert_eq!(sent.len(), 2);
@@ -162,7 +162,7 @@ fn register_writes_are_split_into_commands_of_at_most_sixty_two_entries() {
 fn register_read_returns_the_value_written_to_that_address() {
     let device = Device::new();
     let mut wmi = connected(&device);
-    wmi.write(&[Write {
+    wmi.write([Write {
         address: 0x7000,
         value: 0xDEAD_BEEF,
     }])
@@ -175,7 +175,7 @@ fn register_read_returns_the_value_written_to_that_address() {
 fn read_modify_write_clears_then_sets_bits_in_one_command() {
     let device = Device::new();
     let mut wmi = connected(&device);
-    wmi.write(&[Write {
+    wmi.write([Write {
         address: 0x1000,
         value: 0xF0,
     }])
@@ -210,4 +210,42 @@ fn htc_frame_larger_than_its_output_buffer_is_refused() {
         htc::encode(0, &[0; 4], &mut out),
         Err(Error::TooLong)
     ));
+}
+
+#[test]
+fn mode_column_follows_band_and_channel_width() {
+    use crate::ini::ChannelMode;
+    let column = |five_ghz, ht40| ChannelMode { five_ghz, ht40 }.column();
+    assert_eq!(column(true, false), 1);
+    assert_eq!(column(true, true), 2);
+    assert_eq!(column(false, true), 3);
+    assert_eq!(column(false, false), 4);
+}
+
+#[test]
+fn two_gigahertz_twenty_mhz_load_writes_the_fourth_mode_column() {
+    use crate::ini::{self, ChannelMode};
+    let device = Device::new();
+    let mut wmi = connected(&device);
+    ini::load(
+        &mut wmi,
+        ChannelMode {
+            five_ghz: false,
+            ht40: false,
+        },
+    )
+    .expect("initial values");
+    assert_eq!(wmi.read(0x1030), Ok(0x160));
+    assert_eq!(wmi.read(0x9830), Ok(0));
+    assert_eq!(wmi.read(0x9800), Ok(0x7));
+}
+
+#[test]
+fn cck_detect_keeps_the_bits_outside_the_weak_signal_mask() {
+    use crate::ini;
+    let device = Device::new();
+    device.state().registers.insert(0xA208, 0xFFFF_FFC0);
+    let mut wmi = connected(&device);
+    ini::load_ani(&mut wmi, 1).expect("ani values");
+    assert_eq!(wmi.read(0xA208), Ok(0xFFFF_FFC8));
 }
