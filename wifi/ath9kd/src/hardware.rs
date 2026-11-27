@@ -116,4 +116,8 @@ impl Transport for Usb {
         self.submit(ENDPOINT_INTERRUPT_IN, TRANSFER_INTERRUPT, out, 0)?;
         self.complete(ENDPOINT_INTERRUPT_IN, TRANSFER_INTERRUPT, out)
     }
+
+    fn pause(&mut self, microseconds: u32) {
+        let _ = self.kernel.wait_ms(u64::from(microseconds.div_ceil(1000)));
+    }
 }
