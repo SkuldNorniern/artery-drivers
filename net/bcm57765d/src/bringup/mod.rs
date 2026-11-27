@@ -11,6 +11,7 @@ pub trait Registers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     FirmwareSilent,
+    StationAddress,
     BufferManager,
     CoalescingStuck,
     PhyBusy,
@@ -110,10 +111,30 @@ pub fn finish_reset<R: Registers>(regs: &mut R) -> Result<Firmware, Error> {
     Ok(firmware)
 }
 
-pub fn read_mac<R: Registers>(regs: &mut R) -> [u8; 6] {
-    let high = regs.read(MAC_ADDRESS_HIGH).to_be_bytes();
-    let low = regs.read(MAC_ADDRESS_LOW).to_be_bytes();
+fn station_address(high: u32, low: u32) -> [u8; 6] {
+    let high = high.to_be_bytes();
+    let low = low.to_be_bytes();
     [high[2], high[3], low[0], low[1], low[2], low[3]]
+}
+
+fn is_station_address(address: &[u8; 6]) -> bool {
+    *address != [0; 6] && address[0] & 1 == 0
+}
+
+pub fn read_mac<R: Registers>(regs: &mut R) -> Result<[u8; 6], Error> {
+    let mailbox_high = sram_read(regs, SRAM_MAC_ADDRESS_HIGH);
+    let mut address = [0; 6];
+    if mailbox_high >> 16 == SRAM_MAC_MAILBOX_TAG {
+        address = station_address(mailbox_high, sram_read(regs, SRAM_MAC_ADDRESS_LOW));
+    }
+    if !is_station_address(&address) {
+        address = station_address(regs.read(MAC_ADDRESS_HIGH), regs.read(MAC_ADDRESS_LOW));
+    }
+    if is_station_address(&address) {
+        Ok(address)
+    } else {
+        Err(Error::StationAddress)
+    }
 }
 
 fn write_rcb<R: Registers>(regs: &mut R, base: u32, host: u64, flags: u32) {

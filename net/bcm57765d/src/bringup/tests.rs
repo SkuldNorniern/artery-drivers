@@ -129,9 +129,33 @@ fn memory_arbitration_is_enabled_before_the_firmware_mailbox_is_polled() {
 #[test]
 fn the_station_address_is_read_most_significant_byte_first() {
     let mut fake = Fake::default();
-    fake.registers.insert(MAC_ADDRESS_HIGH, 0x0000_0102);
-    fake.registers.insert(MAC_ADDRESS_LOW, 0x0304_0506);
-    assert_eq!(read_mac(&mut fake), [1, 2, 3, 4, 5, 6]);
+    fake.registers.insert(MAC_ADDRESS_HIGH, 0x0000_0204);
+    fake.registers.insert(MAC_ADDRESS_LOW, 0x0608_0A0C);
+    assert_eq!(read_mac(&mut fake), Ok([2, 4, 6, 8, 10, 12]));
+}
+
+#[test]
+fn a_tagged_bootcode_mailbox_address_takes_precedence_over_the_mac_registers() {
+    let mut fake = Fake::default();
+    fake.sram.insert(SRAM_MAC_ADDRESS_HIGH, 0x484B_0204);
+    fake.sram.insert(SRAM_MAC_ADDRESS_LOW, 0x0608_0A0C);
+    fake.registers.insert(MAC_ADDRESS_HIGH, 0x0000_0E00);
+    fake.registers.insert(MAC_ADDRESS_LOW, 0x1234_5678);
+    assert_eq!(read_mac(&mut fake), Ok([2, 4, 6, 8, 10, 12]));
+}
+
+#[test]
+fn an_all_zero_station_address_is_refused() {
+    let mut fake = Fake::default();
+    assert_eq!(read_mac(&mut fake), Err(Error::StationAddress));
+}
+
+#[test]
+fn a_multicast_station_address_is_refused() {
+    let mut fake = Fake::default();
+    fake.registers.insert(MAC_ADDRESS_HIGH, 0x0000_0104);
+    fake.registers.insert(MAC_ADDRESS_LOW, 0x0608_0A0C);
+    assert_eq!(read_mac(&mut fake), Err(Error::StationAddress));
 }
 
 #[test]
