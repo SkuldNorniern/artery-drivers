@@ -1,3 +1,4 @@
+use artery_abi::pci::CAPABILITY_PCI_FUNCTION;
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 use core::sync::atomic::{Ordering, fence};
@@ -365,6 +366,7 @@ impl Nic {
 impl NicDriver for Nic {
     const NAME: &'static [u8] = b"vmxnet3d";
     const LAYOUT: Layout = LAYOUT;
+    const GRANT: u32 = CAPABILITY_PCI_FUNCTION;
 
     fn open(kernel: &mut Kernel, function: &CapabilityHandle) -> Result<Self, &'static [u8]> {
         Self::attach(kernel, function)
@@ -387,7 +389,7 @@ impl NicDriver for Nic {
         if link & 1 == 0 { 0 } else { link >> 16 }
     }
 
-    fn await_link(&self, kernel: &mut Kernel) -> bool {
+    fn await_link(&mut self, kernel: &mut Kernel) -> bool {
         for _ in 0..LINK_POLLS {
             if self.link_up() {
                 return true;
