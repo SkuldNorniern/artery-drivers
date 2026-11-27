@@ -38,7 +38,18 @@ pub trait Control {
 pub trait Pipes: Control {
     fn send(&mut self, pipe: Pipe, data: &[u8]) -> Result<(), Fault>;
     fn submit_in(&mut self, pipe: Pipe, length: usize) -> Result<(), Fault>;
-    fn collect_in(&mut self, pipe: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>>;
+    fn collect_with(
+        &mut self,
+        pipe: Pipe,
+        deliver: &mut dyn FnMut(&[u8]),
+    ) -> Option<Result<usize, Fault>>;
+
+    fn collect_in(&mut self, pipe: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>> {
+        self.collect_with(pipe, &mut |bytes| {
+            let count = bytes.len().min(out.len());
+            out[..count].copy_from_slice(&bytes[..count]);
+        })
+    }
 
     fn receive(&mut self, pipe: Pipe, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
         self.submit_in(pipe, out.len())?;

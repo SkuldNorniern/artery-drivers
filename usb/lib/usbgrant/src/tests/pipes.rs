@@ -29,12 +29,16 @@ impl Pipes for Late {
         Ok(())
     }
 
-    fn collect_in(&mut self, _: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>> {
+    fn collect_with(
+        &mut self,
+        _: Pipe,
+        deliver: &mut dyn FnMut(&[u8]),
+    ) -> Option<Result<usize, Fault>> {
         self.polls += 1;
         if self.polls <= self.ready_after {
             return None;
         }
-        out[0] = 7;
+        deliver(&[7]);
         Some(Ok(1))
     }
 }
