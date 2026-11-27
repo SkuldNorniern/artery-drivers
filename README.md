@@ -13,6 +13,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 
 ## drivers
 
+- `bluetooth/btusbd`: USB Bluetooth controller, bluetooth
 - `net/bcm57765d`: Broadcom BCM57765 gigabit, network
 - `net/cdcnetd`: USB CDC ECM and NCM ethernet, network
 - `net/e1000d`: Intel 82540EM, network
@@ -20,8 +21,21 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 - `storage/virtioblkd`: virtio block, storage
 - `storage/pvscsid`: VMware PVSCSI, storage
 - `wifi/iwxd`: Intel AX210 Wi-Fi, wifi
-- `wifi/ath9kd`: Atheros AR9271 USB Wi-Fi (bring-up only), wifi
+- `wifi/ath9kd`: Atheros AR9271 USB Wi-Fi, hardware cipher, wifi
 - `wifi/bcm43d`: Broadcom BCM4331 Wi-Fi, wifi
+- `wifi/mt76d`: MediaTek MT7601U USB Wi-Fi, wifi
+- `wifi/rtl8812aud`: Realtek RTL8812AU USB Wi-Fi, firmware up only, does not serve `wifiport` yet, wifi
+- `wifi/rtlacd`: Realtek RTL8821CU USB Wi-Fi on 2.4 and 5 GHz, wifi
+- `wifi/rtlnd`: Realtek RTL8188EU USB Wi-Fi, wifi
+
+## shared libraries
+
+code two or more drivers run is a library package under `<class>/lib/<name>`, never inside a driver. a library has no `driver.toml`, so `drivercat` skips it. drivers are `<class>/<name>d`, and the workspace lists `wifi/*d` next to `wifi/lib/*` so the two do not mix.
+
+- `usb/lib/usbgrant`: descriptor walk, control transfers, bulk and interrupt transfers on regions, over the usb interface grant. `btusbd`, `cdcnetd` and every USB Wi-Fi driver use it
+- `wifi/lib/softmac`: the station session, channel plans with radar channels passive, keys, the `wifiport` and `nicport` channels and the firmware blob fetch for a radio that moves 802.11 frames. a driver picks software CCMP or the chip's key slots. `bcm43d` and every SoftMAC USB driver use it
+- `wifi/lib/rtlusb`: Realtek vendor register bus, efuse, register table interpreter, transmit queue
+- `wifi/lib/mtusb`: MediaTek transfer framing, command channel, vendor register requests
 
 `catalog.toml` lists every driver with its match ids, class, role, interface, grants, firmware and arch. it is generated, see drivercat below.
 
@@ -38,12 +52,14 @@ net/e1000d/
   manifests/e1000d.manifest
   src/
 storage/pvscsid/
-net/ storage/ input/ wifi/ audio/ display/ platform/
+net/ storage/ input/ wifi/ audio/ display/ platform/ bluetooth/
+usb/lib/usbgrant/
+wifi/lib/softmac/
 drivercat/
 catalog.toml
 ```
 
-the folder is the driver's `class`. a test fails if they differ. add a folder to `members` in the root `Cargo.toml` when its first driver lands.
+the folder is the driver's `class`. a test fails if they differ. add a folder to `members` in the root `Cargo.toml` when its first driver lands. a class folder that also holds libraries is listed as `wifi/*d` so the library folder is not read as a driver.
 the manifest is the format Artery already uses. the kernel enforces it, nothing else does.
 
 ## driver.toml
@@ -65,7 +81,7 @@ firmware = []
 - `arch`: arches the driver is built and packaged for
 - `interface`: the port library the driver speaks, nicport or blockport
 - `interface_version`: the version that port reports. leave it out if the port has none
-- `match`: device ids, `pci:vendor:device`
+- `match`: device ids, `pci:vendor:device` or `usb:vendor:product`
 - `grants`: names of the manifest entries the driver needs
 - `firmware`: serum packages it needs. empty if none
 
