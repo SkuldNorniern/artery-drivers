@@ -146,7 +146,7 @@ impl Host {
         mut other: impl FnMut(&Incoming, &[u8]),
     ) -> Result<Packet, Error> {
         let ticket = self.send(hw, command)?;
-        let deadline = hw.now_us() + u64::from(timeout_us);
+        let deadline = hw.now_us().ok_or(Error::Clock)? + u64::from(timeout_us);
         loop {
             while let Some(incoming) = self.poll(hw, out)? {
                 if incoming.ticket == Some(ticket) {

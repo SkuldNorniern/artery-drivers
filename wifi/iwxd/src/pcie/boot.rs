@@ -88,7 +88,7 @@ pub fn parse_alive(payload: &[u8]) -> Result<Alive, Error> {
 }
 
 pub fn pump(hw: &mut impl Hardware, interrupts: &Interrupts, deadline: u64) -> Result<(), Error> {
-    let now = hw.now_us();
+    let now = hw.now_us().ok_or(Error::Clock)?;
     if now >= deadline {
         return Err(Error::Timeout);
     }
@@ -106,7 +106,7 @@ pub fn wait_for(
     expect: (u8, u8),
     out: &mut [u8; PACKET_MAX],
 ) -> Result<Packet, Error> {
-    let deadline = hw.now_us() + u64::from(WAIT_US);
+    let deadline = hw.now_us().ok_or(Error::Clock)? + u64::from(WAIT_US);
     loop {
         while let Some(packet) = rx.poll(hw, out)? {
             if (packet.group, packet.command) == expect {
@@ -119,7 +119,7 @@ pub fn wait_for(
 
 fn quiesce(hw: &mut impl Device) -> Result<(), Error> {
     nic::take_ownership(hw)?;
-    nic::power_down(hw);
+    nic::power_down(hw)?;
     nic::take_ownership(hw)?;
     hw.write32(INT, u32::MAX);
     hw.write32(UCODE_DRV_GP1_CLR, RFKILL_HANDSHAKE);
@@ -187,9 +187,9 @@ impl Running {
         }
     }
 
-    pub fn stop(&self, hw: &mut impl Hardware) {
+    pub fn stop(&self, hw: &mut impl Hardware) -> Result<(), Error> {
         self.interrupts.disable(hw);
-        nic::power_down(hw);
+        nic::power_down(hw)
     }
 
     fn stage_pnvm(

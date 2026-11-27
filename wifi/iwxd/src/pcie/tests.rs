@@ -99,7 +99,7 @@ fn silence_after_the_kick_times_out_after_two_seconds_of_device_time() {
     };
     let (mut fake, result, _) = boot_with(options, &synthetic::ucode());
     assert_eq!(result.unwrap_err(), Error::Timeout);
-    assert!(fake.now_us() >= 2_000_000);
+    assert!(fake.now_us().unwrap() >= 2_000_000);
 }
 
 #[test]
@@ -315,7 +315,17 @@ fn a_firmware_error_interrupt_after_alive_is_reported_as_a_fault() {
 fn stopping_resets_the_function_and_masks_interrupts() {
     let (mut fake, running, _) = alive(Options::synthetic());
     let before = fake.resets;
-    running.stop(&mut fake);
+    running.stop(&mut fake).unwrap();
     assert_eq!(fake.resets, before + 1);
     assert!(!fake.wait_interrupt(1_000));
+}
+
+#[test]
+fn an_unreadable_clock_fails_bring_up_instead_of_spinning() {
+    let options = Options {
+        clock_lost: true,
+        ..Options::synthetic()
+    };
+    let (_, result, _) = boot_with(options, &synthetic::ucode());
+    assert_eq!(result.unwrap_err(), Error::Clock);
 }
