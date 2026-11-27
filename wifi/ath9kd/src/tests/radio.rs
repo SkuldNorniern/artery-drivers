@@ -10,7 +10,7 @@ use crate::tx::{Endpoints, Key};
 use std::vec;
 use std::vec::Vec;
 
-fn ready_device() -> Device {
+pub(super) fn ready_device() -> Device {
     let device = Device::new();
     let bytes = image(|bytes| {
         bytes[12..18].copy_from_slice(&[2, 0, 0, 0, 0, 7]);
@@ -52,7 +52,7 @@ const ENDPOINTS: Endpoints = Endpoints {
     data: 9,
 };
 
-fn opened(device: &Device) -> Radio<Device> {
+pub(super) fn opened(device: &Device) -> Radio<Device> {
     let wmi = connected(device);
     Radio::open(wmi, ENDPOINTS).expect("radio")
 }

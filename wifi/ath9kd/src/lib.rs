@@ -7,6 +7,7 @@ pub mod bringup;
 pub mod calib;
 pub mod channel;
 pub mod chip;
+pub mod driver;
 pub mod eeprom;
 pub mod error;
 pub mod firmware;
@@ -26,8 +27,6 @@ pub mod wmi;
 
 #[cfg(not(test))]
 pub mod hardware;
-#[cfg(not(test))]
-pub mod service_blob;
 
 #[cfg(test)]
 mod fake;

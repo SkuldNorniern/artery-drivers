@@ -1,28 +1,46 @@
 #![no_main]
 #![no_std]
 
+extern crate alloc;
+
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::service::{
     CAPABILITY_SERVICE_CONTROL, ServiceMessage, capability_service_connector,
 };
 use artery_abi::usb::CAPABILITY_USB_INTERFACE;
-use artery_abi::wait::{CapabilityHandle, WAIT_TIMEOUT_NONE};
+use artery_abi::wait::{
+    CapabilityHandle, WAIT_SOURCE_CHANNEL_PEER_CLOSED, WAIT_SOURCE_CHANNEL_READABLE,
+    WAIT_STATUS_READY, WAIT_TIMEOUT_NONE, WaitEvent,
+};
 use artery_panic as _;
 use artery_program::line::{Part, write};
 use artery_program::time::monotonic_ns;
-use artery_program::{Kernel, exit, granted, kernel as machine, require};
+use artery_program::{Kernel, exit, kernel as machine, require};
 use artery_syscall::heap::Allocator;
 use ath9kd::bringup;
 use ath9kd::channel::Channel;
-use ath9kd::hardware::Usb;
+use ath9kd::driver::Driver;
+use ath9kd::hardware::{BULK_BYTES, Usb};
 use ath9kd::radio::Radio;
-use ath9kd::service_blob;
 use controlport::channel::{ServiceInput, receive_service_input, send_service};
 use firmwareport::message::Request;
+use softmac::blob;
+use softmac::cipher::Cipher;
+use softmac::link::BAND_2GHZ;
+use softmac::ports::Ports;
+use softmac::session::{Received, Session};
+use usbgrant::interface::Interface;
+use wifiport::assembler::Assembler;
 
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
 
+const CONTROL_KEY: u64 = 2;
+const CONTROL_CLOSED_KEY: u64 = 3;
+const WIFI_KEY: u64 = 4;
+const WIFI_CLOSED_KEY: u64 = 5;
+const NIC_KEY: u64 = 6;
+const NIC_CLOSED_KEY: u64 = 7;
 const CONNECTOR: u32 = match capability_service_connector(1) {
     Some(capability) => capability,
     None => panic!("the first connector slot has no capability"),
@@ -56,11 +74,9 @@ pub extern "C" fn _start() -> ! {
     let mut kernel = machine();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
     let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
-    let Some(interface) = granted(&mut kernel, CAPABILITY_USB_INTERFACE) else {
-        fail(&mut kernel, console, b"usb", b"no interface grant");
-    };
+    let grant = require(&mut kernel, CAPABILITY_USB_INTERFACE);
     let connector = require(&mut kernel, CONNECTOR);
-    let Some(session) = service_blob::open_session(&mut kernel, &connector) else {
+    let Some(session_channel) = blob::open_session(&mut kernel, &connector) else {
         fail(&mut kernel, console, b"firmware", b"no session");
     };
     let request = Request {
@@ -68,14 +84,19 @@ pub extern "C" fn _start() -> ! {
         role: ROLE,
         version: VERSION,
     };
-    let image = match service_blob::fetch(&mut kernel, &session, &request) {
+    let image = match blob::fetch(&mut kernel, &session_channel, &request) {
         Ok(image) => image,
         Err(why) => fail(&mut kernel, console, b"firmware", why),
     };
-    let Some(usb) = Usb::new(interface) else {
-        fail(&mut kernel, console, b"usb", b"bulk memory refused");
+    let Some(interface) = Interface::open(machine(), grant, BULK_BYTES) else {
+        fail(
+            &mut kernel,
+            console,
+            b"usb",
+            b"transfer memory or wait refused",
+        );
     };
-    let (wmi, version, endpoints) = match bringup::start(usb, image) {
+    let (wmi, version, endpoints) = match bringup::start(Usb::new(interface), image) {
         Ok(started) => started,
         Err(_) => fail(&mut kernel, console, b"bring-up", b"target did not start"),
     };
@@ -121,6 +142,17 @@ pub extern "C" fn _start() -> ! {
             b"reset or calibration did not complete",
         );
     }
+    let address = radio.address;
+    let mut driver = Driver::new(radio);
+    let Some(mut ports) = Ports::new(machine()) else {
+        fail(&mut kernel, console, b"ports", b"packet pool did not map");
+    };
+    let usb = driver.radio.wmi.transport().interface();
+    if !(usb.watch(control, CONTROL_KEY, WAIT_SOURCE_CHANNEL_READABLE)
+        && usb.watch(control, CONTROL_CLOSED_KEY, WAIT_SOURCE_CHANNEL_PEER_CLOSED))
+    {
+        fail(&mut kernel, console, b"wait", b"control not watched");
+    }
     write(
         &mut kernel,
         console,
@@ -130,15 +162,77 @@ pub extern "C" fn _start() -> ! {
             Part::Text(b", calibrated, receive enabled\n"),
         ],
     );
+    let mut station = Session::new(address, BAND_2GHZ, Cipher::Hardware);
+    let mut assembler = Assembler::new();
     let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
     loop {
-        if !service_blob::wait_readable(&mut kernel, &control, WAIT_TIMEOUT_NONE) {
+        let now = milliseconds();
+        let deadline = [station.deadline(), driver.radio.deadline()]
+            .into_iter()
+            .flatten()
+            .min();
+        let timeout = deadline.map_or(WAIT_TIMEOUT_NONE, |deadline| {
+            i64::try_from(deadline.saturating_sub(now)).unwrap_or(i64::MAX)
+        });
+        let mut events = [WaitEvent::empty(); 8];
+        if !driver
+            .radio
+            .wmi
+            .transport()
+            .interface()
+            .wait_events(&mut events, timeout)
+        {
             break;
         }
-        if let Some(ServiceInput::Stop) = receive_service_input(&mut kernel, &control) {
+        let ready = |key: u64| {
+            events
+                .iter()
+                .any(|event| event.key == key && event.status == WAIT_STATUS_READY)
+        };
+        if ready(CONTROL_CLOSED_KEY) {
+            break;
+        }
+        if ready(CONTROL_KEY) {
+            match receive_service_input(&mut kernel, &control) {
+                Some(ServiceInput::Stop) => break,
+                Some(ServiceInput::Session(endpoint)) => {
+                    let usb = driver.radio.wmi.transport().interface();
+                    usb.watch(endpoint, WIFI_KEY, WAIT_SOURCE_CHANNEL_READABLE);
+                    usb.watch(endpoint, WIFI_CLOSED_KEY, WAIT_SOURCE_CHANNEL_PEER_CLOSED);
+                    ports.open_wifi(endpoint, address);
+                }
+                Some(ServiceInput::NicSession(endpoint)) => {
+                    let usb = driver.radio.wmi.transport().interface();
+                    usb.watch(endpoint, NIC_KEY, WAIT_SOURCE_CHANNEL_READABLE);
+                    usb.watch(endpoint, NIC_CLOSED_KEY, WAIT_SOURCE_CHANNEL_PEER_CLOSED);
+                    ports.open_nic(endpoint, address, station.carrier());
+                }
+                None => {}
+            }
+        }
+        if ready(WIFI_CLOSED_KEY) {
+            ports.close_wifi();
+        }
+        if ready(NIC_CLOSED_KEY) {
+            ports.close_nic();
+        }
+        let polled = driver
+            .radio
+            .poll(|reception| station.receive(&mut ports, &Received::from(reception)));
+        match polled {
+            Ok(poll) if !poll.fatal => {}
+            _ => break,
+        }
+        let now = milliseconds();
+        driver.now = now;
+        ports.serve_stack(&mut assembler, &mut station, &mut driver, now);
+        ports.serve_nic(&mut station, &mut driver);
+        station.tick(&mut driver, &mut ports, now);
+        if driver.radio.tick(now).is_err() {
             break;
         }
     }
+    let _ = driver.radio.unbind();
     let _ = send_service(&mut kernel, &control, &ServiceMessage::stopping());
     exit(&mut kernel, 0)
 }

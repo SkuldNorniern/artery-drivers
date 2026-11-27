@@ -116,6 +116,9 @@ dependencies = [
  "artery-syscall",
  "controlport",
  "firmwareport",
+ "softmac",
+ "usbgrant",
+ "wifiport",
 ]
 
 [[package]]
