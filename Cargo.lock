@@ -1012,6 +1012,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtlusb"
+version = "0.0.1"
+dependencies = [
+ "usbgrant",
+ "wifiport",
+]
+
+[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
