@@ -1,0 +1,213 @@
+use crate::bringup::start;
+use crate::error::Error;
+use crate::fake::Device;
+use crate::htc;
+use crate::regs::{WRITES_PER_COMMAND, Write};
+use crate::transport::Fault;
+use crate::wmi::{Command, Wmi};
+use std::vec;
+use std::vec::Vec;
+
+fn image(length: usize) -> Vec<u8> {
+    vec![0xA5; length]
+}
+
+fn connected(device: &Device) -> Wmi<Device> {
+    let (wmi, _) = start(device.clone(), &image(64)).expect("bring-up against the scripted device");
+    wmi
+}
+
+#[test]
+fn firmware_download_sends_512_byte_blocks_then_the_text_address() {
+    let device = Device::new();
+    start(device.clone(), &image(1300)).expect("bring-up");
+    let state = device.state();
+    let downloads = &state.downloads;
+    assert_eq!(downloads.len(), 4);
+    assert_eq!(downloads[0], (0x30, 0x5010, vec![0xA5; 512]));
+    assert_eq!(downloads[1], (0x30, 0x5012, vec![0xA5; 512]));
+    assert_eq!(downloads[2], (0x30, 0x5014, vec![0xA5; 276]));
+    assert_eq!(downloads[3], (0x31, 0x9030, Vec::new()));
+}
+
+#[test]
+fn empty_firmware_is_refused_before_any_transfer() {
+    let device = Device::new();
+    let result = start(device.clone(), &[]);
+    assert!(matches!(result, Err(Error::EmptyFirmware)));
+    assert!(device.state().downloads.is_empty());
+}
+
+#[test]
+fn firmware_longer_than_the_load_window_is_refused_before_any_transfer() {
+    let device = Device::new();
+    let result = start(device.clone(), &image(0x402001));
+    assert!(matches!(result, Err(Error::FirmwareTooLarge)));
+    assert!(device.state().downloads.is_empty());
+}
+
+#[test]
+fn bringup_connects_wmi_on_the_endpoint_the_target_assigns() {
+    let device = Device::new();
+    device.state().set_wmi_endpoint(5);
+    let (_, version) = start(device.clone(), &image(64)).expect("bring-up");
+    assert_eq!((version.major, version.minor), (1, 4));
+    let state = device.state();
+    let sent = &state.sent;
+    assert_eq!(sent[0][..8], [0, 0, 0, 10, 0, 0, 0, 0]);
+    assert_eq!(sent[0][8..], [0, 2, 1, 0, 0, 0, 3, 4, 0, 0]);
+    assert_eq!(sent[1][8..], [0, 5, 1, 33]);
+    assert_eq!(sent[2][8..], [0, 4]);
+    assert_eq!(sent[3][0], 5);
+}
+
+#[test]
+fn connect_refusal_status_is_reported_as_refused() {
+    let device = Device::new();
+    device.state().connect_status = 1;
+    let result = start(device, &image(64));
+    assert!(matches!(result, Err(Error::Refused(1))));
+}
+
+#[test]
+fn connect_endpoint_outside_the_target_range_is_refused() {
+    for endpoint in [0u8, 22] {
+        let device = Device::new();
+        device.state().connect_endpoint = endpoint;
+        let result = start(device, &image(64));
+        assert!(matches!(result, Err(Error::BadEndpoint(e)) if e == endpoint));
+    }
+}
+
+#[test]
+fn target_that_never_reports_ready_times_out_instead_of_hanging() {
+    let device = Device::new();
+    device.state().ready = false;
+    let result = start(device, &image(64));
+    assert!(matches!(result, Err(Error::Transport(Fault::Timeout))));
+}
+
+#[test]
+fn firmware_version_outside_the_supported_range_is_refused() {
+    for (major, minor) in [(1, 2), (1, 5), (2, 3)] {
+        let device = Device::new();
+        device.state().version = (major, minor);
+        let result = start(device, &image(64));
+        assert!(matches!(
+            result,
+            Err(Error::Version { major: a, minor: b }) if a == major && b == minor
+        ));
+    }
+}
+
+#[test]
+fn command_skips_events_and_replies_that_carry_another_sequence_number() {
+    let device = Device::new();
+    let mut wmi = connected(&device);
+    device.state().noise = true;
+    let mut reply = [0u8; 4];
+    let count = wmi
+        .command(Command::GetFwVersion, &[], &mut reply)
+        .expect("reply after the noise");
+    assert_eq!(count, 4);
+    assert_eq!(reply, [0, 1, 0, 4]);
+}
+
+#[test]
+fn command_gives_up_after_a_bounded_number_of_unrelated_frames() {
+    let device = Device::new();
+    let mut wmi = connected(&device);
+    device.state().chatter = true;
+    let mut reply = [0u8; 4];
+    let result = wmi.command(Command::GetFwVersion, &[], &mut reply);
+    assert!(matches!(result, Err(Error::NoReply)));
+}
+
+#[test]
+fn each_command_carries_its_id_and_the_next_sequence_number_big_endian() {
+    let device = Device::new();
+    let mut wmi = connected(&device);
+    let before = device.state().sent.len();
+    let mut reply = [0u8; 4];
+    wmi.command(Command::GetFwVersion, &[], &mut reply)
+        .expect("version");
+    let state = device.state();
+    let frame = &state.sent[before];
+    assert_eq!(frame[..4], [2, 0, 0, 4]);
+    assert_eq!(frame[8..], [0, 3, 0, 2]);
+}
+
+#[test]
+fn register_writes_are_split_into_commands_of_at_most_sixty_two_entries() {
+    let device = Device::new();
+    let mut wmi = connected(&device);
+    let before = device.state().sent.len();
+    let writes: Vec<Write> = (0..70)
+        .map(|i| Write {
+            address: 0x9800 + 4 * i,
+            value: i,
+        })
+        .collect();
+    wmi.write(&writes).expect("writes");
+    let state = device.state();
+    let sent = &state.sent[before..];
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].len(), 8 + 4 + WRITES_PER_COMMAND * 8);
+    assert_eq!(sent[1].len(), 8 + 4 + 8 * 8);
+    drop(state);
+    assert_eq!(wmi.read(0x9800 + 4 * 69), Ok(69));
+}
+
+#[test]
+fn register_read_returns_the_value_written_to_that_address() {
+    let device = Device::new();
+    let mut wmi = connected(&device);
+    wmi.write(&[Write {
+        address: 0x7000,
+        value: 0xDEAD_BEEF,
+    }])
+    .expect("write");
+    assert_eq!(wmi.read(0x7000), Ok(0xDEAD_BEEF));
+    assert_eq!(wmi.read(0x7004), Ok(0));
+}
+
+#[test]
+fn read_modify_write_clears_then_sets_bits_in_one_command() {
+    let device = Device::new();
+    let mut wmi = connected(&device);
+    wmi.write(&[Write {
+        address: 0x1000,
+        value: 0xF0,
+    }])
+    .expect("write");
+    wmi.read_modify_write(0x1000, 0x1, 0xF0).expect("rmw");
+    assert_eq!(wmi.read(0x1000), Ok(0x1));
+}
+
+#[test]
+fn htc_frame_length_is_big_endian_and_follows_the_header() {
+    let mut out = [0u8; 16];
+    let total = htc::encode(3, &[1, 2, 3], &mut out).expect("encode");
+    assert_eq!(out[..total], [3, 0, 0, 3, 0, 0, 0, 0, 1, 2, 3]);
+}
+
+#[test]
+fn frame_with_a_trailer_is_refused_rather_than_misread() {
+    let frame = [0, 2, 0, 0, 0, 0, 0, 0];
+    assert!(matches!(htc::decode(&frame), Err(Error::Malformed)));
+}
+
+#[test]
+fn frame_claiming_more_payload_than_it_holds_is_malformed() {
+    let frame = [0, 0, 0, 9, 0, 0, 0, 0, 1, 2];
+    assert!(matches!(htc::decode(&frame), Err(Error::Malformed)));
+}
+
+#[test]
+fn htc_frame_larger_than_its_output_buffer_is_refused() {
+    let mut out = [0u8; 8];
+    assert!(matches!(
+        htc::encode(0, &[0; 4], &mut out),
+        Err(Error::TooLong)
+    ));
+}

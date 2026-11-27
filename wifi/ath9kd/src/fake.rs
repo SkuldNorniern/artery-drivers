@@ -1,0 +1,176 @@
+use crate::transport::{Fault, Transport};
+use std::cell::{RefCell, RefMut};
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+use std::vec::Vec;
+
+pub struct State {
+    pub downloads: Vec<(u8, u16, Vec<u8>)>,
+    pub sent: Vec<Vec<u8>>,
+    pub registers: BTreeMap<u32, u32>,
+    pub ready: bool,
+    pub connect_status: u8,
+    pub connect_endpoint: u8,
+    pub version: (u16, u16),
+    pub chatter: bool,
+    pub noise: bool,
+    inbox: VecDeque<Vec<u8>>,
+    wmi_endpoint: u8,
+}
+
+#[derive(Clone)]
+pub struct Device(Rc<RefCell<State>>);
+
+impl Default for Device {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Device {
+    pub fn new() -> Self {
+        Self(Rc::new(RefCell::new(State {
+            downloads: Vec::new(),
+            sent: Vec::new(),
+            registers: BTreeMap::new(),
+            ready: true,
+            connect_status: 0,
+            connect_endpoint: 2,
+            version: (1, 4),
+            chatter: false,
+            noise: false,
+            inbox: VecDeque::new(),
+            wmi_endpoint: 2,
+        })))
+    }
+
+    pub fn state(&self) -> RefMut<'_, State> {
+        self.0.borrow_mut()
+    }
+}
+
+impl State {
+    pub fn set_wmi_endpoint(&mut self, endpoint: u8) {
+        self.wmi_endpoint = endpoint;
+        self.connect_endpoint = endpoint;
+    }
+
+    fn frame(endpoint: u8, payload: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::from([endpoint, 0]);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        frame.extend_from_slice(&[0; 4]);
+        frame.extend_from_slice(payload);
+        frame
+    }
+
+    fn wmi_reply(&mut self, command: u16, sequence: u16, body: &[u8]) {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&command.to_be_bytes());
+        payload.extend_from_slice(&sequence.to_be_bytes());
+        payload.extend_from_slice(body);
+        let endpoint = self.wmi_endpoint;
+        self.inbox.push_back(Self::frame(endpoint, &payload));
+    }
+
+    fn answer_wmi(&mut self, payload: &[u8]) {
+        let command = u16::from_be_bytes([payload[0], payload[1]]);
+        let sequence = u16::from_be_bytes([payload[2], payload[3]]);
+        let params = &payload[4..];
+        if self.noise {
+            self.wmi_reply(0x1001, 0, &[]);
+        }
+        if self.chatter {
+            for _ in 0..32 {
+                self.wmi_reply(0x1002, 0, &[]);
+            }
+            return;
+        }
+        match command {
+            3 => {
+                let (major, minor) = self.version;
+                let mut body = major.to_be_bytes().to_vec();
+                body.extend_from_slice(&minor.to_be_bytes());
+                self.wmi_reply(command, sequence.wrapping_sub(1), &body);
+                self.wmi_reply(command, sequence, &body);
+            }
+            20 => {
+                let mut body = Vec::new();
+                let (addresses, _) = params.as_chunks::<4>();
+                for address in addresses {
+                    let address = u32::from_be_bytes(*address);
+                    let value = self.registers.get(&address).copied().unwrap_or(0);
+                    body.extend_from_slice(&value.to_be_bytes());
+                }
+                self.wmi_reply(command, sequence, &body);
+            }
+            21 => {
+                let (pairs, _) = params.as_chunks::<8>();
+                for pair in pairs {
+                    let address = u32::from_be_bytes([pair[0], pair[1], pair[2], pair[3]]);
+                    let value = u32::from_be_bytes([pair[4], pair[5], pair[6], pair[7]]);
+                    self.registers.insert(address, value);
+                }
+                self.wmi_reply(command, sequence, &0u32.to_be_bytes());
+            }
+            32 => {
+                let address = u32::from_be_bytes([params[0], params[1], params[2], params[3]]);
+                let set = u32::from_be_bytes([params[4], params[5], params[6], params[7]]);
+                let clear = u32::from_be_bytes([params[8], params[9], params[10], params[11]]);
+                let old = self.registers.get(&address).copied().unwrap_or(0);
+                self.registers.insert(address, (old & !clear) | set);
+                self.wmi_reply(command, sequence, &0u32.to_be_bytes());
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Transport for Device {
+    fn control_out(&mut self, request: u8, value: u16, data: &[u8]) -> Result<(), Fault> {
+        self.state().control_out(request, value, data)
+    }
+
+    fn interrupt_out(&mut self, frame: &[u8]) -> Result<(), Fault> {
+        self.state().interrupt_out(frame)
+    }
+
+    fn interrupt_in(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
+        self.state().interrupt_in(out)
+    }
+}
+
+impl State {
+    fn control_out(&mut self, request: u8, value: u16, data: &[u8]) -> Result<(), Fault> {
+        self.downloads.push((request, value, data.to_vec()));
+        if request == 0x31 && self.ready {
+            let mut payload = Vec::from([0, 1]);
+            payload.extend_from_slice(&[0, 33, 0, 128, 8, 0]);
+            self.inbox.push_back(Self::frame(0, &payload));
+        }
+        Ok(())
+    }
+
+    fn interrupt_out(&mut self, frame: &[u8]) -> Result<(), Fault> {
+        self.sent.push(frame.to_vec());
+        let endpoint = frame[0];
+        let payload = &frame[8..];
+        if endpoint == 0 {
+            if payload[..2] == [0, 2] {
+                let service = [payload[2], payload[3]];
+                let mut reply = Vec::from([0, 3]);
+                reply.extend_from_slice(&service);
+                reply.extend_from_slice(&[self.connect_status, self.connect_endpoint, 1, 0, 0, 0]);
+                self.inbox.push_back(Self::frame(0, &reply));
+            }
+        } else if endpoint == self.wmi_endpoint {
+            self.answer_wmi(payload);
+        }
+        Ok(())
+    }
+
+    fn interrupt_in(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
+        let frame = self.inbox.pop_front().ok_or(Fault::Timeout)?;
+        out[..frame.len()].copy_from_slice(&frame);
+        Ok(frame.len())
+    }
+}

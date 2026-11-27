@@ -88,6 +88,19 @@ grants = ["console", "pci-function", "service-control"]
 firmware = []
 
 [[driver]]
+name = "ath9kd"
+path = "wifi/ath9kd"
+version = "0.0.1"
+class = "wifi"
+role = "wifi"
+arch = ["x86_64"]
+interface = "wifiport"
+interface_version = 1
+match = ["usb:0cf3:9271", "usb:07b8:9271", "usb:0846:9030"]
+grants = ["console", "usb-interface", "service-control", "service-connector"]
+firmware = ["ar9271-htc@1.4.0"]
+
+[[driver]]
 name = "bcm43d"
 path = "wifi/bcm43d"
 version = "0.0.1"
