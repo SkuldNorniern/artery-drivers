@@ -206,6 +206,7 @@ dependencies = [
  "artery-syscall",
  "controlport",
  "hci",
+ "usbgrant",
 ]
 
 [[package]]

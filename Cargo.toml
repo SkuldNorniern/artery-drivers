@@ -18,6 +18,7 @@ hci = { path = "../Artery/hci" }
 controlport = { path = "../Artery/controlport" }
 firmwareport = { path = "../Artery/firmwareport", features = ["channel"] }
 ieee80211 = { path = "../Artery/ieee80211" }
+usbgrant = { path = "usb/lib/usbgrant" }
 nicport = { path = "../Artery/nicport" }
 wifiport = { path = "../Artery/wifiport", features = ["channel"] }
 wifisim = { path = "../Artery/wifisim" }

@@ -2,15 +2,11 @@
 #![no_std]
 
 use artery_abi::console::CAPABILITY_CONSOLE;
-use artery_abi::errno as abi_errno;
 use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
-use artery_abi::usb::{
-    CAPABILITY_USB_INTERFACE, TRANSFER_BULK, TRANSFER_CONTROL, TRANSFER_INTERRUPT,
-    endpoint_argument,
-};
+use artery_abi::usb::CAPABILITY_USB_INTERFACE;
 use artery_abi::wait::{
-    CapabilityHandle, WAIT_SOURCE_CHANNEL_READABLE, WAIT_SOURCE_USB_TRANSFER, WAIT_TIMEOUT_NONE,
-    WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
+    CapabilityHandle, WAIT_SOURCE_CHANNEL_READABLE, WAIT_TIMEOUT_NONE, WAIT_TRIGGER_LEVEL,
+    WaitEvent, WaitRegistration,
 };
 use artery_panic as _;
 use artery_program::line::Line;
@@ -21,6 +17,8 @@ use btusbd::link::Link;
 use btusbd::transport::{Fault, Transport};
 use btusbd::vendor::Vendor;
 use controlport::channel::send_service;
+use usbgrant::bus::{Control, Pipe, Pipes, setup};
+use usbgrant::interface::Interface;
 
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
@@ -29,97 +27,35 @@ const EVENTS: u8 = 0x81;
 const ACL_IN: u8 = 0x82;
 const ACL_OUT: u8 = 0x02;
 const CONTROL_OUT_CLASS_INTERFACE: u8 = 0x20;
-const BIND_ATTEMPTS: u32 = 600;
-const BIND_RETRY_MS: u64 = 100;
-const TRANSFER_TIMEOUT_MS: i64 = 5_000;
+const COMMAND_BYTES: usize = 4 + u8::MAX as usize;
+const REGION_BYTES: usize = 4096;
+const TRANSFER_TIMEOUT_MS: u32 = 5_000;
 
-struct Usb<'a> {
-    kernel: &'a mut Kernel,
-    interface: CapabilityHandle,
+struct Usb {
+    interface: Interface,
 }
 
-impl Usb<'_> {
-    fn submit(
-        &mut self,
-        endpoint: u8,
-        transfer: u8,
-        buffer: &[u8],
-        setup: u64,
-    ) -> Result<(), Fault> {
-        let argument = endpoint_argument(endpoint, transfer);
-        for _ in 0..BIND_ATTEMPTS {
-            let errno = self
-                .kernel
-                .usb_submit(&self.interface, argument, buffer, setup)
-                .errno;
-            if errno == 0 {
-                return Ok(());
-            }
-            if errno != abi_errno::EBADF {
-                return Err(Fault::Disconnected);
-            }
-            let _ = self.kernel.wait_ms(BIND_RETRY_MS);
-        }
-        Err(Fault::Disconnected)
-    }
-
-    fn complete(&mut self, endpoint: u8, transfer: u8, out: &mut [u8]) -> Result<usize, Fault> {
-        let mut wait = CapabilityHandle::empty();
-        if self.kernel.wait_create(&mut wait).errno != 0 {
-            return Err(Fault::Disconnected);
-        }
-        let registration = WaitRegistration {
-            wait,
-            subject: self.interface,
-            key: 1,
-            trigger: WAIT_TRIGGER_LEVEL,
-            source: WAIT_SOURCE_USB_TRANSFER,
-        };
-        let mut events = [WaitEvent::empty(); 2];
-        let registered = self.kernel.wait_register(&registration).errno;
-        let waited = if registered == 0 {
-            self.kernel
-                .wait(&wait, &mut events, TRANSFER_TIMEOUT_MS)
-                .errno
-        } else {
-            registered
-        };
-        let _ = self.kernel.wait_close(&wait);
-        match waited {
-            0 => {}
-            abi_errno::ETIMEDOUT => return Err(Fault::Timeout),
-            _ => return Err(Fault::Disconnected),
-        }
-        let argument = endpoint_argument(endpoint, transfer);
-        let collected = self.kernel.usb_collect(&self.interface, argument, out);
-        if collected.errno != 0 {
-            return Err(Fault::Stalled);
-        }
-        Ok(collected.result as usize)
-    }
-}
-
-impl Transport for Usb<'_> {
+impl Transport for Usb {
     fn send_command(&mut self, packet: &[u8]) -> Result<(), Fault> {
-        let [low, high] = (packet.len() as u16).to_le_bytes();
-        let setup = u64::from_le_bytes([CONTROL_OUT_CLASS_INTERFACE, 0, 0, 0, 0, 0, low, high]);
-        self.submit(0, TRANSFER_CONTROL, packet, setup)?;
-        self.complete(0, TRANSFER_CONTROL, &mut []).map(|_| ())
+        let request = setup(CONTROL_OUT_CLASS_INTERFACE, 0, 0, 0, packet.len() as u16);
+        let mut buffer = [0u8; COMMAND_BYTES];
+        let copy = buffer.get_mut(..packet.len()).ok_or(Fault::Stalled)?;
+        copy.copy_from_slice(packet);
+        self.interface.control(request, copy).map(drop)
     }
 
     fn receive_event(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
-        self.submit(EVENTS, TRANSFER_INTERRUPT, out, 0)?;
-        self.complete(EVENTS, TRANSFER_INTERRUPT, out)
+        self.interface
+            .receive(Pipe::interrupt(EVENTS), out, TRANSFER_TIMEOUT_MS)
     }
 
     fn send_acl(&mut self, packet: &[u8]) -> Result<(), Fault> {
-        self.submit(ACL_OUT, TRANSFER_BULK, packet, 0)?;
-        self.complete(ACL_OUT, TRANSFER_BULK, &mut []).map(|_| ())
+        self.interface.send(Pipe::bulk(ACL_OUT), packet)
     }
 
     fn receive_acl(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
-        self.submit(ACL_IN, TRANSFER_BULK, out, 0)?;
-        self.complete(ACL_IN, TRANSFER_BULK, out)
+        self.interface
+            .receive(Pipe::bulk(ACL_IN), out, TRANSFER_TIMEOUT_MS)
     }
 }
 
@@ -161,13 +97,13 @@ pub extern "C" fn _start() -> ! {
         });
         exit(&mut kernel, 1)
     };
-    let identity = {
-        let mut link = Link::new(Usb {
-            kernel: &mut kernel,
-            interface,
+    let Some(interface) = Interface::open(machine(), interface, REGION_BYTES) else {
+        say(&mut kernel, console, |line| {
+            line.text(b"usb transfer memory refused");
         });
-        identify(&mut link)
+        exit(&mut kernel, 1)
     };
+    let identity = identify(&mut Link::new(Usb { interface }));
     let identity = match identity {
         Ok(identity) => identity,
         Err(_) => {

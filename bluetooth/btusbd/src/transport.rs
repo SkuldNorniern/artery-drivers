@@ -1,9 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fault {
-    Stalled,
-    Timeout,
-    Disconnected,
-}
+pub use usbgrant::bus::Fault;
 
 pub trait Transport {
     fn send_command(&mut self, packet: &[u8]) -> Result<(), Fault>;
