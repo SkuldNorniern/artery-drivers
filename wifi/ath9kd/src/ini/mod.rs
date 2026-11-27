@@ -36,7 +36,32 @@ fn column_of<const N: usize>(rows: &[[u32; N]], column: usize) -> impl Iterator<
     })
 }
 
-pub fn load<T: Transport>(wmi: &mut Wmi<T>, mode: ChannelMode) -> Result<(), Error> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TxGain {
+    Normal,
+    High,
+}
+
+impl TxGain {
+    const HIGH_POWER: u8 = 1;
+
+    pub const fn from_eeprom(kind: u8) -> Self {
+        if kind == Self::HIGH_POWER {
+            Self::High
+        } else {
+            Self::Normal
+        }
+    }
+
+    const fn table(self) -> &'static [[u32; 5]; 33] {
+        match self {
+            Self::Normal => &ar9271::TX_GAIN_NORMAL,
+            Self::High => &ar9271::TX_GAIN_HIGH,
+        }
+    }
+}
+
+pub fn load<T: Transport>(wmi: &mut Wmi<T>, mode: ChannelMode, gain: TxGain) -> Result<(), Error> {
     let column = mode.column();
     wmi.write([Write {
         address: PHY_BASE,
@@ -51,8 +76,8 @@ pub fn load<T: Transport>(wmi: &mut Wmi<T>, mode: ChannelMode) -> Result<(), Err
         value: ADC_INTERNAL_ADDAC,
     }])?;
     wmi.write(column_of(&ar9271::MODES, column))?;
-    wmi.write(column_of(&ar9271::COMMON, 1))?;
-    load_ani(wmi, column)
+    wmi.write(column_of(gain.table(), column))?;
+    wmi.write(column_of(&ar9271::COMMON, 1))
 }
 
 pub fn load_ani<T: Transport>(wmi: &mut Wmi<T>, column: usize) -> Result<(), Error> {
