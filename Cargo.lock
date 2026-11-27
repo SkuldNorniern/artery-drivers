@@ -231,6 +231,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cdcnetd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "nicport",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

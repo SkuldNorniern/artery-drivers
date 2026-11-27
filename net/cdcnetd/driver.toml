@@ -1,0 +1,9 @@
+name = "cdcnetd"
+class = "net"
+role = "ethernet"
+arch = ["x86_64"]
+interface = "nicport"
+interface_version = 1
+match = ["usb:02:06:00", "usb:02:0d:00"]
+grants = ["console", "usb-interface", "service-control"]
+firmware = []

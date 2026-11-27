@@ -25,6 +25,19 @@ grants = ["console", "pci-function", "service-control"]
 firmware = []
 
 [[driver]]
+name = "cdcnetd"
+path = "net/cdcnetd"
+version = "0.0.1"
+class = "net"
+role = "ethernet"
+arch = ["x86_64"]
+interface = "nicport"
+interface_version = 1
+match = ["usb:02:06:00", "usb:02:0d:00"]
+grants = ["console", "usb-interface", "service-control"]
+firmware = []
+
+[[driver]]
 name = "e1000d"
 path = "net/e1000d"
 version = "0.0.1"
