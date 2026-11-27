@@ -4,7 +4,7 @@ use crate::transport::Transport;
 use crate::wmi::Wmi;
 
 const CCA: u32 = 0x9864;
-const CCA_MIN_POWER: u32 = 0x0FF8_0000;
+const CCA_MIN_POWER: u32 = 0x1FF0_0000;
 const FIELD: u32 = 0x1FF;
 const NOMINAL_DBM: i16 = -118;
 const MINIMUM_DBM: i16 = -127;

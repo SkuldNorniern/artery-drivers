@@ -21,6 +21,8 @@ const VERSION_MAJOR: u16 = 0xE;
 const MINOR_MINIMUM: u16 = 1;
 const READS_PER_BATCH: usize = 8;
 pub const BYTES: usize = 376;
+pub const TX_MASK_SUPPORTED: u8 = 1;
+const HEADER_MAC: usize = 12;
 const WORDS: usize = BYTES / 2;
 const BIG_ENDIAN: u8 = 0x01;
 pub const SPURS: usize = 5;
@@ -156,6 +158,12 @@ impl Eeprom {
 
     pub fn regulatory_domain(&self) -> u16 {
         self.u16_at(HEADER_REGULATORY)
+    }
+
+    pub fn mac_address(&self) -> [u8; 6] {
+        let mut address = [0u8; 6];
+        address.copy_from_slice(&self.raw[HEADER_MAC..HEADER_MAC + 6]);
+        address
     }
 
     pub fn rx_mask(&self) -> u8 {

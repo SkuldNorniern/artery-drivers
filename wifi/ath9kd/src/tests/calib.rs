@@ -204,7 +204,7 @@ fn noise_floor_reading_is_sign_extended_and_clamped_to_the_chip_limits() {
     let reading = |nine_bits: u32, busy: bool| {
         let device = Device::new();
         let mut wmi = connected(&device);
-        device.state().registers.insert(0x9864, nine_bits << 19);
+        device.state().registers.insert(0x9864, nine_bits << 20);
         device
             .state()
             .registers

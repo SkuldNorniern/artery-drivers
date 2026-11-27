@@ -10,8 +10,22 @@ const EVENT_BIT: u16 = 0x1000;
 #[repr(u16)]
 pub enum Command {
     GetFwVersion = 3,
+    DisableInterrupts = 4,
+    EnableInterrupts = 5,
+    Initialize = 6,
+    DrainTransmitAll = 11,
+    StartReceive = 12,
+    StopReceive = 13,
+    FlushReceive = 14,
+    SetMode = 15,
+    NodeCreate = 16,
+    NodeRemove = 17,
+    VapRemove = 18,
+    VapCreate = 19,
     RegRead = 20,
     RegWrite = 21,
+    RateUpdate = 23,
+    TargetUpdate = 24,
     RegRmw = 32,
 }
 
@@ -61,6 +75,11 @@ impl<T: Transport> Wmi<T> {
             endpoint,
             sequence: 0,
         }
+    }
+
+    pub fn send(&mut self, command: Command, params: &[u8]) -> Result<(), Error> {
+        let mut status = [0u8; 4];
+        self.command(command, params, &mut status).map(|_| ())
     }
 
     pub fn pause(&mut self, microseconds: u32) {
