@@ -196,6 +196,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "btusbd"
+version = "0.0.1"
+dependencies = [
+ "hci",
+]
+
+[[package]]
 name = "cc"
 version = "1.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -675,6 +682,10 @@ dependencies = [
  "digest 0.11.3",
  "elliptic-curve",
 ]
+
+[[package]]
+name = "hci"
+version = "0.0.1"
 
 [[package]]
 name = "hkdf"
@@ -1191,6 +1202,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stationport"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1325,6 +1344,7 @@ dependencies = [
  "pbkdf2",
  "sha1",
  "sha2 0.11.0",
+ "stationport",
  "wifiport",
  "zeroize",
 ]

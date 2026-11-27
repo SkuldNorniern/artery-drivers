@@ -1,5 +1,5 @@
 [workspace]
-members = ["net/*", "storage/*", "wifi/*"]
+members = ["bluetooth/*", "net/*", "storage/*", "wifi/*"]
 exclude = ["drivercat"]
 resolver = "3"
 
@@ -14,6 +14,7 @@ artery-panic = { path = "../Artery/artery-panic" }
 artery-program = { path = "../Artery/artery-program" }
 artery-syscall = { path = "../Artery/artery-syscall" }
 blockport = { path = "../Artery/blockport" }
+hci = { path = "../Artery/hci" }
 controlport = { path = "../Artery/controlport" }
 firmwareport = { path = "../Artery/firmwareport", features = ["channel"] }
 ieee80211 = { path = "../Artery/ieee80211" }
