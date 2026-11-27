@@ -57,7 +57,7 @@ pub fn enable_bus_master(device: &mut impl Device) -> Result<(), Error> {
     Ok(())
 }
 
-fn hardware_ready(device: &mut impl Device) -> bool {
+fn hardware_ready(device: &mut impl Device) -> Result<bool, Error> {
     set_bits(device, HW_IF_CONFIG, HW_IF_NIC_READY);
     let ready = poll(
         device,
@@ -65,35 +65,35 @@ fn hardware_ready(device: &mut impl Device) -> bool {
         HW_IF_NIC_READY,
         HW_IF_NIC_READY,
         READY_US,
-    );
+    )?;
     if ready {
         set_bits(device, MBOX_SET, MBOX_OS_ALIVE);
     }
-    ready
+    Ok(ready)
 }
 
 pub fn take_ownership(device: &mut impl Device) -> Result<(), Error> {
-    if hardware_ready(device) {
+    if hardware_ready(device)? {
         return Ok(());
     }
     set_bits(device, DBG_LINK_PWR_MGMT, LINK_PWR_MGMT_DISABLED);
-    device.delay_us(LINK_SETTLE_US);
+    device.delay_us(LINK_SETTLE_US)?;
     for _ in 0..PREPARE_ROUNDS {
         set_bits(device, HW_IF_CONFIG, HW_IF_PREPARE);
         let mut waited = 0;
         while waited < PREPARE_WINDOW_US {
-            if hardware_ready(device) {
+            if hardware_ready(device)? {
                 return Ok(());
             }
-            device.delay_us(PREPARE_STEP_US);
+            device.delay_us(PREPARE_STEP_US)?;
             waited += PREPARE_STEP_US;
         }
-        device.delay_us(ROUND_SETTLE_US);
+        device.delay_us(ROUND_SETTLE_US)?;
     }
     Err(Error::NotReady)
 }
 
-pub fn stop_master(device: &mut impl Device) -> bool {
+pub fn stop_master(device: &mut impl Device) -> Result<bool, Error> {
     set_bits(device, RESET, RESET_STOP_MASTER);
     poll(
         device,
@@ -104,9 +104,9 @@ pub fn stop_master(device: &mut impl Device) -> bool {
     )
 }
 
-pub fn software_reset(device: &mut impl Device) {
+pub fn software_reset(device: &mut impl Device) -> Result<(), Error> {
     set_bits(device, RESET, RESET_SW);
-    device.delay_us(RESET_SETTLE_US);
+    device.delay_us(RESET_SETTLE_US)
 }
 
 pub fn power_up(device: &mut impl Device) -> Result<(), Error> {
@@ -120,17 +120,18 @@ pub fn power_up(device: &mut impl Device) -> Result<(), Error> {
         GP_MAC_CLOCK_READY,
         GP_MAC_CLOCK_READY,
         CLOCK_US,
-    ) {
+    )? {
         Ok(())
     } else {
         Err(Error::ClockStuck)
     }
 }
 
-pub fn power_down(device: &mut impl Device) {
-    stop_master(device);
-    software_reset(device);
+pub fn power_down(device: &mut impl Device) -> Result<(), Error> {
+    stop_master(device)?;
+    software_reset(device)?;
     clear_bits(device, GP_CNTRL, GP_INIT_DONE);
+    Ok(())
 }
 
 fn grab_access(device: &mut impl Device) -> Result<(), Error> {
@@ -141,7 +142,7 @@ fn grab_access(device: &mut impl Device) -> Result<(), Error> {
         GP_MAC_CLOCK_READY | GP_GOING_TO_SLEEP,
         GP_MAC_CLOCK_READY,
         ACCESS_US,
-    );
+    )?;
     if !ready {
         clear_bits(device, GP_CNTRL, GP_MAC_ACCESS_REQ);
         return Err(Error::ClockStuck);

@@ -3,6 +3,7 @@ mod commands;
 mod memory;
 mod registers;
 
+use crate::pcie::Error;
 use crate::pcie::device::Device;
 use crate::pcie::dma::{Chunk, Dma};
 use crate::synthetic;
@@ -18,6 +19,7 @@ pub struct Options {
     pub msix: bool,
     pub needs_prepare: bool,
     pub clock_stuck: bool,
+    pub clock_lost: bool,
     pub bus_master_ignored: bool,
     pub alive_status: u16,
     pub never_alive: bool,
@@ -39,6 +41,7 @@ impl Default for Options {
             msix: false,
             needs_prepare: false,
             clock_stuck: false,
+            clock_lost: false,
             bus_master_ignored: false,
             alive_status: 0xcafe,
             never_alive: false,
@@ -250,12 +253,14 @@ impl Device for Fake {
         }
     }
 
-    fn delay_us(&mut self, micros: u32) {
+    fn delay_us(&mut self, micros: u32) -> Result<(), Error> {
+        self.now_us().ok_or(Error::Clock)?;
         self.advance_to(self.now + u64::from(micros));
+        Ok(())
     }
 
-    fn now_us(&mut self) -> u64 {
-        self.now
+    fn now_us(&mut self) -> Option<u64> {
+        (!self.options.clock_lost).then_some(self.now)
     }
 
     fn wait_interrupt(&mut self, micros: u32) -> bool {

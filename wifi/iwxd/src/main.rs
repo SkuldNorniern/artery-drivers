@@ -55,7 +55,7 @@ fn bring_up(hw: &mut Ax210, console: CapabilityHandle, ucode: &Ucode<'_>, pnvm: 
     let mut running = match boot::start(hw, &mut arena, ucode) {
         Ok(running) => running,
         Err(error) => {
-            nic::power_down(hw);
+            let _ = nic::power_down(hw);
             fail(&mut machine(), console, b"bring-up", error.reason())
         }
     };
@@ -68,7 +68,7 @@ fn bring_up(hw: &mut Ax210, console: CapabilityHandle, ucode: &Ucode<'_>, pnvm: 
                     .map_err(|_| ())
             });
         if loaded.is_err() {
-            running.stop(hw);
+            let _ = running.stop(hw);
             fail(&mut machine(), console, b"pnvm", b"not loaded");
         }
     }
@@ -139,7 +139,7 @@ pub extern "C" fn _start() -> ! {
             break;
         }
     }
-    running.stop(&mut hw);
+    let _ = running.stop(&mut hw);
     let _ = send_service(&mut kernel, &control, &ServiceMessage::stopping());
     exit(&mut kernel, 0)
 }

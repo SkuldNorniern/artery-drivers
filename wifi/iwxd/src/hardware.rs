@@ -1,3 +1,4 @@
+use crate::pcie::Error;
 use crate::pcie::device::Device;
 use crate::pcie::dma::{Chunk, Dma};
 use artery_abi::wait::{
@@ -122,21 +123,22 @@ impl Device for Ax210 {
         );
     }
 
-    fn delay_us(&mut self, micros: u32) {
-        let start = self.now_us();
+    fn delay_us(&mut self, micros: u32) -> Result<(), Error> {
+        let start = self.now_us().ok_or(Error::Clock)?;
         if micros >= SPIN_LIMIT_US {
             let mut events = [WaitEvent::empty(); 1];
             let _ = self
                 .kernel
                 .wait(&self.sleeper, &mut events, i64::from(micros.div_ceil(1000)));
         }
-        while self.now_us() - start < u64::from(micros) {
+        while self.now_us().ok_or(Error::Clock)?.saturating_sub(start) < u64::from(micros) {
             spin_loop();
         }
+        Ok(())
     }
 
-    fn now_us(&mut self) -> u64 {
-        monotonic_ns().map_or(0, |nanos| nanos / 1000)
+    fn now_us(&mut self) -> Option<u64> {
+        monotonic_ns().map(|nanos| nanos / 1000)
     }
 
     fn wait_interrupt(&mut self, micros: u32) -> bool {
