@@ -41,27 +41,27 @@ fn physical<B: Control>(registers: &mut Registers<B>, address: usize) -> Result<
     Ok(registers.get(EFUSE_CTRL, 1).map_err(bus)? as u8)
 }
 
-fn decode<B: Control, const MAP: usize>(
-    registers: &mut Registers<B>,
+pub fn decode<const MAP: usize>(
     physical_bytes: usize,
+    mut physical: impl FnMut(usize) -> Result<u8, Error>,
 ) -> Result<[u8; MAP], Error> {
     let mut map = [EMPTY; MAP];
     let mut at = 0usize;
-    let mut next = |registers: &mut Registers<B>| -> Result<u8, Error> {
+    let mut next = || -> Result<u8, Error> {
         if at >= physical_bytes {
             return Err(Error::Layout);
         }
-        let value = physical(registers, at)?;
+        let value = physical(at)?;
         at += 1;
         Ok(value)
     };
     loop {
-        let header = next(registers)?;
+        let header = next()?;
         if header == EMPTY {
             return Ok(map);
         }
         let (section, enable) = if header & 0x1F == EXTENDED {
-            let extension = next(registers)?;
+            let extension = next()?;
             if extension & 0x0F == 0x0F {
                 continue;
             }
@@ -77,7 +77,7 @@ fn decode<B: Control, const MAP: usize>(
                 continue;
             }
             let target = section * SECTION_BYTES + word * 2;
-            let (low, high) = (next(registers)?, next(registers)?);
+            let (low, high) = (next()?, next()?);
             let slot = map.get_mut(target..target + 2).ok_or(Error::Layout)?;
             slot.copy_from_slice(&[low, high]);
         }
@@ -98,7 +98,7 @@ pub fn read_map<B: Control, const MAP: usize>(
     registers
         .update(SYS_CLKR, 1, 0, u32::from(SYS_CLKR_LOADER | SYS_CLKR_ANA8M))
         .map_err(bus)?;
-    let map = decode(registers, physical_bytes);
+    let map = decode(physical_bytes, |at| physical(registers, at));
     registers
         .put(EFUSE_ACCESS, 1, u32::from(EFUSE_LOCK))
         .map_err(bus)?;
