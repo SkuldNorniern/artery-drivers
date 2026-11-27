@@ -1,0 +1,6 @@
+role wifi
+stack-size 65536
+required console console write
+required usb-interface usb-interface read,write,wait usb=0bda:8812 usb=0bda:881a
+required service-control channel/endpoint read,write,wait
+required service-connector channel/endpoint read,write,wait
