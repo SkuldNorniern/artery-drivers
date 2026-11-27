@@ -137,6 +137,7 @@ pub struct Nic {
     interface: CapabilityHandle,
     engine: Engine,
     pool: Shared,
+    handoff: CapabilityHandle,
     scratch: Shared,
     mac: [u8; 6],
     inflight: [Option<Request>; LANES],
@@ -176,11 +177,21 @@ impl Nic {
         ) else {
             return Err(b"memory for packets was refused");
         };
+        let mut handoff = CapabilityHandle::empty();
+        let rights = (MMAP_RIGHT_READ | MMAP_RIGHT_WRITE) as u32;
+        if kernel
+            .mem_object_narrow(&pool.object, rights, &mut handoff)
+            .errno
+            != 0
+        {
+            return Err(b"the packet pool could not be shared");
+        }
         Ok(Self {
             kernel: machine(),
             interface: *interface,
             engine: Engine::new(attached.function, LAYOUT, attached.limits, attached.in_size),
             pool,
+            handoff,
             scratch,
             mac: attached.mac,
             inflight: [None; LANES],
@@ -303,7 +314,7 @@ impl NicDriver for Nic {
     }
 
     fn pool(&self) -> CapabilityHandle {
-        self.pool.object
+        self.handoff
     }
 
     fn await_link(&mut self, _kernel: &mut Kernel) -> bool {
