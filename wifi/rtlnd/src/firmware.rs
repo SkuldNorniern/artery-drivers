@@ -2,7 +2,8 @@ use crate::regs::{
     MCUFWDL, MCUFWDL_CHECKSUM, MCUFWDL_ENABLE, MCUFWDL_INIT_READY, MCUFWDL_PAGE, MCUFWDL_PAGE_MASK,
     MCUFWDL_READY, MCUFWDL_ROM_DOWNLOAD, SYS_FUNC_EN_CPU, SYS_FUNC_EN_HIGH,
 };
-use rtlusb::bus::{BLOCK_BYTES, Bus, Registers};
+use rtlusb::bus::{BLOCK_BYTES, Registers};
+use usbgrant::bus::Control;
 
 pub const CHIP: &[u8] = b"rtl8188eu";
 pub const VERSION: &[u8] = b"1";
@@ -49,7 +50,7 @@ impl<'a> Image<'a> {
     }
 }
 
-fn reset_processor<B: Bus>(registers: &mut Registers<B>) -> Result<(), Error> {
+fn reset_processor<B: Control>(registers: &mut Registers<B>) -> Result<(), Error> {
     let high = |registers: &mut Registers<B>, clear, set| {
         registers
             .update(SYS_FUNC_EN_HIGH, 1, u32::from(clear), u32::from(set))
@@ -59,7 +60,7 @@ fn reset_processor<B: Bus>(registers: &mut Registers<B>) -> Result<(), Error> {
     high(registers, 0, SYS_FUNC_EN_CPU)
 }
 
-pub fn download<B: Bus>(registers: &mut Registers<B>, image: &Image<'_>) -> Result<(), Error> {
+pub fn download<B: Control>(registers: &mut Registers<B>, image: &Image<'_>) -> Result<(), Error> {
     let bus = |_| Error::Bus;
     reset_processor(registers)?;
     registers

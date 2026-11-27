@@ -36,7 +36,7 @@ when there is one) at 24 Mbit/s. There is no rate control. One transfer is in fl
 
 Closed. The driver asks `firmwared` for chip `rtl8188eu`, version `1`, roles `fw` and `tables`.
 `fw` is the vendor image as shipped, with its 32-byte header. `tables` is the container described in
-`../rtlusb/README.md`.
+`../lib/rtlusb/README.md`.
 
 ## dongles
 
@@ -49,7 +49,7 @@ differ and nothing here handles them.
 | piece | state |
 | --- | --- |
 | vendor register requests, widths, blocks, polls | host-tested (`rtlusb`) |
-| descriptor walk, endpoint choice | host-tested (`rtlusb`) |
+| descriptor walk, endpoint choice | host-tested (`usbgrant`, `rtlusb`) |
 | efuse decode, address check | host-tested (`rtlusb`) |
 | table container and interpreter | host-tested (`rtlusb`) |
 | firmware header, paged download, checksum and start | host-tested against a fake. Hardware-unproven |

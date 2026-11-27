@@ -24,6 +24,7 @@ firmwareport.workspace = true
 ieee80211.workspace = true
 rtlusb.workspace = true
 softmac.workspace = true
+usbgrant.workspace = true
 wifiport.workspace = true
 
 [dev-dependencies]
