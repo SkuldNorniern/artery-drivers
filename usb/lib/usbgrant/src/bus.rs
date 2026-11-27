@@ -35,6 +35,20 @@ pub trait Control {
     fn pause(&mut self, microseconds: u32);
 }
 
+impl<T: Control + ?Sized> Control for &mut T {
+    fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
+        (**self).control(setup, data)
+    }
+
+    fn set_alternate(&mut self, interface: u8, alternate: u8) -> Result<(), Fault> {
+        (**self).set_alternate(interface, alternate)
+    }
+
+    fn pause(&mut self, microseconds: u32) {
+        (**self).pause(microseconds);
+    }
+}
+
 pub trait Pipes: Control {
     fn send(&mut self, pipe: Pipe, data: &[u8]) -> Result<(), Fault>;
     fn submit_in(&mut self, pipe: Pipe, length: usize) -> Result<(), Fault>;
