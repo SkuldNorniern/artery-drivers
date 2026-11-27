@@ -1,4 +1,4 @@
-use ieee80211::header::{FLAG_FROM_DS, FLAG_TO_DS};
+use ieee80211::header::{FLAG_FROM_DS, FLAG_PROTECTED, FLAG_TO_DS};
 use wifiport::message::{FRAME_MAX, InstallKey, KEY_BYTES, KeyKind, Refusal};
 use wland::bip;
 use wland::ccmp::Ccmp;
@@ -13,6 +13,15 @@ const FC_TYPE_DATA: u8 = 0x08;
 const KEY_ID_SHIFT: u8 = 6;
 const KEY_ID_MASK: u8 = 0xc0;
 const CCMP_KEY_ID_BYTE: usize = 3;
+const CCMP_HEADER: usize = 8;
+const CCMP_EXT_IV: u8 = 0x20;
+const PN_LIMIT: u64 = 1 << 48;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cipher {
+    Software,
+    Hardware,
+}
 
 struct Pairwise {
     transmit: Ccmp,
@@ -25,22 +34,20 @@ struct Integrity {
 }
 
 pub struct Keys {
+    cipher: Cipher,
     pairwise: Option<Pairwise>,
+    hardware_pn: Option<u64>,
     group: [Option<Ccmp>; GROUP_SLOTS],
     integrity: Option<Integrity>,
     scratch: [u8; FRAME_MAX],
 }
 
-impl Default for Keys {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Keys {
-    pub const fn new() -> Self {
+    pub const fn new(cipher: Cipher) -> Self {
         Self {
+            cipher,
             pairwise: None,
+            hardware_pn: None,
             group: [const { None }; GROUP_SLOTS],
             integrity: None,
             scratch: [0; FRAME_MAX],
@@ -48,23 +55,26 @@ impl Keys {
     }
 
     pub const fn has_pairwise(&self) -> bool {
-        self.pairwise.is_some()
+        self.pairwise.is_some() || self.hardware_pn.is_some()
     }
 
     pub fn install(&mut self, key: &InstallKey) -> Result<(), Refusal> {
         match key.kind {
-            KeyKind::Pairwise => {
-                self.pairwise = Some(Pairwise {
-                    transmit: Ccmp::new(key.key),
-                    receive: Ccmp::new(key.key),
-                });
-            }
+            KeyKind::Pairwise => match self.cipher {
+                Cipher::Software => {
+                    self.pairwise = Some(Pairwise {
+                        transmit: Ccmp::new(key.key),
+                        receive: Ccmp::new(key.key),
+                    });
+                }
+                Cipher::Hardware => self.hardware_pn = Some(1),
+            },
             KeyKind::Group => {
                 let slot = self
                     .group
                     .get_mut(usize::from(key.index))
                     .ok_or(Refusal::NoKeySlot)?;
-                *slot = Some(Ccmp::new(key.key));
+                *slot = (self.cipher == Cipher::Software).then(|| Ccmp::new(key.key));
             }
             KeyKind::Integrity => {
                 self.integrity = Some(Integrity {
@@ -77,11 +87,33 @@ impl Keys {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::new();
+        *self = Self::new(self.cipher);
     }
 
     pub fn seal(&mut self, frame: &[u8], out: &mut [u8]) -> Option<usize> {
-        self.pairwise.as_mut()?.transmit.encrypt(frame, out).ok()
+        if let Some(pairwise) = self.pairwise.as_mut() {
+            return pairwise.transmit.encrypt(frame, out).ok();
+        }
+        let pn = self.hardware_pn.as_mut().filter(|pn| **pn < PN_LIMIT)?;
+        let header = header_length(frame)?;
+        let total = frame.len() + CCMP_HEADER;
+        let target = out.get_mut(..total)?;
+        target[..header].copy_from_slice(frame.get(..header)?);
+        target[1] |= FLAG_PROTECTED;
+        let [pn0, pn1, pn2, pn3, pn4, pn5, ..] = pn.to_le_bytes();
+        target[header..header + CCMP_HEADER].copy_from_slice(&[
+            pn0,
+            pn1,
+            0,
+            CCMP_EXT_IV,
+            pn2,
+            pn3,
+            pn4,
+            pn5,
+        ]);
+        target[header + CCMP_HEADER..].copy_from_slice(&frame[header..]);
+        *pn += 1;
+        Some(total)
     }
 
     pub fn open(&mut self, frame: &[u8], out: &mut [u8]) -> Option<usize> {

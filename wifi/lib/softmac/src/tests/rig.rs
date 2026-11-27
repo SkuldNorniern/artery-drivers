@@ -1,4 +1,5 @@
 use crate::air::Air;
+use crate::cipher::Cipher;
 use crate::link::BAND_2GHZ;
 use crate::session::{Received, Session, Sink};
 use ieee80211::Address;
@@ -23,7 +24,7 @@ pub struct Rig<A> {
 impl<A: Wire> Rig<A> {
     pub const fn new(air: A, address: Address) -> Self {
         Self {
-            session: Session::new(address, BAND_2GHZ),
+            session: Session::new(address, BAND_2GHZ, Cipher::Software),
             air,
         }
     }
@@ -65,6 +66,7 @@ impl<A: Wire> Rig<A> {
                     channel: inbound.channel,
                     rssi: inbound.rssi,
                     fcs_error: inbound.fcs_error,
+                    decrypted: false,
                 },
             );
         }
