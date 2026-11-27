@@ -1037,6 +1037,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtl8812aud"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "controlport",
+ "firmwareport",
+ "rtlusb",
+ "softmac",
+ "usbgrant",
+]
+
+[[package]]
 name = "rtlacd"
 version = "0.0.1"
 dependencies = [

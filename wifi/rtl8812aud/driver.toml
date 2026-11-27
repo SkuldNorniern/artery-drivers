@@ -1,0 +1,9 @@
+name = "rtl8812aud"
+class = "wifi"
+role = "wifi"
+arch = ["x86_64"]
+interface = "wifiport"
+interface_version = 1
+match = ["usb:0bda:8812", "usb:0bda:881a"]
+grants = ["console", "usb-interface", "service-control", "service-connector"]
+firmware = ["rtl8812a-nic@52.14"]
