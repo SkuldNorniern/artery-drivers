@@ -4,10 +4,17 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::vec::Vec;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Write(u32, u32),
+    Rmw(u32, u32, u32),
+}
+
 pub struct State {
     pub downloads: Vec<(u8, u16, Vec<u8>)>,
     pub sent: Vec<Vec<u8>>,
     pub registers: BTreeMap<u32, u32>,
+    pub trace: Vec<Op>,
     pub ready: bool,
     pub connect_status: u8,
     pub connect_endpoint: u8,
@@ -34,6 +41,7 @@ impl Device {
             downloads: Vec::new(),
             sent: Vec::new(),
             registers: BTreeMap::new(),
+            trace: Vec::new(),
             ready: true,
             connect_status: 0,
             connect_endpoint: 2,
@@ -111,6 +119,7 @@ impl State {
                     let address = u32::from_be_bytes([pair[0], pair[1], pair[2], pair[3]]);
                     let value = u32::from_be_bytes([pair[4], pair[5], pair[6], pair[7]]);
                     self.registers.insert(address, value);
+                    self.trace.push(Op::Write(address, value));
                 }
                 self.wmi_reply(command, sequence, &0u32.to_be_bytes());
             }
@@ -120,6 +129,7 @@ impl State {
                 let clear = u32::from_be_bytes([params[8], params[9], params[10], params[11]]);
                 let old = self.registers.get(&address).copied().unwrap_or(0);
                 self.registers.insert(address, (old & !clear) | set);
+                self.trace.push(Op::Rmw(address, set, clear));
                 self.wmi_reply(command, sequence, &0u32.to_be_bytes());
             }
             _ => {}
