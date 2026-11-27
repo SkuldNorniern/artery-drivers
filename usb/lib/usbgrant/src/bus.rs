@@ -1,0 +1,69 @@
+use artery_abi::usb::{TRANSFER_BULK, TRANSFER_INTERRUPT};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    Stalled,
+    Timeout,
+    Disconnected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pipe {
+    pub address: u8,
+    pub transfer: u8,
+}
+
+impl Pipe {
+    pub const fn bulk(address: u8) -> Self {
+        Self {
+            address,
+            transfer: TRANSFER_BULK,
+        }
+    }
+
+    pub const fn interrupt(address: u8) -> Self {
+        Self {
+            address,
+            transfer: TRANSFER_INTERRUPT,
+        }
+    }
+}
+
+pub trait Control {
+    fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault>;
+    fn set_alternate(&mut self, interface: u8, alternate: u8) -> Result<(), Fault>;
+    fn pause(&mut self, microseconds: u32);
+}
+
+pub trait Pipes: Control {
+    fn send(&mut self, pipe: Pipe, data: &[u8]) -> Result<(), Fault>;
+    fn submit_in(&mut self, pipe: Pipe, length: usize) -> Result<(), Fault>;
+    fn collect_in(&mut self, pipe: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>>;
+
+    fn receive(&mut self, pipe: Pipe, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
+        self.submit_in(pipe, out.len())?;
+        for _ in 0..timeout_ms {
+            if let Some(done) = self.collect_in(pipe, out) {
+                return done;
+            }
+            self.pause(1000);
+        }
+        Err(Fault::Timeout)
+    }
+}
+
+pub const fn setup(request_type: u8, request: u8, value: u16, index: u16, length: u16) -> [u8; 8] {
+    let [value_low, value_high] = value.to_le_bytes();
+    let [index_low, index_high] = index.to_le_bytes();
+    let [length_low, length_high] = length.to_le_bytes();
+    [
+        request_type,
+        request,
+        value_low,
+        value_high,
+        index_low,
+        index_high,
+        length_low,
+        length_high,
+    ]
+}

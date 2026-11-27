@@ -1,0 +1,45 @@
+use artery_abi::memory::{MMAP_RIGHT_READ, MMAP_RIGHT_WRITE};
+use artery_abi::wait::CapabilityHandle;
+use artery_program::Kernel;
+use core::slice::from_raw_parts_mut;
+
+pub struct Region {
+    pub object: CapabilityHandle,
+    base: *mut u8,
+    bytes: usize,
+}
+
+impl Region {
+    pub fn create(kernel: &mut Kernel, bytes: usize) -> Option<Self> {
+        let mut object = CapabilityHandle::empty();
+        if kernel.mem_object_create(bytes as u64, &mut object).errno != 0 {
+            return None;
+        }
+        let mut base = 0u64;
+        let rights = (MMAP_RIGHT_READ | MMAP_RIGHT_WRITE) as u32;
+        if kernel.mem_object_map(&object, rights, &mut base).errno != 0 || base == 0 {
+            return None;
+        }
+        Some(Self {
+            object,
+            base: base as *mut u8,
+            bytes,
+        })
+    }
+
+    pub const fn len(&self) -> usize {
+        self.bytes
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.bytes == 0
+    }
+
+    /// # Safety
+    /// No transfer may be in flight on the region while the slice is alive.
+    pub unsafe fn bytes_mut(&mut self, length: usize) -> &mut [u8] {
+        // SAFETY: `base` maps `bytes` writable bytes for the life of the process and the length
+        // is clamped to them; exclusivity is the caller's obligation above.
+        unsafe { from_raw_parts_mut(self.base, length.min(self.bytes)) }
+    }
+}

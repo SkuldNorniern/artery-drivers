@@ -1,0 +1,354 @@
+use crate::bus::{Control, Fault, Pipe, Pipes};
+use crate::region::Region;
+use artery_abi::errno as abi_errno;
+use artery_abi::usb::{TRANSFER_BULK, TRANSFER_BYTES_MAX, TRANSFER_CONTROL, endpoint_argument};
+use artery_abi::wait::{
+    CapabilityHandle, WAIT_SOURCE_USB_TRANSFER, WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
+};
+use artery_program::Kernel;
+use artery_program::time::monotonic_ns;
+use core::hint::spin_loop;
+
+const BIND_ATTEMPTS: u32 = 600;
+const BIND_RETRY_MS: u64 = 100;
+const COMPLETE_TIMEOUT_MS: i64 = 5_000;
+const SPURIOUS_WAKE_MS: u64 = 1;
+const LANES: usize = 4;
+const USB_KEY: u64 = 1;
+const MICROSECONDS_PER_MILLISECOND: u32 = 1000;
+const NANOSECONDS_PER_MICROSECOND: u64 = 1000;
+
+struct Lane {
+    pipe: Pipe,
+    region: Option<Region>,
+    flying: bool,
+}
+
+pub struct Interface {
+    kernel: Kernel,
+    handle: CapabilityHandle,
+    blocking: CapabilityHandle,
+    watcher: CapabilityHandle,
+    outbound: Region,
+    lanes: [Option<Lane>; LANES],
+    region_bytes: usize,
+    gone: bool,
+}
+
+fn register(
+    kernel: &mut Kernel,
+    wait: CapabilityHandle,
+    subject: CapabilityHandle,
+    key: u64,
+    source: u32,
+) -> bool {
+    let registration = WaitRegistration {
+        wait,
+        subject,
+        key,
+        trigger: WAIT_TRIGGER_LEVEL,
+        source,
+    };
+    kernel.wait_register(&registration).errno == 0
+}
+
+impl Interface {
+    pub fn open(mut kernel: Kernel, handle: CapabilityHandle, region_bytes: usize) -> Option<Self> {
+        let outbound = Region::create(&mut kernel, region_bytes)?;
+        let mut blocking = CapabilityHandle::empty();
+        let mut watcher = CapabilityHandle::empty();
+        if kernel.wait_create(&mut blocking).errno != 0
+            || kernel.wait_create(&mut watcher).errno != 0
+            || !register(
+                &mut kernel,
+                blocking,
+                handle,
+                USB_KEY,
+                WAIT_SOURCE_USB_TRANSFER,
+            )
+            || !register(
+                &mut kernel,
+                watcher,
+                handle,
+                USB_KEY,
+                WAIT_SOURCE_USB_TRANSFER,
+            )
+        {
+            return None;
+        }
+        Some(Self {
+            kernel,
+            handle,
+            blocking,
+            watcher,
+            outbound,
+            lanes: [const { None }; LANES],
+            region_bytes,
+            gone: false,
+        })
+    }
+
+    pub const fn handle(&self) -> CapabilityHandle {
+        self.handle
+    }
+
+    pub const fn gone(&self) -> bool {
+        self.gone
+    }
+
+    pub fn watch(&mut self, subject: CapabilityHandle, key: u64, source: u32) -> bool {
+        register(&mut self.kernel, self.watcher, subject, key, source)
+    }
+
+    pub fn wait_events(&mut self, events: &mut [WaitEvent], timeout_ms: i64) -> bool {
+        self.kernel.wait(&self.watcher, events, timeout_ms).errno == 0
+    }
+
+    pub fn region(&mut self, bytes: usize) -> Option<Region> {
+        Region::create(&mut self.kernel, bytes)
+    }
+
+    pub fn submit_region(
+        &mut self,
+        pipe: Pipe,
+        region: &Region,
+        offset: usize,
+        length: usize,
+    ) -> Result<(), Fault> {
+        self.submit_object(pipe, region.object, offset, length)
+    }
+
+    fn submit_object(
+        &mut self,
+        pipe: Pipe,
+        object: CapabilityHandle,
+        offset: usize,
+        length: usize,
+    ) -> Result<(), Fault> {
+        let argument = endpoint_argument(pipe.address, pipe.transfer);
+        let errno = self
+            .kernel
+            .usb_submit_region(
+                &self.handle,
+                argument,
+                &object,
+                (offset as u64, length as u64),
+            )
+            .errno;
+        self.submitted(errno)
+    }
+
+    pub fn submit_bytes(&mut self, pipe: Pipe, data: &[u8]) -> Result<(), Fault> {
+        let argument = endpoint_argument(pipe.address, pipe.transfer);
+        let errno = self
+            .kernel
+            .usb_submit(&self.handle, argument, data, 0)
+            .errno;
+        self.submitted(errno)
+    }
+
+    pub fn collect(&mut self, pipe: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>> {
+        let argument = endpoint_argument(pipe.address, pipe.transfer);
+        let reply = self.kernel.usb_collect(&self.handle, argument, out);
+        match reply.errno {
+            0 => Some(Ok(reply.result as usize)),
+            abi_errno::EAGAIN => None,
+            abi_errno::EBADF => {
+                self.gone = true;
+                Some(Err(Fault::Disconnected))
+            }
+            _ => Some(Err(Fault::Stalled)),
+        }
+    }
+
+    fn submitted(&mut self, errno: i32) -> Result<(), Fault> {
+        match errno {
+            0 => Ok(()),
+            abi_errno::EBADF => {
+                self.gone = true;
+                Err(Fault::Disconnected)
+            }
+            _ => Err(Fault::Stalled),
+        }
+    }
+
+    fn submit_control(&mut self, setup: [u8; 8], buffer: &[u8]) -> Result<(), Fault> {
+        let argument = endpoint_argument(0, TRANSFER_CONTROL);
+        let setup = u64::from_le_bytes(setup);
+        for _ in 0..BIND_ATTEMPTS {
+            match self
+                .kernel
+                .usb_submit(&self.handle, argument, buffer, setup)
+                .errno
+            {
+                0 => return Ok(()),
+                abi_errno::EBADF => {
+                    let _ = self.kernel.wait_ms(BIND_RETRY_MS);
+                }
+                _ => return Err(Fault::Stalled),
+            }
+        }
+        self.gone = true;
+        Err(Fault::Disconnected)
+    }
+
+    fn complete(&mut self, pipe: Pipe, out: &mut [u8]) -> Result<usize, Fault> {
+        let mut events = [WaitEvent::empty(); 2];
+        let mut woken = false;
+        loop {
+            match self.collect(pipe, out) {
+                Some(done) => return done,
+                None if woken => {
+                    let _ = self.kernel.wait_ms(SPURIOUS_WAKE_MS);
+                }
+                None => {}
+            }
+            match self
+                .kernel
+                .wait(&self.blocking, &mut events, COMPLETE_TIMEOUT_MS)
+                .errno
+            {
+                0 => woken = true,
+                abi_errno::ETIMEDOUT => return Err(Fault::Timeout),
+                _ => return Err(Fault::Disconnected),
+            }
+        }
+    }
+
+    fn lane(&mut self, pipe: Pipe) -> Result<usize, Fault> {
+        if let Some(index) = self
+            .lanes
+            .iter()
+            .position(|lane| lane.as_ref().is_some_and(|lane| lane.pipe == pipe))
+        {
+            return Ok(index);
+        }
+        let index = self
+            .lanes
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Fault::Stalled)?;
+        let region = if pipe.transfer == TRANSFER_BULK {
+            Some(Region::create(&mut self.kernel, self.region_bytes).ok_or(Fault::Stalled)?)
+        } else {
+            None
+        };
+        self.lanes[index] = Some(Lane {
+            pipe,
+            region,
+            flying: false,
+        });
+        Ok(index)
+    }
+}
+
+impl Control for Interface {
+    fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
+        let mut empty = [0u8; 1];
+        let buffer = if data.is_empty() {
+            &mut empty[..0]
+        } else {
+            data
+        };
+        self.submit_control(setup, buffer)?;
+        self.complete(
+            Pipe {
+                address: 0,
+                transfer: TRANSFER_CONTROL,
+            },
+            buffer,
+        )
+    }
+
+    fn set_alternate(&mut self, interface: u8, alternate: u8) -> Result<(), Fault> {
+        let errno = self
+            .kernel
+            .usb_set_alternate(&self.handle, interface, alternate)
+            .errno;
+        self.submitted(errno)
+    }
+
+    fn pause(&mut self, microseconds: u32) {
+        if microseconds >= MICROSECONDS_PER_MILLISECOND {
+            let _ = self.kernel.wait_ms(u64::from(
+                microseconds.div_ceil(MICROSECONDS_PER_MILLISECOND),
+            ));
+            return;
+        }
+        let start = monotonic_ns().unwrap_or(0);
+        while monotonic_ns().unwrap_or(u64::MAX).saturating_sub(start)
+            < u64::from(microseconds) * NANOSECONDS_PER_MICROSECOND
+        {
+            spin_loop();
+        }
+    }
+}
+
+impl Pipes for Interface {
+    fn send(&mut self, pipe: Pipe, data: &[u8]) -> Result<(), Fault> {
+        if pipe.transfer != TRANSFER_BULK {
+            self.submit_bytes(pipe, data)?;
+            return self.complete(pipe, &mut []).map(drop);
+        }
+        if data.len() > self.region_bytes {
+            return Err(Fault::Stalled);
+        }
+        // SAFETY: every outbound transfer completes before `send` returns, so nothing is in
+        // flight on the region while it is written, and it is borrowed only here.
+        unsafe { self.outbound.bytes_mut(data.len()) }.copy_from_slice(data);
+        self.submit_object(pipe, self.outbound.object, 0, data.len())?;
+        self.complete(pipe, &mut []).map(drop)
+    }
+
+    fn submit_in(&mut self, pipe: Pipe, length: usize) -> Result<(), Fault> {
+        let index = self.lane(pipe)?;
+        let Some(lane) = self.lanes[index].as_mut() else {
+            return Err(Fault::Stalled);
+        };
+        if lane.flying {
+            return Ok(());
+        }
+        let object = lane
+            .region
+            .as_ref()
+            .map(|region| (region.object, region.len()));
+        lane.flying = true;
+        let submitted = match object {
+            Some((_, bytes)) if length > bytes => Err(Fault::Stalled),
+            Some((object, _)) => self.submit_object(pipe, object, 0, length),
+            None => {
+                let buffer = [0u8; TRANSFER_BYTES_MAX];
+                self.submit_bytes(pipe, &buffer[..length.min(TRANSFER_BYTES_MAX)])
+            }
+        };
+        if submitted.is_err()
+            && let Some(lane) = self.lanes[index].as_mut()
+        {
+            lane.flying = false;
+        }
+        submitted
+    }
+
+    fn collect_in(&mut self, pipe: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>> {
+        let index = self.lanes.iter().position(|lane| {
+            lane.as_ref()
+                .is_some_and(|lane| lane.pipe == pipe && lane.flying)
+        })?;
+        let bulk = pipe.transfer == TRANSFER_BULK;
+        let reply = if bulk {
+            self.collect(pipe, &mut [])?
+        } else {
+            self.collect(pipe, out)?
+        };
+        let lane = self.lanes[index].as_mut()?;
+        lane.flying = false;
+        let (Ok(length), true, Some(region)) = (reply, bulk, lane.region.as_mut()) else {
+            return Some(reply);
+        };
+        let count = length.min(out.len());
+        // SAFETY: the transfer that wrote the region has been collected, so it is idle, and
+        // `count` is bounded by the region size inside `bytes_mut`.
+        out[..count].copy_from_slice(unsafe { region.bytes_mut(count) });
+        Some(Ok(count))
+    }
+}

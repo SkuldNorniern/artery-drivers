@@ -1,5 +1,5 @@
 [workspace]
-members = ["bluetooth/*", "net/*", "storage/*", "wifi/*"]
+members = ["bluetooth/*", "net/*", "storage/*", "usb/lib/*", "wifi/*d"]
 exclude = ["drivercat"]
 resolver = "3"
 
