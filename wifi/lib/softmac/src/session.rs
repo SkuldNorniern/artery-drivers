@@ -1,5 +1,5 @@
 use crate::air::Air;
-use crate::cipher::Keys;
+use crate::cipher::{Cipher, Keys};
 use crate::link::{self, Plan, Sweep};
 use ieee80211::data::{Direction, ETHERNET_HEADER, ETHERTYPE_EAPOL, from_ethernet, to_ethernet};
 use ieee80211::header::{
@@ -8,7 +8,7 @@ use ieee80211::header::{
 };
 use ieee80211::management::write_probe_request;
 use ieee80211::{Address, BROADCAST};
-use wifiport::message::{Bind, FRAME_MAX, FrameKind, Message, Refusal, Scan};
+use wifiport::message::{Bind, FRAME_MAX, FrameKind, InstallKey, KeyKind, Message, Refusal, Scan};
 
 const RATES: [u8; 8] = [0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24];
 const SEQUENCE_MASK: u16 = 0x0fff;
@@ -19,6 +19,7 @@ pub struct Received<'a> {
     pub channel: u8,
     pub rssi: i8,
     pub fcs_error: bool,
+    pub decrypted: bool,
 }
 
 pub trait Sink {
@@ -37,6 +38,7 @@ struct Run {
 pub struct Session {
     address: Address,
     plan: Plan,
+    cipher: Cipher,
     bound: Option<Bind>,
     authorized: bool,
     scan: Option<Run>,
@@ -47,14 +49,15 @@ pub struct Session {
 }
 
 impl Session {
-    pub const fn new(address: Address, plan: Plan) -> Self {
+    pub const fn new(address: Address, plan: Plan, cipher: Cipher) -> Self {
         Self {
             address,
             plan,
+            cipher,
             bound: None,
             authorized: false,
             scan: None,
-            keys: Keys::new(),
+            keys: Keys::new(cipher),
             sequence: 0,
             plain: [0; FRAME_MAX],
             sealed: [0; FRAME_MAX],
@@ -83,24 +86,23 @@ impl Session {
                 None => air.tune(*channel).then_some(()).ok_or(Refusal::NoChannel),
             },
             Message::InstallKey(key) => match self.bound {
-                Some(_) => self.keys.install(key),
+                Some(_) => self.install(air, key),
                 None => Err(Refusal::NotBound),
             },
             Message::RemoveKeys => {
-                self.keys.clear();
+                self.remove_keys(air);
                 self.authorize(false, sink);
                 Ok(())
             }
-            Message::Bind(bind) => {
-                self.bound = Some(*bind);
-                Ok(())
-            }
+            Message::Bind(bind) => air.bind(bind).map(|()| self.bound = Some(*bind)),
             Message::Authorize(open) => {
                 self.authorize(*open, sink);
                 Ok(())
             }
             Message::Unbind => {
                 self.bound = None;
+                self.remove_keys(air);
+                air.unbind();
                 self.authorize(false, sink);
                 Ok(())
             }
@@ -109,6 +111,20 @@ impl Session {
         if let Err(refusal) = refusal {
             sink.stack(&Message::Failed(refusal));
         }
+    }
+
+    fn install<A: Air>(&mut self, air: &mut A, key: &InstallKey) -> Result<(), Refusal> {
+        if self.cipher == Cipher::Hardware && key.kind != KeyKind::Integrity {
+            air.install_key(key)?;
+        }
+        self.keys.install(key)
+    }
+
+    fn remove_keys<A: Air>(&mut self, air: &mut A) {
+        if self.cipher == Cipher::Hardware {
+            air.remove_keys();
+        }
+        self.keys.clear();
     }
 
     fn authorize<S: Sink>(&mut self, open: bool, sink: &mut S) {
@@ -245,8 +261,14 @@ impl Session {
         if header.address1 != self.address && !group {
             return;
         }
-        let protected = header.flags & FLAG_PROTECTED != 0;
+        let protected = header.flags & FLAG_PROTECTED != 0 || received.decrypted;
         match header.kind {
+            TYPE_MANAGEMENT if received.decrypted => sink.frame(
+                FrameKind::ProtectedManagement,
+                received.channel,
+                received.rssi,
+                frame,
+            ),
             TYPE_MANAGEMENT if protected => {
                 if let Some(length) = self.keys.open(frame, &mut self.plain) {
                     sink.frame(
@@ -300,7 +322,7 @@ impl Session {
         if !from_access_point || !source_ok {
             return;
         }
-        let plain = if protected {
+        let plain = if protected && !received.decrypted {
             match self.keys.open(frame, &mut self.plain) {
                 Some(length) => &self.plain[..length],
                 None => return,
