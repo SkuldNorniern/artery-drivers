@@ -21,6 +21,15 @@ impl Plan {
         Self(channels)
     }
 
+    pub fn between(&self, first: u8, last: u8) -> Self {
+        let start = self.0.partition_point(|entry| entry.number < first);
+        let end = self
+            .0
+            .partition_point(|entry| entry.number <= last)
+            .max(start);
+        Self(&self.0[start..end])
+    }
+
     pub fn find(&self, number: u8) -> Option<Channel> {
         self.0.iter().copied().find(|entry| entry.number == number)
     }
