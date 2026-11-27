@@ -300,10 +300,12 @@ impl NicDriver for Nic {
 
     fn transmit(&mut self, frame: Frame) -> bool {
         let slot = frame.slot.slot;
+        let in_flight = (self.send.index() + SEND_RING - self.send_reaped) % SEND_RING;
         if slot < LAYOUT.receive_slots
             || slot >= LAYOUT.slots()
             || u32::from(frame.length) > LAYOUT.slot_bytes
             || frame.length == 0
+            || in_flight >= LAYOUT.transmit_slots
             || self.send.is_full(self.send_reaped)
         {
             return false;
