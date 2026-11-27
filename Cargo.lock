@@ -181,6 +181,12 @@ dependencies = [
 name = "btusbd"
 version = "0.0.1"
 dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "controlport",
  "hci",
 ]
 

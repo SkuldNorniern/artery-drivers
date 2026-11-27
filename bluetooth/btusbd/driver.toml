@@ -1,0 +1,9 @@
+name = "btusbd"
+class = "bluetooth"
+role = "bluetooth"
+arch = ["x86_64"]
+interface = "hci"
+interface_version = 1
+match = ["usb:e0:01:01"]
+grants = ["console", "usb-interface", "service-control"]
+firmware = []
