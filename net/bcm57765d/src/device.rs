@@ -148,7 +148,7 @@ impl Nic {
             return Err(b"bus mastering was refused after reset");
         }
         bringup::finish_reset(&mut bar).map_err(|_| &b"firmware did not answer the reset"[..])?;
-        self.mac = bringup::read_mac(&mut bar);
+        self.mac = bringup::read_mac(&mut bar).map_err(|_| &b"no valid station address"[..])?;
         let memory = Memory {
             send: self.rings.device + SEND_AT as u64,
             standard: self.rings.device + STANDARD_AT as u64,

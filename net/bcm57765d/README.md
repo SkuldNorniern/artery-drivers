@@ -27,7 +27,8 @@ src/main.rs       claim and run
 4. Wait up to one second for bootcode to write back the inverted signature. Silence with the
    SRAM data signature absent means no bootcode, and bring-up continues. Silence with the
    signature present is a failed reset.
-5. Read the station address from the MAC address registers.
+5. Read the station address from the bootcode mailbox when it is tagged, else from the MAC
+   address registers. An all-zero or multicast address fails bring-up.
 6. Describe the send ring, the return ring and the standard receive ring. Disable the unused
    control blocks. Point the status block at host memory.
 7. Start the buffer manager, set the MTU, program coalescing, then enable the receive and send
@@ -58,5 +59,7 @@ These steps in the Linux driver are not written here and may be needed on the re
 
 ## what to look for on hardware
 
-Whether the log says `bcm57765d: firmware did not answer the reset`, `datapath did not start` or
-`phy did not answer`, and which. Then the link line and speed. The PHY address is 1.
+A part without bootcode must not print `bcm57765d: firmware did not answer the reset`. Expect the
+link line next. The errors that remain are `bcm57765d: firmware did not answer the reset` (bootcode
+ran and hung), `no valid station address`, `datapath did not start` and `phy did not answer`. Then
+the link line and speed. The PHY address is 1.
