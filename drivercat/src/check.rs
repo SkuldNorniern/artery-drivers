@@ -30,11 +30,12 @@ pub fn needs_of(manifest: &str) -> Needs {
             _ => continue,
         }
         needs.names.extend(fields.next().map(String::from));
-        needs.devices.extend(
-            fields
-                .filter_map(|field| field.strip_prefix("pci="))
-                .map(|id| format!("pci:{id}")),
-        );
+        needs.devices.extend(fields.filter_map(|field| {
+            field
+                .strip_prefix("pci=")
+                .map(|id| format!("pci:{id}"))
+                .or_else(|| field.strip_prefix("usb=").map(|id| format!("usb:{id}")))
+        }));
     }
     needs
 }
