@@ -4,6 +4,7 @@ use crate::wmi::{Command, MAX_PARAMS, Wmi};
 
 const WRITE_BYTES: usize = 8;
 const RMW_BYTES: usize = 12;
+const POLL_US: u32 = 100;
 pub const WRITES_PER_COMMAND: usize = MAX_PARAMS / WRITE_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,5 +56,40 @@ impl<T: Transport> Wmi<T> {
         let mut status = [0u8; 4];
         self.command(Command::RegRmw, &params, &mut status)?;
         Ok(())
+    }
+}
+
+impl<T: Transport> Wmi<T> {
+    pub fn put(&mut self, address: u32, value: u32) -> Result<(), Error> {
+        self.write([Write { address, value }])
+    }
+
+    pub fn set(&mut self, address: u32, mask: u32) -> Result<(), Error> {
+        self.read_modify_write(address, mask, 0)
+    }
+
+    pub fn clear(&mut self, address: u32, mask: u32) -> Result<(), Error> {
+        self.read_modify_write(address, 0, mask)
+    }
+
+    pub fn field(&mut self, address: u32, mask: u32, value: u32) -> Result<(), Error> {
+        let shifted = (value << mask.trailing_zeros()) & mask;
+        self.read_modify_write(address, shifted, mask)
+    }
+
+    pub fn wait(
+        &mut self,
+        address: u32,
+        mask: u32,
+        value: u32,
+        timeout_us: u32,
+    ) -> Result<(), Error> {
+        for _ in 0..timeout_us / POLL_US {
+            if self.read(address)? & mask == value {
+                return Ok(());
+            }
+            self.pause(POLL_US);
+        }
+        Err(Error::Timeout(address))
     }
 }

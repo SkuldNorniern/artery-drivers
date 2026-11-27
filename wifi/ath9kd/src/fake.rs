@@ -14,6 +14,7 @@ pub struct State {
     pub version: (u16, u16),
     pub chatter: bool,
     pub noise: bool,
+    pub elapsed: u64,
     inbox: VecDeque<Vec<u8>>,
     wmi_endpoint: u8,
 }
@@ -39,6 +40,7 @@ impl Device {
             version: (1, 4),
             chatter: false,
             noise: false,
+            elapsed: 0,
             inbox: VecDeque::new(),
             wmi_endpoint: 2,
         })))
@@ -136,6 +138,10 @@ impl Transport for Device {
 
     fn interrupt_in(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
         self.state().interrupt_in(out)
+    }
+
+    fn pause(&mut self, microseconds: u32) {
+        self.state().elapsed += u64::from(microseconds);
     }
 }
 

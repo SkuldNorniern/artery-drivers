@@ -88,6 +88,10 @@ impl<T: Transport> Htc<T> {
         Self { transport }
     }
 
+    pub fn pause(&mut self, microseconds: u32) {
+        self.transport.pause(microseconds);
+    }
+
     pub fn send(&mut self, endpoint: u8, payload: &[u8]) -> Result<(), Error> {
         let mut frame = [0u8; MAX_SEND];
         let total = encode(endpoint, payload, &mut frame)?;

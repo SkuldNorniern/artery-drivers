@@ -63,6 +63,10 @@ impl<T: Transport> Wmi<T> {
         }
     }
 
+    pub fn pause(&mut self, microseconds: u32) {
+        self.htc.pause(microseconds);
+    }
+
     pub fn command(
         &mut self,
         command: Command,
