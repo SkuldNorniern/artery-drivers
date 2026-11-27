@@ -63,7 +63,7 @@ impl Usb<'_> {
         Err(Fault::Disconnected)
     }
 
-    fn complete(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
+    fn complete(&mut self, endpoint: u8, transfer: u8, out: &mut [u8]) -> Result<usize, Fault> {
         let mut wait = CapabilityHandle::empty();
         if self.kernel.wait_create(&mut wait).errno != 0 {
             return Err(Fault::Disconnected);
@@ -90,7 +90,8 @@ impl Usb<'_> {
             abi_errno::ETIMEDOUT => return Err(Fault::Timeout),
             _ => return Err(Fault::Disconnected),
         }
-        let collected = self.kernel.usb_collect(&self.interface, out);
+        let argument = endpoint_argument(endpoint, transfer);
+        let collected = self.kernel.usb_collect(&self.interface, argument, out);
         if collected.errno != 0 {
             return Err(Fault::Stalled);
         }
@@ -103,22 +104,22 @@ impl Transport for Usb<'_> {
         let [low, high] = (packet.len() as u16).to_le_bytes();
         let setup = u64::from_le_bytes([CONTROL_OUT_CLASS_INTERFACE, 0, 0, 0, 0, 0, low, high]);
         self.submit(0, TRANSFER_CONTROL, packet, setup)?;
-        self.complete(&mut []).map(|_| ())
+        self.complete(0, TRANSFER_CONTROL, &mut []).map(|_| ())
     }
 
     fn receive_event(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
         self.submit(EVENTS, TRANSFER_INTERRUPT, out, 0)?;
-        self.complete(out)
+        self.complete(EVENTS, TRANSFER_INTERRUPT, out)
     }
 
     fn send_acl(&mut self, packet: &[u8]) -> Result<(), Fault> {
         self.submit(ACL_OUT, TRANSFER_BULK, packet, 0)?;
-        self.complete(&mut []).map(|_| ())
+        self.complete(ACL_OUT, TRANSFER_BULK, &mut []).map(|_| ())
     }
 
     fn receive_acl(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
         self.submit(ACL_IN, TRANSFER_BULK, out, 0)?;
-        self.complete(out)
+        self.complete(ACL_IN, TRANSFER_BULK, out)
     }
 }
 
