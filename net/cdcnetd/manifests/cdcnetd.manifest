@@ -1,0 +1,5 @@
+role ethernet
+stack-size 65536
+required console console write
+required usb-interface usb-interface read,write,wait usb=02:06:00 usb=02:0d:00
+required service-control channel/endpoint read,write,wait
