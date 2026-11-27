@@ -7,6 +7,7 @@ use crate::transport::Fault;
 use crate::wmi::{Command, Wmi};
 mod calib;
 mod chip;
+mod driver;
 mod eeprom;
 mod frames;
 mod gain;

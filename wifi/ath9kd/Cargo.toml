@@ -21,6 +21,9 @@ artery-program.workspace = true
 artery-syscall.workspace = true
 controlport.workspace = true
 firmwareport.workspace = true
+softmac.workspace = true
+usbgrant.workspace = true
+wifiport.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true
