@@ -86,3 +86,27 @@ fn an_eapol_frame_goes_to_the_access_point_from_the_station() {
     assert_eq!(header.address2, station);
     assert_eq!(header.sequence, 7);
 }
+
+#[test]
+fn a_plan_narrowed_to_a_range_keeps_its_listed_channels_inside_it_and_may_end_up_empty() {
+    let scan = Scan {
+        channel: 0,
+        dwell_ms: 10,
+    };
+    let numbers = |plan| -> Vec<u8> {
+        Sweep::new(&scan, plan)
+            .unwrap()
+            .map(|(number, _, _)| number)
+            .collect()
+    };
+    assert_eq!(numbers(BAND_2GHZ.between(3, 7)), [3, 4, 5, 6, 7]);
+    assert_eq!(numbers(BAND_2GHZ.between(1, 11)).len(), 11);
+    assert!(numbers(BAND_2GHZ.between(14, 14)).is_empty());
+    assert!(BAND_2GHZ.between(14, 1).find(1).is_none());
+    assert!(
+        BAND_DUAL
+            .between(36, 64)
+            .find(52)
+            .is_some_and(|entry| !entry.active)
+    );
+}
