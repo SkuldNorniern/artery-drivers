@@ -94,9 +94,25 @@ fn the_firmware_signature_is_written_before_the_core_clock_is_reset() {
 }
 
 #[test]
-fn a_controller_whose_firmware_never_answers_fails_the_reset() {
+fn a_part_without_bootcode_completes_the_reset_without_firmware() {
     let mut fake = Fake::default();
     begin_reset(&mut fake);
+    assert_eq!(finish_reset(&mut fake), Ok(Firmware::Absent));
+    assert_eq!(fake.registers[&MAC_MODE], 0);
+}
+
+#[test]
+fn bootcode_that_answers_the_mailbox_reports_firmware_running() {
+    let mut fake = Fake::answering();
+    begin_reset(&mut fake);
+    assert_eq!(finish_reset(&mut fake), Ok(Firmware::Running));
+}
+
+#[test]
+fn bootcode_that_ran_and_then_stayed_silent_fails_the_reset() {
+    let mut fake = Fake::default();
+    begin_reset(&mut fake);
+    fake.sram.insert(SRAM_DATA_SIGNATURE, FIRMWARE_MAGIC);
     assert_eq!(finish_reset(&mut fake), Err(Error::FirmwareSilent));
 }
 

@@ -24,7 +24,9 @@ src/main.rs       claim and run
 2. Write the host control register, put the firmware signature in controller memory, reset the
    core clock.
 3. Wait, restore the PCI command register, enable the memory arbiter.
-4. Wait up to one second for the firmware to write back the inverted signature.
+4. Wait up to one second for bootcode to write back the inverted signature. Silence with the
+   SRAM data signature absent means no bootcode, and bring-up continues. Silence with the
+   signature present is a failed reset.
 5. Read the station address from the MAC address registers.
 6. Describe the send ring, the return ring and the standard receive ring. Disable the unused
    control blocks. Point the status block at host memory.
