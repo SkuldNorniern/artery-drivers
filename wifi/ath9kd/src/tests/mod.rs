@@ -6,6 +6,7 @@ use crate::regs::{WRITES_PER_COMMAND, Write};
 use crate::transport::Fault;
 use crate::wmi::{Command, Wmi};
 mod chip;
+mod eeprom;
 mod gain;
 mod reset;
 
