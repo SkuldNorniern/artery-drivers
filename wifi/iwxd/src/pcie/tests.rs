@@ -1,6 +1,7 @@
 use super::boot::{self, start};
 use super::dma::{Arena, CHUNK_LIMIT, Error as DmaError};
 use super::interrupt::Mode;
+use super::model::{self, AX210, Model};
 use super::rx::PACKET_MAX;
 use super::{Error, device::Device};
 use crate::fake::{Fake, Frame, Options};
@@ -328,4 +329,28 @@ fn an_unreadable_clock_fails_bring_up_instead_of_spinning() {
     };
     let (_, result, _) = boot_with(options, &synthetic::ucode());
     assert_eq!(result.unwrap_err(), Error::Clock);
+}
+
+const OTHER_CARD: Model = Model {
+    vendor: 0x1234,
+    device: 0x5678,
+    ..AX210
+};
+
+#[test]
+fn a_card_is_driven_by_the_row_whose_pci_id_it_reports() {
+    let mut fake = Fake::new(Options::synthetic());
+    assert_eq!(
+        model::identify(&mut fake, &[OTHER_CARD, AX210]).unwrap(),
+        &AX210
+    );
+}
+
+#[test]
+fn a_pci_id_without_a_row_is_refused_by_its_id() {
+    let mut fake = Fake::new(Options::synthetic());
+    assert_eq!(
+        model::identify(&mut fake, &[OTHER_CARD]).unwrap_err(),
+        Error::UnknownDevice(0x2725_8086)
+    );
 }

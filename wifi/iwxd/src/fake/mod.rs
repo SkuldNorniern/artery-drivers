@@ -111,6 +111,7 @@ impl Options {
 impl Fake {
     pub fn new(options: Options) -> Self {
         let mut config = [0u8; 256];
+        config[0x00..0x04].copy_from_slice(&[0x86, 0x80, 0x25, 0x27]);
         config[0x06] = 0x10;
         config[0x34] = 0x40;
         config[0x40] = 0x05;

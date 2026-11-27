@@ -3,8 +3,8 @@ use super::device::{Device, clear_bits, poll, set_bits};
 use super::regs::{
     DBG_HPET_MEM, DBG_HPET_MEM_VALUE, DBG_LINK_PWR_MGMT, GIO_CHICKEN, GIO_L1A_NO_L0S_RX, GP_CNTRL,
     GP_GOING_TO_SLEEP, GP_INIT_DONE, GP_MAC_ACCESS_REQ, GP_MAC_CLOCK_READY, HW_IF_CONFIG,
-    HW_IF_HAP_WAKE_L1A, HW_IF_NIC_READY, HW_IF_PREPARE, HW_REV, HW_REV_TYPE_MASK, HW_REV_TYPE_TY,
-    HW_RF_ID, HW_RFID_TYPE_MASK, LINK_PWR_MGMT_DISABLED, MBOX_OS_ALIVE, MBOX_SET, PCI_COMMAND,
+    HW_IF_HAP_WAKE_L1A, HW_IF_NIC_READY, HW_IF_PREPARE, HW_REV, HW_REV_TYPE_MASK, HW_RF_ID,
+    HW_RFID_TYPE_MASK, LINK_PWR_MGMT_DISABLED, MBOX_OS_ALIVE, MBOX_SET, PCI_COMMAND,
     PCI_COMMAND_MASTER, PRPH_DWORD_ACCESS, PRPH_RADDR, PRPH_RDAT, PRPH_WADDR, PRPH_WDAT, RESET,
     RESET_MASTER_DISABLED, RESET_STOP_MASTER, RESET_SW, UMAC_PRPH_OFFSET,
 };
@@ -36,12 +36,12 @@ impl Identity {
     }
 }
 
-pub fn identify(device: &mut impl Device) -> Result<Identity, Error> {
+pub fn identify(device: &mut impl Device, hw_type: u32) -> Result<Identity, Error> {
     let hw_rev = device.read32(HW_REV);
     if hw_rev == u32::MAX {
         return Err(Error::NoDevice);
     }
-    if hw_rev & HW_REV_TYPE_MASK != HW_REV_TYPE_TY {
+    if hw_rev & HW_REV_TYPE_MASK != hw_type {
         return Err(Error::WrongDevice(hw_rev));
     }
     let rf_id = device.read32(HW_RF_ID);

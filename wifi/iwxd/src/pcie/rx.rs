@@ -1,5 +1,5 @@
 use super::Hardware;
-use super::plan::{Plan, RX_BUFFER_BYTES, RX_COMPLETION_BYTES, RX_DESCRIPTOR_BYTES, RX_ENTRIES};
+use super::plan::{Plan, RX_COMPLETION_BYTES, RX_DESCRIPTOR_BYTES};
 use super::regs::RX_FREE_WIDX_TRIGGER;
 
 pub const PACKET_MAX: usize = 1024;
@@ -7,7 +7,6 @@ pub const FRAME_INVALID: u32 = 0x5555_0000;
 const FRAME_SIZE_MASK: u32 = 0x3fff;
 const FRAME_ALIGN: u32 = 64;
 const FRAME_HEADER: u32 = 8;
-const POSTED: u32 = RX_ENTRIES - 8;
 const BUFFER_ID_MASK: u16 = 0x0fff;
 const INDEX_MASK: u16 = 0x0fff;
 const COMPLETION_BUFFER_ID_AT: u32 = 4;
@@ -51,46 +50,57 @@ impl Rx {
         }
     }
 
+    fn posted(&self) -> u32 {
+        self.plan.model.rx_entries - 8
+    }
+
     pub fn post_all(&mut self, hw: &mut impl Hardware) {
-        for index in 0..POSTED {
+        let posted = self.posted();
+        for index in 0..posted {
             self.post(hw, index, index as u16 + 1);
         }
-        self.write = POSTED;
-        hw.write32(RX_FREE_WIDX_TRIGGER, POSTED);
+        self.write = posted;
+        hw.write32(RX_FREE_WIDX_TRIGGER, posted);
     }
 
     fn buffer_device(&self, id: u16) -> u64 {
-        self.plan.rx_buffers.device + u64::from(u32::from(id - 1) * RX_BUFFER_BYTES)
+        self.plan.rx_buffers.device + u64::from(self.buffer_offset(id))
     }
 
-    fn buffer_offset(id: u16) -> u32 {
-        u32::from(id - 1) * RX_BUFFER_BYTES
+    fn buffer_offset(&self, id: u16) -> u32 {
+        u32::from(id - 1) * self.plan.model.rx_buffer_bytes
+    }
+
+    fn entries(&self) -> u32 {
+        self.plan.model.rx_entries
     }
 
     fn post(&self, hw: &mut impl Hardware, slot: u32, id: u16) {
         let mut descriptor = [0u8; RX_DESCRIPTOR_BYTES as usize];
         descriptor[..2].copy_from_slice(&id.to_le_bytes());
         descriptor[8..].copy_from_slice(&self.buffer_device(id).to_le_bytes());
-        self.plan
-            .rx_ring
-            .write(hw, (slot % RX_ENTRIES) * RX_DESCRIPTOR_BYTES, &descriptor);
+        self.plan.rx_ring.write(
+            hw,
+            (slot % self.entries()) * RX_DESCRIPTOR_BYTES,
+            &descriptor,
+        );
         self.plan
             .rx_buffers
-            .write(hw, Self::buffer_offset(id), &FRAME_INVALID.to_le_bytes());
+            .write(hw, self.buffer_offset(id), &FRAME_INVALID.to_le_bytes());
     }
 
     fn recycle(&mut self, hw: &mut impl Hardware, id: u16) {
         self.post(hw, self.write, id);
         self.write += 1;
         if self.write.is_multiple_of(WRITE_STEP) {
-            hw.write32(RX_FREE_WIDX_TRIGGER, self.write % RX_ENTRIES);
+            hw.write32(RX_FREE_WIDX_TRIGGER, self.write % self.entries());
         }
     }
 
     fn open_next(&mut self, hw: &mut impl Hardware) -> Result<bool, Error> {
         let mut closed = [0u8; 2];
         self.plan.rx_status.read(hw, 0, &mut closed);
-        let closed = u32::from(u16::from_le_bytes(closed) & INDEX_MASK) % RX_ENTRIES;
+        let closed = u32::from(u16::from_le_bytes(closed) & INDEX_MASK) % self.entries();
         if closed == self.read {
             return Ok(false);
         }
@@ -101,8 +111,8 @@ impl Rx {
             &mut id,
         );
         let id = u16::from_le_bytes(id) & BUFFER_ID_MASK;
-        self.read = (self.read + 1) % RX_ENTRIES;
-        if id == 0 || u32::from(id) > RX_ENTRIES {
+        self.read = (self.read + 1) % self.entries();
+        if id == 0 || u32::from(id) > self.entries() {
             return Err(Error::BadBuffer(id));
         }
         self.open = Some(Open { id, offset: 0 });
@@ -121,9 +131,9 @@ impl Rx {
                 }
                 continue;
             };
-            let base = Self::buffer_offset(open.id) + open.offset;
+            let base = self.buffer_offset(open.id) + open.offset;
             let mut head = [0u8; FRAME_HEADER as usize];
-            let room = RX_BUFFER_BYTES - open.offset;
+            let room = self.plan.model.rx_buffer_bytes - open.offset;
             if room >= FRAME_HEADER {
                 self.plan.rx_buffers.read(hw, base, &mut head);
             }
