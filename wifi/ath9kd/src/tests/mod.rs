@@ -13,6 +13,7 @@ mod gain;
 mod keys;
 mod radio;
 mod reset;
+mod station;
 
 use std::vec;
 use std::vec::Vec;

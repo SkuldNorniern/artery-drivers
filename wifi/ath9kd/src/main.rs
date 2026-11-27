@@ -65,7 +65,10 @@ pub extern "C" fn _start() -> ! {
         Ok(image) => image,
         Err(why) => fail(&mut kernel, console, b"firmware", why),
     };
-    let (_wmi, version, _) = match bringup::start(Usb::new(interface), image) {
+    let Some(usb) = Usb::new(interface) else {
+        fail(&mut kernel, console, b"usb", b"bulk memory refused");
+    };
+    let (_wmi, version, _) = match bringup::start(usb, image) {
         Ok(started) => started,
         Err(_) => fail(&mut kernel, console, b"bring-up", b"target did not start"),
     };

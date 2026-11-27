@@ -18,6 +18,7 @@ pub mod radio;
 pub mod regs;
 pub mod reset;
 pub mod rx;
+pub mod station;
 pub mod stream;
 pub mod transport;
 pub mod tx;
