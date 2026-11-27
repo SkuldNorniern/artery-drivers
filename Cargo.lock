@@ -135,10 +135,8 @@ dependencies = [
  "controlport",
  "firmwareport",
  "ieee80211",
- "nicport",
+ "softmac",
  "wifiport",
- "wifisim",
- "wland",
 ]
 
 [[package]]
