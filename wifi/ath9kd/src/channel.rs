@@ -22,6 +22,8 @@ const CLOCK_SCALED: u32 = 0x6400_0000;
 pub struct Channel(u8);
 
 impl Channel {
+    pub const FIRST: u8 = FIRST;
+
     pub const fn new(number: u8) -> Option<Self> {
         if number >= FIRST && number <= LAST {
             Some(Self(number))
