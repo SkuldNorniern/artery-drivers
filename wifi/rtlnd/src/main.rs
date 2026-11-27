@@ -21,13 +21,14 @@ use controlport::channel::{ServiceInput, receive_service_input, send_service};
 use firmwareport::message::Request;
 use rtlnd::device::{Device, Images, receive};
 use rtlnd::firmware::{CHIP, Image, ROLE_FIRMWARE, ROLE_TABLES, VERSION};
-use rtlusb::hardware::Usb;
-use rtlusb::queue::UNIT_BYTES;
 use rtlusb::tables::Tables;
 use softmac::blob;
+use softmac::cipher::Cipher;
 use softmac::link::BAND_2GHZ;
 use softmac::ports::Ports;
 use softmac::session::Session;
+use usbgrant::bus::{Pipe, Pipes};
+use usbgrant::interface::Interface;
 use wifiport::assembler::Assembler;
 
 #[global_allocator]
@@ -40,7 +41,6 @@ const WIFI_CLOSED_KEY: u64 = 5;
 const NIC_KEY: u64 = 6;
 const NIC_CLOSED_KEY: u64 = 7;
 const RECEIVE_BYTES: usize = 16384;
-const TRANSMIT_BYTES: usize = UNIT_BYTES.next_multiple_of(4096);
 
 const CONNECTOR: u32 = match capability_service_connector(1) {
     Some(capability) => capability,
@@ -97,7 +97,7 @@ pub extern "C" fn _start() -> ! {
         (Err(_), _) => fail(&mut machine(), console, b"firmware", b"image invalid"),
         (_, Err(_)) => fail(&mut machine(), console, b"tables", b"container invalid"),
     };
-    let Some(usb) = Usb::open(machine(), interface, RECEIVE_BYTES, TRANSMIT_BYTES) else {
+    let Some(usb) = Interface::open(machine(), interface, RECEIVE_BYTES) else {
         fail(&mut machine(), console, b"usb", b"memory or wait refused");
     };
     let mut device = match Device::open(usb, &images) {
@@ -128,19 +128,19 @@ pub extern "C" fn _start() -> ! {
         );
     };
     let address = device.address;
+    let inbound = Pipe::bulk(device.endpoints.receive.address);
     let bus = &mut device.registers.bus;
-    bus.set_receive_endpoint(device.endpoints.receive.address);
     if !(bus.watch(control, CONTROL_KEY, WAIT_SOURCE_CHANNEL_READABLE)
         && bus.watch(control, CONTROL_CLOSED_KEY, WAIT_SOURCE_CHANNEL_PEER_CLOSED))
     {
         device.stop(&images.tables);
         fail(&mut machine(), console, b"wait", b"control not watched");
     }
-    let mut station = Session::new(address, BAND_2GHZ);
+    let mut station = Session::new(address, BAND_2GHZ, Cipher::Software);
     let mut assembler = Assembler::new();
     let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
     loop {
-        device.registers.bus.receive_ready();
+        let _ = device.registers.bus.submit_in(inbound, RECEIVE_BYTES);
         let now = milliseconds();
         let timeout = station.deadline().map_or(WAIT_TIMEOUT_NONE, |deadline| {
             i64::try_from(deadline.saturating_sub(now)).unwrap_or(i64::MAX)
@@ -185,22 +185,17 @@ pub extern "C" fn _start() -> ! {
             break;
         }
         let channel = device.channel();
-        if let Some(buffer) = device.registers.bus.received() {
+        let _ = device.registers.bus.collect_with(inbound, &mut |buffer| {
             for packet in receive(channel, buffer) {
                 station.receive(&mut ports, &packet);
             }
-            device.registers.bus.release();
-        }
+        });
         let now = milliseconds();
         ports.serve_stack(&mut assembler, &mut station, &mut device, now);
         ports.serve_nic(&mut station, &mut device);
         station.tick(&mut device, &mut ports, now);
-        if device.registers.bus.transmitted().is_some() {
-            device.queue.finish();
-        }
-        if let Some((endpoint, bytes)) = device.queue.start()
-            && !device.registers.bus.transmit(endpoint, bytes)
-        {
+        if let Some((endpoint, bytes)) = device.queue.start() {
+            let _ = device.registers.bus.send(Pipe::bulk(endpoint), bytes);
             device.queue.finish();
         }
     }

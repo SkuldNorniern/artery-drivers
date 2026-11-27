@@ -5,7 +5,7 @@ use crate::regs::{
 };
 use crate::rxdesc;
 use crate::txdesc::{self, Descriptor};
-use rtlusb::bus::{Bus, Registers};
+use rtlusb::bus::Registers;
 use rtlusb::efuse;
 use rtlusb::endpoints::{self, Endpoints};
 use rtlusb::queue::Queue;
@@ -13,6 +13,7 @@ use rtlusb::rate;
 use rtlusb::tables::{self, Channel18, Kind, RF_CHANNEL, Tables, radio_word};
 use softmac::air::Air;
 use softmac::session::Received;
+use usbgrant::bus::Control;
 
 const FC_TYPE_MASK: u8 = 0x0C;
 const FC_TYPE_MANAGEMENT: u8 = 0x00;
@@ -84,7 +85,7 @@ pub struct Device<B> {
     radio: Channel18,
 }
 
-fn apply<B: Bus>(
+fn apply<B: Control>(
     registers: &mut Registers<B>,
     tables: &Tables<'_>,
     kind: Kind,
@@ -94,7 +95,7 @@ fn apply<B: Bus>(
     tables::run(registers, &section, radio, LSSI_PATH_A).map_err(|error| Error::Table(kind, error))
 }
 
-impl<B: Bus> Device<B> {
+impl<B: Control> Device<B> {
     pub fn open(mut bus: B, images: &Images<'_>) -> Result<Self, Error> {
         if let Some(kind) = REQUIRED
             .into_iter()
@@ -200,10 +201,11 @@ pub fn receive(channel: u8, buffer: &[u8]) -> impl Iterator<Item = Received<'_>>
         channel,
         rssi: packet.rssi,
         fcs_error: packet.crc_error,
+        decrypted: false,
     })
 }
 
-impl<B: Bus> Air for Device<B> {
+impl<B: Control> Air for Device<B> {
     fn tune(&mut self, channel: u8) -> bool {
         self.set_channel(channel).is_ok()
     }

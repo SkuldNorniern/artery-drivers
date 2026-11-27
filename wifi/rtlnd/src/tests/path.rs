@@ -2,6 +2,7 @@ use super::device::{chip, open};
 use super::rig::rx_packet;
 use crate::device::receive;
 use ieee80211::header::{Header, SUBTYPE_PROBE_REQUEST, TYPE_MANAGEMENT};
+use softmac::cipher::Cipher;
 use softmac::link::BAND_2GHZ;
 use softmac::session::{Session, Sink};
 use wifiport::message::{FrameKind, MAX_BYTES, Message, Scan};
@@ -34,7 +35,7 @@ impl Sink for Capture {
 fn a_scan_through_the_device_probes_on_the_management_endpoint_and_lists_a_beacon_it_receives() {
     let mut chip = chip();
     let mut device = open(&mut chip).unwrap();
-    let mut session = Session::new(device.address, BAND_2GHZ);
+    let mut session = Session::new(device.address, BAND_2GHZ, Cipher::Software);
     let mut sink = Capture::default();
     session.command(
         &mut device,

@@ -2,7 +2,7 @@ use crate::regs::{
     MCUFWDL, MCUFWDL_CHECKSUM, MCUFWDL_ENABLE, MCUFWDL_INIT_READY, MCUFWDL_PAGE, MCUFWDL_READY,
     SYS_FUNC_EN_CPU, SYS_FUNC_EN_HIGH,
 };
-use rtlusb::bus::{Bus, Fault};
+use usbgrant::bus::{Control, Fault};
 
 const EFUSE_CTRL: u16 = 0x0030;
 
@@ -16,7 +16,6 @@ pub const CONFIGURATION: [u8; 53] = [
 pub enum Event {
     Write { address: u16, bytes: Vec<u8> },
     Pause(u32),
-    Bulk { endpoint: u8, bytes: Vec<u8> },
 }
 
 pub struct Chip {
@@ -53,7 +52,7 @@ impl Chip {
             .iter()
             .filter_map(|event| match event {
                 Event::Write { address, bytes } => Some((*address, bytes.clone())),
-                Event::Pause(_) | Event::Bulk { .. } => None,
+                Event::Pause(_) => None,
             })
             .collect()
     }
@@ -105,19 +104,30 @@ impl Chip {
     }
 }
 
-impl Bus for Chip {
+impl Control for Chip {
     fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
         let value = u16::from_le_bytes([setup[2], setup[3]]);
         let length = usize::from(u16::from_le_bytes([setup[6], setup[7]]));
         match (setup[0], setup[1]) {
+            (0x80, 0x08) => {
+                data[0] = 1;
+                Ok(1)
+            }
             (0x80, 0x06) => {
-                let count = length.min(self.configuration.len()).min(data.len());
-                data[..count].copy_from_slice(&self.configuration[..count]);
+                let mut device = [0u8; 18];
+                device[17] = 1;
+                let source: &[u8] = match setup[3] {
+                    1 => &device,
+                    2 => &self.configuration,
+                    _ => return Err(Fault::Stalled),
+                };
+                let count = length.min(source.len()).min(data.len());
+                data[..count].copy_from_slice(&source[..count]);
                 Ok(count)
             }
             (0xC0, 0x05) => {
                 if self.fail_reads {
-                    return Err(Fault);
+                    return Err(Fault::Stalled);
                 }
                 let at = usize::from(value);
                 if self.stuck.contains(&value) {
@@ -138,15 +148,11 @@ impl Bus for Chip {
                 });
                 Ok(length)
             }
-            _ => Err(Fault),
+            _ => Err(Fault::Stalled),
         }
     }
 
-    fn bulk_out(&mut self, endpoint: u8, data: &[u8]) -> Result<(), Fault> {
-        self.events.push(Event::Bulk {
-            endpoint,
-            bytes: data.to_vec(),
-        });
+    fn set_alternate(&mut self, _: u8, _: u8) -> Result<(), Fault> {
         Ok(())
     }
 
@@ -155,13 +161,13 @@ impl Bus for Chip {
     }
 }
 
-impl Bus for &mut Chip {
+impl Control for &mut Chip {
     fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
         (**self).control(setup, data)
     }
 
-    fn bulk_out(&mut self, endpoint: u8, data: &[u8]) -> Result<(), Fault> {
-        (**self).bulk_out(endpoint, data)
+    fn set_alternate(&mut self, interface: u8, alternate: u8) -> Result<(), Fault> {
+        (**self).set_alternate(interface, alternate)
     }
 
     fn pause(&mut self, microseconds: u32) {
