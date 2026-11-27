@@ -5,9 +5,9 @@ use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
     WaitRegistration,
 };
-use artery_program::Kernel;
 use artery_program::dma::{Dma as Mapping, dma};
 use artery_program::time::monotonic_ns;
+use artery_program::{Kernel, exit};
 use core::hint::spin_loop;
 use core::ptr::{copy_nonoverlapping, read_volatile, write_volatile};
 use core::sync::atomic::{Ordering, fence};
@@ -153,7 +153,9 @@ impl Device for Ax210 {
     }
 
     fn acknowledge_interrupt(&mut self) {
-        let _ = self.kernel.interrupt_acknowledge(&self.interrupt);
+        if self.kernel.interrupt_function_gone(&self.interrupt) {
+            exit(&mut self.kernel, 0);
+        }
     }
 }
 
