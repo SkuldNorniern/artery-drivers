@@ -9,6 +9,7 @@ mod calib;
 mod chip;
 mod eeprom;
 mod gain;
+mod radio;
 mod reset;
 
 use std::vec;

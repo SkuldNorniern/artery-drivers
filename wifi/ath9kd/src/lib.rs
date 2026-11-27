@@ -5,12 +5,15 @@ use artery_panic as _;
 
 pub mod bringup;
 pub mod calib;
+pub mod channel;
 pub mod chip;
 pub mod eeprom;
 pub mod error;
 pub mod firmware;
 pub mod htc;
 pub mod ini;
+pub mod mac;
+pub mod radio;
 pub mod regs;
 pub mod reset;
 pub mod transport;

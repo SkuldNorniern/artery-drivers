@@ -145,7 +145,7 @@ impl State {
                 self.trace.push(Op::Rmw(address, set, clear));
                 self.wmi_reply(command, sequence, &0u32.to_be_bytes());
             }
-            _ => {}
+            _ => self.wmi_reply(command, sequence, &0u32.to_be_bytes()),
         }
     }
 }
