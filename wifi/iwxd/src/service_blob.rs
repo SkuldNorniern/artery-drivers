@@ -1,5 +1,5 @@
 use artery_abi::channel as abi_channel;
-use artery_abi::memory::MMAP_RIGHT_READ;
+use artery_abi::memory::{MMAP_RIGHT_READ, MMAP_RIGHT_WRITE};
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_CHANNEL_READABLE, WAIT_TIMEOUT_NONE, WAIT_TRIGGER_LEVEL,
     WaitEvent, WaitRegistration,
@@ -8,10 +8,11 @@ use artery_program::Kernel;
 use controlport::control;
 use core::mem::size_of;
 use core::slice::from_raw_parts;
-use firmwareport::channel::{receive_reply, send_request};
-use firmwareport::message::{Request, Status};
+use firmwareport::channel::{receive_reply, send_deliver, send_request};
+use firmwareport::message::{Reply, Request, Status};
 
 const REPLY_MS: i64 = 5000;
+const PAGE: u64 = 4096;
 
 pub fn wait_readable(kernel: &mut Kernel, channel: &CapabilityHandle, timeout_ms: i64) -> bool {
     let mut wait = CapabilityHandle::empty();
@@ -68,35 +69,76 @@ pub fn open_session(kernel: &mut Kernel, connector: &CapabilityHandle) -> Option
     (message.op == control::OP_SESSION && result.handles == 1).then_some(handles[0])
 }
 
+fn reply(kernel: &mut Kernel, session: &CapabilityHandle) -> Result<Reply, &'static [u8]> {
+    if !wait_readable(kernel, session, REPLY_MS) {
+        return Err(b"no answer");
+    }
+    receive_reply(kernel, session).ok_or(b"no reply")
+}
+
+/// Describes the blob, creates a memory object of its size charged to this driver, has the
+/// service fill it, and maps the object read-only. The service's own memory does not grow with
+/// the blob.
 pub fn fetch(
     kernel: &mut Kernel,
     session: &CapabilityHandle,
     request: &Request<'_>,
 ) -> Result<&'static [u8], &'static [u8]> {
-    if !send_request(kernel, session, request) || !wait_readable(kernel, session, REPLY_MS) {
+    if !send_request(kernel, session, request) {
         return Err(b"no answer");
     }
-    let Some((reply, blob)) = receive_reply(kernel, session) else {
-        return Err(b"no reply");
-    };
-    match reply.status {
+    let described = reply(kernel, session)?;
+    match described.status {
         Status::Ready => {}
         Status::NotInstalled => return Err(b"not installed"),
         Status::Unsigned => return Err(b"unsigned"),
         Status::Corrupt => return Err(b"corrupt"),
-        Status::Unavailable => return Err(b"unavailable"),
+        Status::Unavailable => return Err(b"store unavailable"),
+        Status::ReadFailed => return Err(b"read failed"),
+        Status::BufferTooSmall => return Err(b"buffer too small"),
+        Status::BufferRefused => return Err(b"buffer refused"),
     }
-    let Some(object) = blob else {
-        return Err(b"no blob");
-    };
-    let mut base = 0u64;
+    let length = described.length;
+    let mut object = CapabilityHandle::empty();
+    let rights = (MMAP_RIGHT_READ | MMAP_RIGHT_WRITE) as u32;
     if kernel
-        .mem_object_map(&object, MMAP_RIGHT_READ as u32, &mut base)
+        .mem_object_create(u64::from(length).next_multiple_of(PAGE), &mut object)
+        .errno
+        != 0
+    {
+        return Err(b"no memory for the blob");
+    }
+    let mut duplicate = CapabilityHandle::empty();
+    if kernel
+        .mem_object_narrow(&object, rights, &mut duplicate)
+        .errno
+        != 0
+    {
+        return Err(b"no memory for the blob");
+    }
+    if !send_deliver(kernel, session, request, length, &duplicate) {
+        return Err(b"no delivery");
+    }
+    if reply(kernel, session)?.status != Status::Ready {
+        return Err(b"delivery refused");
+    }
+    let mut read_only = CapabilityHandle::empty();
+    if kernel
+        .mem_object_narrow(&object, MMAP_RIGHT_READ as u32, &mut read_only)
         .errno
         != 0
     {
         return Err(b"map refused");
     }
-    // SAFETY: the kernel mapped `reply.length` readable bytes at `base` for the life of the process.
-    Ok(unsafe { from_raw_parts(base as *const u8, reply.length as usize) })
+    let _ = kernel.mem_object_close(&object);
+    let mut base = 0u64;
+    if kernel
+        .mem_object_map(&read_only, MMAP_RIGHT_READ as u32, &mut base)
+        .errno
+        != 0
+    {
+        return Err(b"map refused");
+    }
+    // SAFETY: the kernel mapped `length` readable bytes at `base` for the life of the process.
+    Ok(unsafe { from_raw_parts(base as *const u8, length as usize) })
 }
