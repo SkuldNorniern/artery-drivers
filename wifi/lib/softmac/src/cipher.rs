@@ -1,0 +1,120 @@
+use ieee80211::header::{FLAG_FROM_DS, FLAG_TO_DS};
+use wifiport::message::{FRAME_MAX, InstallKey, KEY_BYTES, KeyKind, Refusal};
+use wland::bip;
+use wland::ccmp::Ccmp;
+
+pub const GROUP_SLOTS: usize = 4;
+const MAC_HEADER: usize = 24;
+const ADDRESS_4: usize = 6;
+const QOS_CONTROL: usize = 2;
+const FC_QOS: u8 = 0x80;
+const FC_TYPE_MASK: u8 = 0x0c;
+const FC_TYPE_DATA: u8 = 0x08;
+const KEY_ID_SHIFT: u8 = 6;
+const KEY_ID_MASK: u8 = 0xc0;
+const CCMP_KEY_ID_BYTE: usize = 3;
+
+struct Pairwise {
+    transmit: Ccmp,
+    receive: Ccmp,
+}
+
+struct Integrity {
+    key: [u8; KEY_BYTES],
+    last_ipn: u64,
+}
+
+pub struct Keys {
+    pairwise: Option<Pairwise>,
+    group: [Option<Ccmp>; GROUP_SLOTS],
+    integrity: Option<Integrity>,
+    scratch: [u8; FRAME_MAX],
+}
+
+impl Default for Keys {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Keys {
+    pub const fn new() -> Self {
+        Self {
+            pairwise: None,
+            group: [const { None }; GROUP_SLOTS],
+            integrity: None,
+            scratch: [0; FRAME_MAX],
+        }
+    }
+
+    pub const fn has_pairwise(&self) -> bool {
+        self.pairwise.is_some()
+    }
+
+    pub fn install(&mut self, key: &InstallKey) -> Result<(), Refusal> {
+        match key.kind {
+            KeyKind::Pairwise => {
+                self.pairwise = Some(Pairwise {
+                    transmit: Ccmp::new(key.key),
+                    receive: Ccmp::new(key.key),
+                });
+            }
+            KeyKind::Group => {
+                let slot = self
+                    .group
+                    .get_mut(usize::from(key.index))
+                    .ok_or(Refusal::NoKeySlot)?;
+                *slot = Some(Ccmp::new(key.key));
+            }
+            KeyKind::Integrity => {
+                self.integrity = Some(Integrity {
+                    key: key.key,
+                    last_ipn: 0,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::new();
+    }
+
+    pub fn seal(&mut self, frame: &[u8], out: &mut [u8]) -> Option<usize> {
+        self.pairwise.as_mut()?.transmit.encrypt(frame, out).ok()
+    }
+
+    pub fn open(&mut self, frame: &[u8], out: &mut [u8]) -> Option<usize> {
+        let [fc0, ..] = *frame else {
+            return None;
+        };
+        let group = frame.get(4)? & 1 != 0;
+        if fc0 & FC_TYPE_MASK != FC_TYPE_DATA || !group {
+            return self.pairwise.as_mut()?.receive.decrypt(frame, out).ok();
+        }
+        let header = header_length(frame)?;
+        let key_id = frame.get(header + CCMP_KEY_ID_BYTE)? >> KEY_ID_SHIFT;
+        let cipher = self.group.get_mut(usize::from(key_id))?.as_mut()?;
+        let copy = self.scratch.get_mut(..frame.len())?;
+        copy.copy_from_slice(frame);
+        copy[header + CCMP_KEY_ID_BYTE] &= !KEY_ID_MASK;
+        cipher.decrypt(copy, out).ok()
+    }
+
+    pub fn verify_broadcast(&mut self, frame: &[u8]) -> Option<usize> {
+        let integrity = self.integrity.as_mut()?;
+        let verified = bip::verify(frame, &integrity.key, integrity.last_ipn).ok()?;
+        integrity.last_ipn = verified.ipn;
+        frame.len().checked_sub(bip::MMIE_BYTES)
+    }
+}
+
+fn header_length(frame: &[u8]) -> Option<usize> {
+    let [fc0, fc1, ..] = *frame else {
+        return None;
+    };
+    let four_address = fc1 & (FLAG_TO_DS | FLAG_FROM_DS) == FLAG_TO_DS | FLAG_FROM_DS;
+    let address = if four_address { ADDRESS_4 } else { 0 };
+    let qos = if fc0 & FC_QOS != 0 { QOS_CONTROL } else { 0 };
+    Some(MAC_HEADER + address + qos)
+}

@@ -1,0 +1,326 @@
+use crate::air::Air;
+use crate::cipher::Keys;
+use crate::link::{self, Plan, Sweep};
+use ieee80211::data::{Direction, ETHERNET_HEADER, ETHERTYPE_EAPOL, from_ethernet, to_ethernet};
+use ieee80211::header::{
+    FLAG_FROM_DS, FLAG_PROTECTED, FLAG_TO_DS, Header, SUBTYPE_ACTION, SUBTYPE_DEAUTHENTICATION,
+    SUBTYPE_DISASSOCIATION, TYPE_DATA, TYPE_MANAGEMENT,
+};
+use ieee80211::management::write_probe_request;
+use ieee80211::{Address, BROADCAST};
+use wifiport::message::{Bind, FRAME_MAX, FrameKind, Message, Refusal, Scan};
+
+const RATES: [u8; 8] = [0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24];
+const SEQUENCE_MASK: u16 = 0x0fff;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Received<'a> {
+    pub data: &'a [u8],
+    pub channel: u8,
+    pub rssi: i8,
+    pub fcs_error: bool,
+}
+
+pub trait Sink {
+    fn stack(&mut self, message: &Message<'_>);
+    fn frame(&mut self, kind: FrameKind, channel: u8, rssi: i8, data: &[u8]);
+    fn ethernet(&mut self, frame: &[u8]);
+    fn carrier(&mut self, up: bool);
+}
+
+struct Run {
+    sweep: Sweep,
+    deadline: u64,
+    tuned: bool,
+}
+
+pub struct Session {
+    address: Address,
+    plan: Plan,
+    bound: Option<Bind>,
+    authorized: bool,
+    scan: Option<Run>,
+    keys: Keys,
+    sequence: u16,
+    plain: [u8; FRAME_MAX],
+    sealed: [u8; FRAME_MAX],
+}
+
+impl Session {
+    pub const fn new(address: Address, plan: Plan) -> Self {
+        Self {
+            address,
+            plan,
+            bound: None,
+            authorized: false,
+            scan: None,
+            keys: Keys::new(),
+            sequence: 0,
+            plain: [0; FRAME_MAX],
+            sealed: [0; FRAME_MAX],
+        }
+    }
+
+    pub const fn carrier(&self) -> bool {
+        self.authorized
+    }
+
+    pub fn deadline(&self) -> Option<u64> {
+        self.scan.as_ref().map(|run| run.deadline)
+    }
+
+    pub fn command<A: Air, S: Sink>(
+        &mut self,
+        air: &mut A,
+        sink: &mut S,
+        message: &Message<'_>,
+        now: u64,
+    ) {
+        let refusal = match message {
+            Message::Scan(scan) => self.start(air, scan, now, sink),
+            Message::SetChannel(channel) => match self.scan {
+                Some(_) => Err(Refusal::Busy),
+                None => air.tune(*channel).then_some(()).ok_or(Refusal::NoChannel),
+            },
+            Message::InstallKey(key) => match self.bound {
+                Some(_) => self.keys.install(key),
+                None => Err(Refusal::NotBound),
+            },
+            Message::RemoveKeys => {
+                self.keys.clear();
+                self.authorize(false, sink);
+                Ok(())
+            }
+            Message::Bind(bind) => {
+                self.bound = Some(*bind);
+                Ok(())
+            }
+            Message::Authorize(open) => {
+                self.authorize(*open, sink);
+                Ok(())
+            }
+            Message::Unbind => {
+                self.bound = None;
+                self.authorize(false, sink);
+                Ok(())
+            }
+            _ => Ok(()),
+        };
+        if let Err(refusal) = refusal {
+            sink.stack(&Message::Failed(refusal));
+        }
+    }
+
+    fn authorize<S: Sink>(&mut self, open: bool, sink: &mut S) {
+        let open = open && self.bound.is_some() && self.keys.has_pairwise();
+        if open != self.authorized {
+            self.authorized = open;
+            sink.carrier(open);
+        }
+    }
+
+    fn start<A: Air, S: Sink>(
+        &mut self,
+        air: &mut A,
+        scan: &Scan,
+        now: u64,
+        sink: &mut S,
+    ) -> Result<(), Refusal> {
+        if self.scan.is_some() {
+            return Err(Refusal::Busy);
+        }
+        self.scan = Some(Run {
+            sweep: Sweep::new(scan, self.plan)?,
+            deadline: now,
+            tuned: false,
+        });
+        self.tick(air, sink, now);
+        Ok(())
+    }
+
+    pub fn tick<A: Air, S: Sink>(&mut self, air: &mut A, sink: &mut S, now: u64) {
+        while let Some(run) = &mut self.scan {
+            if now < run.deadline {
+                return;
+            }
+            let Some((channel, dwell_ms, active)) = run.sweep.next() else {
+                if !run.tuned {
+                    sink.stack(&Message::Failed(Refusal::NoChannel));
+                }
+                sink.stack(&Message::ScanDone);
+                self.scan = None;
+                return;
+            };
+            if !air.tune(channel) {
+                continue;
+            }
+            run.tuned = true;
+            run.deadline = now + u64::from(dwell_ms);
+            if !active {
+                continue;
+            }
+            let sequence = self.sequence;
+            self.sequence = (sequence + 1) & SEQUENCE_MASK;
+            if let Ok(length) =
+                write_probe_request(&mut self.plain, self.address, b"", &RATES, sequence)
+            {
+                air.transmit(&self.plain[..length]);
+            }
+        }
+    }
+
+    pub fn frame<A: Air, S: Sink>(
+        &mut self,
+        air: &mut A,
+        sink: &mut S,
+        kind: FrameKind,
+        data: &[u8],
+    ) {
+        match kind {
+            FrameKind::Management => {
+                air.transmit(data);
+            }
+            FrameKind::ProtectedManagement => {
+                if let Some(length) = self.keys.seal(data, &mut self.sealed) {
+                    air.transmit(&self.sealed[..length]);
+                }
+            }
+            FrameKind::Eapol => {
+                let Some(bind) = self.bound else {
+                    sink.stack(&Message::Failed(Refusal::NotBound));
+                    return;
+                };
+                let sequence = self.next_sequence();
+                if let Some(length) =
+                    link::eapol_frame(&mut self.plain, bind.bssid, self.address, sequence, data)
+                {
+                    self.emit(air, length, self.keys.has_pairwise());
+                }
+            }
+        }
+    }
+
+    pub fn ethernet<A: Air>(&mut self, air: &mut A, ethernet: &[u8]) {
+        let Some(bind) = self.bound else {
+            return;
+        };
+        if !self.authorized {
+            return;
+        }
+        let sequence = self.next_sequence();
+        if let Ok(length) = from_ethernet(
+            &mut self.plain,
+            Direction::ToAccessPoint,
+            bind.bssid,
+            ethernet,
+            sequence,
+        ) {
+            self.emit(air, length, true);
+        }
+    }
+
+    fn next_sequence(&mut self) -> u16 {
+        let sequence = self.sequence;
+        self.sequence = (sequence + 1) & SEQUENCE_MASK;
+        sequence
+    }
+
+    fn emit<A: Air>(&mut self, air: &mut A, length: usize, protect: bool) {
+        if !protect {
+            air.transmit(&self.plain[..length]);
+        } else if let Some(sealed) = self.keys.seal(&self.plain[..length], &mut self.sealed) {
+            air.transmit(&self.sealed[..sealed]);
+        }
+    }
+
+    pub fn receive<S: Sink>(&mut self, sink: &mut S, received: &Received<'_>) {
+        if received.fcs_error {
+            return;
+        }
+        let frame = received.data;
+        let Ok((header, _)) = Header::parse(frame) else {
+            return;
+        };
+        let group = header.address1[0] & 1 != 0;
+        if header.address1 != self.address && !group {
+            return;
+        }
+        let protected = header.flags & FLAG_PROTECTED != 0;
+        match header.kind {
+            TYPE_MANAGEMENT if protected => {
+                if let Some(length) = self.keys.open(frame, &mut self.plain) {
+                    sink.frame(
+                        FrameKind::ProtectedManagement,
+                        received.channel,
+                        received.rssi,
+                        &self.plain[..length],
+                    );
+                }
+            }
+            TYPE_MANAGEMENT
+                if header.address1 == BROADCAST
+                    && matches!(
+                        header.subtype,
+                        SUBTYPE_DISASSOCIATION | SUBTYPE_DEAUTHENTICATION | SUBTYPE_ACTION
+                    ) =>
+            {
+                if let Some(length) = self.keys.verify_broadcast(frame) {
+                    sink.frame(
+                        FrameKind::ProtectedManagement,
+                        received.channel,
+                        received.rssi,
+                        &frame[..length],
+                    );
+                }
+            }
+            TYPE_MANAGEMENT => {
+                sink.frame(
+                    FrameKind::Management,
+                    received.channel,
+                    received.rssi,
+                    frame,
+                );
+            }
+            TYPE_DATA => self.receive_data(sink, received, protected),
+            _ => {}
+        }
+    }
+
+    fn receive_data<S: Sink>(&mut self, sink: &mut S, received: &Received<'_>, protected: bool) {
+        let frame = received.data;
+        let Ok((header, _)) = Header::parse(frame) else {
+            return;
+        };
+        let bssid = self.bound.map(|bind| bind.bssid);
+        let from_access_point = header.flags & (FLAG_TO_DS | FLAG_FROM_DS) == FLAG_FROM_DS;
+        let source_ok = match bssid {
+            Some(bssid) => header.address2 == bssid,
+            None => !protected,
+        };
+        if !from_access_point || !source_ok {
+            return;
+        }
+        let plain = if protected {
+            match self.keys.open(frame, &mut self.plain) {
+                Some(length) => &self.plain[..length],
+                None => return,
+            }
+        } else {
+            frame
+        };
+        let mut ethernet = [0u8; FRAME_MAX];
+        let Ok(length) = to_ethernet(plain, Direction::FromAccessPoint, &mut ethernet) else {
+            return;
+        };
+        if u16::from_be_bytes([ethernet[12], ethernet[13]]) == ETHERTYPE_EAPOL {
+            sink.frame(
+                FrameKind::Eapol,
+                received.channel,
+                received.rssi,
+                &ethernet[ETHERNET_HEADER..length],
+            );
+        } else if protected && self.authorized {
+            sink.ethernet(&ethernet[..length]);
+        }
+    }
+}

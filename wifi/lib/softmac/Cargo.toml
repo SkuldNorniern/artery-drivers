@@ -1,0 +1,25 @@
+[package]
+name = "softmac"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+artery-abi.workspace = true
+artery-program.workspace = true
+controlport.workspace = true
+firmwareport.workspace = true
+ieee80211.workspace = true
+nicport.workspace = true
+wifiport.workspace = true
+wland.workspace = true
+
+[dev-dependencies]
+wifisim.workspace = true
+
+[lints]
+workspace = true
