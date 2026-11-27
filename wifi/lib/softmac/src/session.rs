@@ -3,8 +3,9 @@ use crate::cipher::{Cipher, Keys};
 use crate::link::{self, Plan, Sweep};
 use ieee80211::data::{Direction, ETHERNET_HEADER, ETHERTYPE_EAPOL, from_ethernet, to_ethernet};
 use ieee80211::header::{
-    FLAG_FROM_DS, FLAG_PROTECTED, FLAG_TO_DS, Header, SUBTYPE_ACTION, SUBTYPE_DEAUTHENTICATION,
-    SUBTYPE_DISASSOCIATION, TYPE_DATA, TYPE_MANAGEMENT,
+    FLAG_FROM_DS, FLAG_PROTECTED, FLAG_TO_DS, Header, SUBTYPE_ACTION, SUBTYPE_BEACON,
+    SUBTYPE_DEAUTHENTICATION, SUBTYPE_DISASSOCIATION, SUBTYPE_PROBE_RESPONSE, TYPE_DATA,
+    TYPE_MANAGEMENT,
 };
 use ieee80211::management::write_probe_request;
 use ieee80211::{Address, BROADCAST};
@@ -12,6 +13,7 @@ use wifiport::message::{Bind, FRAME_MAX, FrameKind, InstallKey, KeyKind, Message
 
 const RATES: [u8; 8] = [0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24];
 const SEQUENCE_MASK: u16 = 0x0fff;
+const NETWORKS_MAX: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Received<'a> {
@@ -29,10 +31,39 @@ pub trait Sink {
     fn carrier(&mut self, up: bool);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanReport {
+    pub channels: u8,
+    pub frames: u16,
+    pub networks: u8,
+}
+
 struct Run {
     sweep: Sweep,
     deadline: u64,
-    tuned: bool,
+    channels: u8,
+    frames: u16,
+    bssids: [Address; NETWORKS_MAX],
+    networks: u8,
+}
+
+impl Run {
+    fn hear(&mut self, header: &Header) {
+        self.frames = self.frames.saturating_add(1);
+        if header.kind != TYPE_MANAGEMENT
+            || !matches!(header.subtype, SUBTYPE_BEACON | SUBTYPE_PROBE_RESPONSE)
+        {
+            return;
+        }
+        let known = usize::from(self.networks);
+        if self.bssids[..known].contains(&header.address3) {
+            return;
+        }
+        if let Some(slot) = self.bssids.get_mut(known) {
+            *slot = header.address3;
+            self.networks += 1;
+        }
+    }
 }
 
 pub struct Session {
@@ -42,6 +73,7 @@ pub struct Session {
     bound: Option<Bind>,
     authorized: bool,
     scan: Option<Run>,
+    report: Option<ScanReport>,
     keys: Keys,
     sequence: u16,
     plain: [u8; FRAME_MAX],
@@ -57,6 +89,7 @@ impl Session {
             bound: None,
             authorized: false,
             scan: None,
+            report: None,
             keys: Keys::new(cipher),
             sequence: 0,
             plain: [0; FRAME_MAX],
@@ -148,7 +181,10 @@ impl Session {
         self.scan = Some(Run {
             sweep: Sweep::new(scan, self.plan)?,
             deadline: now,
-            tuned: false,
+            channels: 0,
+            frames: 0,
+            bssids: [[0; 6]; NETWORKS_MAX],
+            networks: 0,
         });
         self.tick(air, sink, now);
         Ok(())
@@ -160,17 +196,22 @@ impl Session {
                 return;
             }
             let Some((channel, dwell_ms, active)) = run.sweep.next() else {
-                if !run.tuned {
+                if run.channels == 0 {
                     sink.stack(&Message::Failed(Refusal::NoChannel));
                 }
                 sink.stack(&Message::ScanDone);
+                self.report = Some(ScanReport {
+                    channels: run.channels,
+                    frames: run.frames,
+                    networks: run.networks,
+                });
                 self.scan = None;
                 return;
             };
             if !air.tune(channel) {
                 continue;
             }
-            run.tuned = true;
+            run.channels = run.channels.saturating_add(1);
             run.deadline = now + u64::from(dwell_ms);
             if !active {
                 continue;
@@ -183,6 +224,10 @@ impl Session {
                 air.transmit(&self.plain[..length]);
             }
         }
+    }
+
+    pub fn take_scan_report(&mut self) -> Option<ScanReport> {
+        self.report.take()
     }
 
     pub fn frame<A: Air, S: Sink>(
@@ -257,6 +302,9 @@ impl Session {
         let Ok((header, _)) = Header::parse(frame) else {
             return;
         };
+        if let Some(run) = &mut self.scan {
+            run.hear(&header);
+        }
         let group = header.address1[0] & 1 != 0;
         if header.address1 != self.address && !group {
             return;
