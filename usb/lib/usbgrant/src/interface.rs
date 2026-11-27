@@ -329,26 +329,34 @@ impl Pipes for Interface {
         submitted
     }
 
-    fn collect_in(&mut self, pipe: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>> {
+    fn collect_with(
+        &mut self,
+        pipe: Pipe,
+        deliver: &mut dyn FnMut(&[u8]),
+    ) -> Option<Result<usize, Fault>> {
         let index = self.lanes.iter().position(|lane| {
             lane.as_ref()
                 .is_some_and(|lane| lane.pipe == pipe && lane.flying)
         })?;
-        let bulk = pipe.transfer == TRANSFER_BULK;
-        let reply = if bulk {
-            self.collect(pipe, &mut [])?
-        } else {
-            self.collect(pipe, out)?
-        };
+        if pipe.transfer != TRANSFER_BULK {
+            let mut buffer = [0u8; TRANSFER_BYTES_MAX];
+            let reply = self.collect(pipe, &mut buffer)?;
+            self.lanes[index].as_mut()?.flying = false;
+            if let Ok(length) = reply {
+                deliver(&buffer[..length.min(TRANSFER_BYTES_MAX)]);
+            }
+            return Some(reply);
+        }
+        let reply = self.collect(pipe, &mut [])?;
         let lane = self.lanes[index].as_mut()?;
         lane.flying = false;
-        let (Ok(length), true, Some(region)) = (reply, bulk, lane.region.as_mut()) else {
+        let (Ok(length), Some(region)) = (reply, lane.region.as_mut()) else {
             return Some(reply);
         };
-        let count = length.min(out.len());
         // SAFETY: the transfer that wrote the region has been collected, so it is idle, and
-        // `count` is bounded by the region size inside `bytes_mut`.
-        out[..count].copy_from_slice(unsafe { region.bytes_mut(count) });
-        Some(Ok(count))
+        // `length` is bounded by the region size inside `bytes_mut`.
+        let bytes = unsafe { region.bytes_mut(length) };
+        deliver(bytes);
+        Some(Ok(bytes.len()))
     }
 }
