@@ -261,7 +261,7 @@ impl NicDriver for Nic {
         })
     }
 
-    fn acknowledge(&self) {
+    fn acknowledge(&mut self) {
         let _ = self.read(ICR);
     }
 
