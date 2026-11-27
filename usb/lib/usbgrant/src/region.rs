@@ -36,10 +36,11 @@ impl Region {
     }
 
     /// # Safety
-    /// No transfer may be in flight on the region while the slice is alive.
+    /// No byte that a transfer in flight covers may be read or written through the slice.
     pub unsafe fn bytes_mut(&mut self, length: usize) -> &mut [u8] {
-        // SAFETY: `base` maps `bytes` writable bytes for the life of the process and the length
-        // is clamped to them; exclusivity is the caller's obligation above.
+        // SAFETY: `base` maps `bytes` writable bytes for the life of the process, the length is
+        // clamped to them and `&mut self` makes this the only slice; the caller's obligation
+        // above covers bytes a transfer owns.
         unsafe { from_raw_parts_mut(self.base, length.min(self.bytes)) }
     }
 }

@@ -1,31 +1,20 @@
 use crate::descriptor::{self, Function, Kind};
 use crate::ncm;
+use usbgrant::bus::{Control, setup};
+use usbgrant::descriptor::{self as usb, CONFIGURATION_BYTES_MAX, read_configuration};
 
-const REQUEST_GET_STATUS_DEVICE_TO_HOST: u8 = 0x80;
+const REQUEST_DEVICE_TO_HOST: u8 = 0x80;
 const REQUEST_CLASS_INTERFACE_IN: u8 = 0xA1;
 const REQUEST_CLASS_INTERFACE_OUT: u8 = 0x21;
 const GET_DESCRIPTOR: u8 = 0x06;
-const GET_CONFIGURATION: u8 = 0x08;
 const SET_ETHERNET_PACKET_FILTER: u8 = 0x43;
 const GET_NTB_PARAMETERS: u8 = 0x80;
 const SET_NTB_INPUT_SIZE: u8 = 0x86;
-const DESCRIPTOR_DEVICE: u16 = 0x0100;
-const DESCRIPTOR_CONFIGURATION: u16 = 0x0200;
 const DESCRIPTOR_STRING: u16 = 0x0300;
-const DEVICE_DESCRIPTOR_BYTES: usize = 18;
-const CONFIGURATION_BYTES_MAX: usize = 512;
 const STRING_BYTES: usize = 26;
 const DEFAULT_LANGUAGE: u16 = 0x0409;
 const PACKET_FILTER: u16 = 0x001C;
 const NTB_INPUT_BYTES_MAX: u32 = 4096;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Fault;
-
-pub trait Control {
-    fn transfer(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault>;
-    fn set_alternate(&mut self, interface: u8, alternate: u8) -> Result<(), Fault>;
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -36,28 +25,24 @@ pub enum Error {
     Parameters,
 }
 
+impl From<usb::Error> for Error {
+    fn from(error: usb::Error) -> Self {
+        match error {
+            usb::Error::Transfer => Self::Transfer,
+            usb::Error::NoConfiguration => Self::NoConfiguration,
+            usb::Error::Malformed | usb::Error::NoBulk => {
+                Self::Descriptor(descriptor::Error::Malformed)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attached {
     pub function: Function,
     pub mac: [u8; 6],
     pub limits: Option<ncm::Parameters>,
     pub in_size: usize,
-}
-
-fn setup(request_type: u8, request: u8, value: u16, index: u16, length: usize) -> [u8; 8] {
-    let [value_low, value_high] = value.to_le_bytes();
-    let [index_low, index_high] = index.to_le_bytes();
-    let [length_low, length_high] = (length as u16).to_le_bytes();
-    [
-        request_type,
-        request,
-        value_low,
-        value_high,
-        index_low,
-        index_high,
-        length_low,
-        length_high,
-    ]
 }
 
 fn read<C: Control>(
@@ -67,53 +52,13 @@ fn read<C: Control>(
     out: &mut [u8],
 ) -> Result<usize, Error> {
     let setup = setup(
-        REQUEST_GET_STATUS_DEVICE_TO_HOST,
+        REQUEST_DEVICE_TO_HOST,
         GET_DESCRIPTOR,
         value,
         index,
-        out.len(),
+        out.len() as u16,
     );
-    control.transfer(setup, out).map_err(|_| Error::Transfer)
-}
-
-fn active_configuration<C: Control>(control: &mut C) -> Result<u8, Error> {
-    let mut value = [0u8; 1];
-    let setup = setup(
-        REQUEST_GET_STATUS_DEVICE_TO_HOST,
-        GET_CONFIGURATION,
-        0,
-        0,
-        1,
-    );
-    match control.transfer(setup, &mut value) {
-        Ok(1) => Ok(value[0]),
-        _ => Err(Error::Transfer),
-    }
-}
-
-fn read_configuration<C: Control>(
-    control: &mut C,
-    active: u8,
-    buffer: &mut [u8; CONFIGURATION_BYTES_MAX],
-) -> Result<usize, Error> {
-    let mut device = [0u8; DEVICE_DESCRIPTOR_BYTES];
-    read(control, DESCRIPTOR_DEVICE, 0, &mut device)?;
-    for index in 0..u16::from(device[17]) {
-        let mut head = [0u8; 9];
-        read(control, DESCRIPTOR_CONFIGURATION | index, 0, &mut head)?;
-        if head[5] != active {
-            continue;
-        }
-        let total = usize::from(u16::from_le_bytes([head[2], head[3]]))
-            .clamp(head.len(), CONFIGURATION_BYTES_MAX);
-        return read(
-            control,
-            DESCRIPTOR_CONFIGURATION | index,
-            0,
-            &mut buffer[..total],
-        );
-    }
-    Err(Error::NoConfiguration)
+    control.control(setup, out).map_err(|_| Error::Transfer)
 }
 
 fn read_mac<C: Control>(control: &mut C, string: u8) -> Result<[u8; 6], Error> {
@@ -142,9 +87,9 @@ fn configure_ncm<C: Control>(
         GET_NTB_PARAMETERS,
         0,
         u16::from(function.control),
-        bytes.len(),
+        bytes.len() as u16,
     );
-    match control.transfer(query, &mut bytes) {
+    match control.control(query, &mut bytes) {
         Ok(count) if count >= ncm::PARAMETERS_BYTES => {}
         _ => return Err(Error::Parameters),
     }
@@ -156,17 +101,16 @@ fn configure_ncm<C: Control>(
         SET_NTB_INPUT_SIZE,
         0,
         u16::from(function.control),
-        size.len(),
+        size.len() as u16,
     );
     control
-        .transfer(resize, &mut size)
+        .control(resize, &mut size)
         .map_err(|_| Error::Parameters)?;
     Ok((limits, in_size as usize))
 }
 pub fn attach<C: Control>(control: &mut C) -> Result<Attached, Error> {
-    let active = active_configuration(control)?;
     let mut buffer = [0u8; CONFIGURATION_BYTES_MAX];
-    let length = read_configuration(control, active, &mut buffer)?;
+    let length = read_configuration(control, &mut buffer)?;
     let function = descriptor::parse(&buffer[..length]).map_err(Error::Descriptor)?;
     let mac = read_mac(control, function.mac_string)?;
     let (limits, in_size) = match function.kind {
@@ -179,7 +123,7 @@ pub fn attach<C: Control>(control: &mut C) -> Result<Attached, Error> {
     control
         .set_alternate(function.data, function.data_alternate)
         .map_err(|_| Error::Transfer)?;
-    let _ = control.transfer(
+    let _ = control.control(
         setup(
             REQUEST_CLASS_INTERFACE_OUT,
             SET_ETHERNET_PACKET_FILTER,
