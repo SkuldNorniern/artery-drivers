@@ -4,7 +4,9 @@ use crate::transport::Transport;
 
 pub const HEADER_BYTES: usize = 4;
 pub const MAX_PARAMS: usize = 62 * 8;
-const EVENT_BIT: u16 = 0x1000;
+pub const EVENT_BIT: u16 = 0x1000;
+pub const EVENT_FATAL: u16 = 0x1003;
+pub const EVENT_BEACON_MISS: u16 = 0x1005;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -75,6 +77,14 @@ impl<T: Transport> Wmi<T> {
             endpoint,
             sequence: 0,
         }
+    }
+
+    pub fn transport(&mut self) -> &mut T {
+        self.htc.transport()
+    }
+
+    pub const fn endpoint(&self) -> u8 {
+        self.endpoint
     }
 
     pub fn send(&mut self, command: Command, params: &[u8]) -> Result<(), Error> {

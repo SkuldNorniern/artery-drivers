@@ -95,10 +95,10 @@ pub fn parse<'f>(payload: &[u8], frame: &'f mut [u8]) -> Result<Option<(Status, 
 pub fn from_htc<'f>(
     htc_frame: &[u8],
     frame: &'f mut [u8],
-    endpoints: &[u8],
+    ignored: &[u8],
 ) -> Result<Option<(Status, &'f [u8])>, Error> {
     let decoded = htc::decode(htc_frame)?;
-    if !endpoints.contains(&decoded.endpoint) {
+    if ignored.contains(&decoded.endpoint) {
         return Ok(None);
     }
     parse(decoded.payload, frame)

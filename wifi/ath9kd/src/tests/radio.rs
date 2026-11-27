@@ -4,7 +4,10 @@ use crate::channel::{self, Channel};
 use crate::chip::Chip;
 use crate::error::Error;
 use crate::fake::{Device, Op};
+use crate::keys::Slot;
 use crate::radio::Radio;
+use crate::tx::{Endpoints, Key};
+use std::vec;
 use std::vec::Vec;
 
 fn ready_device() -> Device {
@@ -44,9 +47,14 @@ fn ready_device() -> Device {
     device
 }
 
+const ENDPOINTS: Endpoints = Endpoints {
+    management: 6,
+    data: 9,
+};
+
 fn opened(device: &Device) -> Radio<Device> {
     let wmi = connected(device);
-    Radio::open(wmi).expect("radio")
+    Radio::open(wmi, ENDPOINTS).expect("radio")
 }
 
 fn commands(device: &Device) -> Vec<u16> {
@@ -79,7 +87,10 @@ fn open_refuses_a_chip_that_is_not_an_ar9271() {
     let device = ready_device();
     device.state().registers.insert(0x4020, 0xC2);
     let wmi = connected(&device);
-    assert!(matches!(Radio::open(wmi), Err(Error::Chip { .. })));
+    assert!(matches!(
+        Radio::open(wmi, ENDPOINTS),
+        Err(Error::Chip { .. })
+    ));
 }
 
 #[test]
@@ -107,10 +118,10 @@ fn tuning_quiesces_the_target_resets_the_chip_and_restarts_receive_last() {
         .tune(Channel::new(6).expect("channel"), 0)
         .expect("tune");
     let sent = commands(&device)[before..].to_vec();
-    assert_eq!(sent[..3], [4, 11, 13]);
-    let tail = &sent[sent.len() - 2..];
-    assert_eq!(tail, [15, 5]);
-    assert!(sent.contains(&12));
+    assert_eq!(sent[..1], [14]);
+    assert_eq!(sent[sent.len() - 1], 5);
+    assert_eq!(sent[sent.len() - 2], 24);
+    assert!(sent.contains(&15) && sent.contains(&6) && sent.contains(&12));
     assert_eq!(radio.channel(), Channel::new(6));
 }
 
@@ -243,4 +254,166 @@ fn radio_calibration_deadline_follows_initial_calibration_time() {
     assert_eq!(radio.deadline(), Some(1050));
     radio.tick(2000).expect("tick");
     assert_eq!(radio.deadline(), Some(3000));
+}
+
+fn stream_around(htc_endpoint: u8, status_and_frame: &[u8]) -> Vec<u8> {
+    let mut htc_frame = vec![htc_endpoint, 0];
+    htc_frame.extend_from_slice(&(status_and_frame.len() as u16).to_be_bytes());
+    htc_frame.extend_from_slice(&[0; 4]);
+    htc_frame.extend_from_slice(status_and_frame);
+    let mut stream = (htc_frame.len() as u16).to_le_bytes().to_vec();
+    stream.extend_from_slice(&0x4E00u16.to_le_bytes());
+    stream.extend_from_slice(&htc_frame);
+    stream.resize(stream.len().next_multiple_of(4), 0);
+    stream
+}
+
+fn received_beacon() -> Vec<u8> {
+    let mut frame = vec![0u8; 36];
+    frame[0] = 0x80;
+    let mut payload = vec![0u8; 40];
+    payload[8..10].copy_from_slice(&36u16.to_be_bytes());
+    payload[12] = (-48i8) as u8;
+    payload[19] = 0xFF;
+    payload.extend_from_slice(&frame);
+    payload
+}
+
+#[test]
+fn attach_creates_the_station_interface_and_its_node() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    let before = commands(&device).len();
+    radio.attach().expect("attach");
+    assert_eq!(commands(&device)[before..], [19, 16]);
+}
+
+#[test]
+fn bind_creates_the_access_point_node_sets_rates_and_writes_the_association() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    radio
+        .tune(Channel::new(6).expect("channel"), 0)
+        .expect("tune");
+    let before = commands(&device).len();
+    radio
+        .bind([1, 2, 3, 4, 5, 6], 3, &[2, 4, 11, 22])
+        .expect("bind");
+    assert_eq!(commands(&device)[before..], [16, 23, 21, 32]);
+    assert_eq!(device.state().registers[&0x800C], 0x0003_0000 | 0x0605);
+}
+
+#[test]
+fn unbind_removes_the_node_and_keys_and_clears_the_association() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    radio.bind([1, 2, 3, 4, 5, 6], 3, &[2]).expect("bind");
+    radio
+        .install_key(Slot::Pairwise, &[7; 16], [1, 2, 3, 4, 5, 6])
+        .expect("key");
+    radio.unbind().expect("unbind");
+    let state = device.state();
+    assert_eq!(state.registers[&(0x8800 + 32 * 4 + 20)], 7);
+    assert_eq!(state.registers[&0x800C], 0);
+}
+
+fn probe_request(destination: [u8; 6]) -> Vec<u8> {
+    let mut frame = vec![0u8; 30];
+    frame[0] = 0x40;
+    frame[4..10].copy_from_slice(&destination);
+    frame
+}
+
+#[test]
+fn management_frames_before_binding_go_through_the_interface_node() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    radio
+        .transmit(&probe_request([0xFF; 6]), Key::Clear)
+        .expect("transmit");
+    let state = device.state();
+    let sent = &state.bulk_sent[0];
+    assert_eq!(sent[2..4], [0x7E, 0x69]);
+    assert_eq!(sent[4], 6);
+    assert_eq!(sent[12..14], [0, 0]);
+}
+
+#[test]
+fn frames_to_the_bound_access_point_use_its_node() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    let bssid = [1, 2, 3, 4, 5, 6];
+    radio.bind(bssid, 3, &[2]).expect("bind");
+    radio
+        .transmit(&probe_request(bssid), Key::Clear)
+        .expect("transmit");
+    assert_eq!(device.state().bulk_sent[0][12], 1);
+}
+
+#[test]
+fn received_frames_are_delivered_with_the_channel_and_signal() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    radio
+        .tune(Channel::new(11).expect("channel"), 0)
+        .expect("tune");
+    device
+        .state()
+        .bulk_inbox
+        .push_back(stream_around(9, &received_beacon()));
+    let mut seen = Vec::new();
+    radio
+        .poll(|received| seen.push((received.channel, received.status.rssi, received.frame.len())))
+        .expect("poll");
+    assert_eq!(seen, [(11, -48, 36)]);
+}
+
+#[test]
+fn frames_on_the_control_and_wmi_endpoints_are_not_delivered_as_receptions() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    for endpoint in [0, 2] {
+        device
+            .state()
+            .bulk_inbox
+            .push_back(stream_around(endpoint, &received_beacon()));
+    }
+    let mut count = 0;
+    radio.poll(|_| count += 1).expect("poll");
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn wmi_events_report_beacon_loss_and_firmware_faults() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    let event = |id: u16| {
+        let mut frame = vec![2, 0, 0, 4, 0, 0, 0, 0];
+        frame.extend_from_slice(&id.to_be_bytes());
+        frame.extend_from_slice(&[0, 0]);
+        frame
+    };
+    device.state().events.push_back(event(0x1005));
+    let poll = radio.poll(|_| {}).expect("poll");
+    assert!(poll.beacon_missed && !poll.fatal);
+    device.state().events.push_back(event(0x1003));
+    device.state().events.push_back(event(0x1007));
+    let poll = radio.poll(|_| {}).expect("poll");
+    assert!(poll.fatal && !poll.beacon_missed);
+}
+
+#[test]
+fn a_transfer_with_a_bad_tag_is_dropped_and_later_transfers_still_arrive() {
+    let device = ready_device();
+    let mut radio = opened(&device);
+    let mut bad = stream_around(9, &received_beacon());
+    bad[3] = 0;
+    device.state().bulk_inbox.push_back(bad);
+    device
+        .state()
+        .bulk_inbox
+        .push_back(stream_around(9, &received_beacon()));
+    let mut count = 0;
+    radio.poll(|_| count += 1).expect("poll");
+    assert_eq!(count, 1);
 }

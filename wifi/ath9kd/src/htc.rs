@@ -105,6 +105,10 @@ impl<T: Transport> Htc<T> {
         Self { transport }
     }
 
+    pub fn transport(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
     pub fn pause(&mut self, microseconds: u32) {
         self.transport.pause(microseconds);
     }

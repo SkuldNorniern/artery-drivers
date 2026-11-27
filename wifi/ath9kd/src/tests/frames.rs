@@ -232,11 +232,11 @@ fn rx_frames_on_other_endpoints_are_ignored_and_trailers_are_cut() {
     htc_frame.extend_from_slice(&with_trailer);
     let mut buffer = [0u8; 256];
     assert!(
-        rx::from_htc(&htc_frame, &mut buffer, &[5])
+        rx::from_htc(&htc_frame, &mut buffer, &[0, 6])
             .expect("parse")
             .is_some()
     );
-    assert_eq!(rx::from_htc(&htc_frame, &mut buffer, &[6]), Ok(None));
+    assert_eq!(rx::from_htc(&htc_frame, &mut buffer, &[5]), Ok(None));
 }
 
 const ENDPOINTS: Endpoints = Endpoints {

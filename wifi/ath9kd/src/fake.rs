@@ -13,6 +13,9 @@ pub enum Op {
 pub struct State {
     pub downloads: Vec<(u8, u16, Vec<u8>)>,
     pub sent: Vec<Vec<u8>>,
+    pub bulk_sent: Vec<Vec<u8>>,
+    pub bulk_inbox: VecDeque<Vec<u8>>,
+    pub events: VecDeque<Vec<u8>>,
     pub registers: BTreeMap<u32, u32>,
     pub trace: Vec<Op>,
     pub clears: BTreeMap<u32, (u32, u32)>,
@@ -42,6 +45,9 @@ impl Device {
         Self(Rc::new(RefCell::new(State {
             downloads: Vec::new(),
             sent: Vec::new(),
+            bulk_sent: Vec::new(),
+            bulk_inbox: VecDeque::new(),
+            events: VecDeque::new(),
             registers: BTreeMap::new(),
             trace: Vec::new(),
             clears: BTreeMap::new(),
@@ -163,6 +169,31 @@ impl Transport for Device {
 
     fn interrupt_in(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
         self.state().interrupt_in(out)
+    }
+
+    fn bulk_out(&mut self, data: &[u8]) -> Result<(), Fault> {
+        self.state().bulk_sent.push(data.to_vec());
+        Ok(())
+    }
+
+    fn bulk_in(&mut self, deliver: &mut dyn FnMut(&[u8])) -> Result<bool, Fault> {
+        let chunk = self.state().bulk_inbox.pop_front();
+        match chunk {
+            Some(chunk) => {
+                deliver(&chunk);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    fn event_in(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
+        let mut state = self.state();
+        let Some(chunk) = state.events.pop_front() else {
+            return Ok(0);
+        };
+        out[..chunk.len()].copy_from_slice(&chunk);
+        Ok(chunk.len())
     }
 
     fn pause(&mut self, microseconds: u32) {
