@@ -23,6 +23,7 @@ pub struct State {
     pub chatter: bool,
     pub noise: bool,
     pub elapsed: u64,
+    next_endpoint: u8,
     inbox: VecDeque<Vec<u8>>,
     wmi_endpoint: u8,
 }
@@ -51,6 +52,7 @@ impl Device {
             chatter: false,
             noise: false,
             elapsed: 0,
+            next_endpoint: 3,
             inbox: VecDeque::new(),
             wmi_endpoint: 2,
         })))
@@ -188,7 +190,18 @@ impl State {
                 let service = [payload[2], payload[3]];
                 let mut reply = Vec::from([0, 3]);
                 reply.extend_from_slice(&service);
-                reply.extend_from_slice(&[self.connect_status, self.connect_endpoint, 1, 0, 0, 0]);
+                let service = u16::from_be_bytes(service);
+                let endpoint = if service == 0x0100 {
+                    self.connect_endpoint
+                } else {
+                    if self.next_endpoint == self.wmi_endpoint {
+                        self.next_endpoint += 1;
+                    }
+                    let next = self.next_endpoint;
+                    self.next_endpoint += 1;
+                    next
+                };
+                reply.extend_from_slice(&[self.connect_status, endpoint, 1, 0, 0, 0]);
                 self.inbox.push_back(Self::frame(0, &reply));
             }
         } else if endpoint == self.wmi_endpoint {
