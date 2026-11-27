@@ -40,13 +40,22 @@ pub fn decode(frame: &[u8]) -> Result<Frame<'_>, Error> {
     if frame.len() < HEADER_BYTES {
         return Err(Error::Malformed);
     }
-    if frame[1] & FLAG_TRAILER != 0 {
+    let trailer = frame[1] & FLAG_TRAILER != 0;
+    if trailer && frame[0] == CONTROL_ENDPOINT {
         return Err(Error::Malformed);
     }
     let length = u16::from_be_bytes([frame[2], frame[3]]) as usize;
     let payload = frame
         .get(HEADER_BYTES..HEADER_BYTES + length)
         .ok_or(Error::Malformed)?;
+    let payload = if trailer {
+        let cut = usize::from(frame[4]);
+        payload
+            .get(..payload.len().checked_sub(cut).ok_or(Error::Malformed)?)
+            .ok_or(Error::Malformed)?
+    } else {
+        payload
+    };
     Ok(Frame {
         endpoint: frame[0],
         payload,

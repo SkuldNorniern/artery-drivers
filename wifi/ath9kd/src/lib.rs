@@ -16,7 +16,10 @@ pub mod mac;
 pub mod radio;
 pub mod regs;
 pub mod reset;
+pub mod rx;
+pub mod stream;
 pub mod transport;
+pub mod tx;
 pub mod wmi;
 
 #[cfg(not(test))]
