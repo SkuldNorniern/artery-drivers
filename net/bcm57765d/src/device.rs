@@ -255,7 +255,7 @@ impl NicDriver for Nic {
         })
     }
 
-    fn acknowledge(&self) {
+    fn acknowledge(&mut self) {
         self.write_mailbox(MAILBOX_INTERRUPT, 0);
     }
 
