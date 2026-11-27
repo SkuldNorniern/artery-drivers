@@ -1012,6 +1012,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtlacd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "controlport",
+ "firmwareport",
+ "ieee80211",
+ "rtlusb",
+ "softmac",
+ "usbgrant",
+ "wifiport",
+ "wifisim",
+ "wland",
+]
+
+[[package]]
 name = "rtlnd"
 version = "0.0.1"
 dependencies = [

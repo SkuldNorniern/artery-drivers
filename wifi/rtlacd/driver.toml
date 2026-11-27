@@ -1,0 +1,9 @@
+name = "rtlacd"
+class = "wifi"
+role = "wifi"
+arch = ["x86_64"]
+interface = "wifiport"
+interface_version = 1
+match = ["usb:0bda:c811", "usb:0bda:c820", "usb:0bda:c821", "usb:0bda:c82a", "usb:0bda:c82b", "usb:0bda:b82b", "usb:0bda:b820", "usb:7392:c811", "usb:7392:d811"]
+grants = ["console", "usb-interface", "service-control", "service-connector"]
+firmware = ["rtl8821cu-fw@1", "rtl8821cu-tables@1"]
