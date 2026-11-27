@@ -160,17 +160,3 @@ impl Control for Chip {
         self.events.push(Event::Pause(microseconds));
     }
 }
-
-impl Control for &mut Chip {
-    fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
-        (**self).control(setup, data)
-    }
-
-    fn set_alternate(&mut self, interface: u8, alternate: u8) -> Result<(), Fault> {
-        (**self).set_alternate(interface, alternate)
-    }
-
-    fn pause(&mut self, microseconds: u32) {
-        (**self).pause(microseconds);
-    }
-}
