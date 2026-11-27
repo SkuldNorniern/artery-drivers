@@ -6,6 +6,7 @@ use crate::regs::{WRITES_PER_COMMAND, Write};
 use crate::transport::Fault;
 use crate::wmi::{Command, Wmi};
 mod chip;
+mod gain;
 mod reset;
 
 use std::vec;
@@ -227,7 +228,7 @@ fn mode_column_follows_band_and_channel_width() {
 
 #[test]
 fn two_gigahertz_twenty_mhz_load_writes_the_fourth_mode_column() {
-    use crate::ini::{self, ChannelMode};
+    use crate::ini::{self, ChannelMode, TxGain};
     let device = Device::new();
     let mut wmi = connected(&device);
     ini::load(
@@ -236,6 +237,7 @@ fn two_gigahertz_twenty_mhz_load_writes_the_fourth_mode_column() {
             five_ghz: false,
             ht40: false,
         },
+        TxGain::Normal,
     )
     .expect("initial values");
     assert_eq!(wmi.read(0x1030), Ok(0x160));
