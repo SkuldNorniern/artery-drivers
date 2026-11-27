@@ -18,6 +18,12 @@ pub enum Error {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Firmware {
+    Running,
+    Absent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Memory {
     pub send: u64,
     pub standard: u64,
@@ -80,24 +86,28 @@ pub fn begin_reset<R: Registers>(regs: &mut R) {
     );
 }
 
-pub fn finish_reset<R: Registers>(regs: &mut R) -> Result<(), Error> {
+pub fn finish_reset<R: Registers>(regs: &mut R) -> Result<Firmware, Error> {
     regs.write(MISC_HOST_CTRL, MISC_HOST | MISC_HOST_MASK_INTERRUPT);
     regs.write(MEMORY_ARBITER_MODE, MEMORY_ARBITER_ENABLE);
-    let mut answered = false;
+    let mut firmware = None;
     for _ in 0..FIRMWARE_POLLS {
         if sram_read(regs, SRAM_FIRMWARE_MAILBOX) == !FIRMWARE_MAGIC {
-            answered = true;
+            firmware = Some(Firmware::Running);
             break;
         }
         regs.pause(1);
     }
-    if !answered {
-        return Err(Error::FirmwareSilent);
-    }
+    let firmware = match firmware {
+        Some(running) => running,
+        None if sram_read(regs, SRAM_DATA_SIGNATURE) == FIRMWARE_MAGIC => {
+            return Err(Error::FirmwareSilent);
+        }
+        None => Firmware::Absent,
+    };
     regs.write(GENERAL_MODE, GENERAL_MODE_BITS);
     regs.write(MAC_MODE, 0);
     regs.write(MAC_MI_MODE, MI_MODE_BASE);
-    Ok(())
+    Ok(firmware)
 }
 
 pub fn read_mac<R: Registers>(regs: &mut R) -> [u8; 6] {
