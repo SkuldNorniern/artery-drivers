@@ -1,0 +1,26 @@
+pub const SYS_FUNC_EN_HIGH: u16 = 0x0003;
+pub const SYS_FUNC_EN_CPU: u8 = 1 << 2;
+pub const MCUFWDL: u16 = 0x0080;
+pub const MCUFWDL_ENABLE: u8 = 1 << 0;
+pub const MCUFWDL_READY: u8 = 1 << 1;
+pub const MCUFWDL_CHECKSUM: u8 = 1 << 2;
+pub const MCUFWDL_INIT_READY: u8 = 1 << 6;
+pub const MCUFWDL_PAGE: u16 = MCUFWDL + 2;
+pub const MCUFWDL_PAGE_MASK: u8 = 0x07;
+pub const MCUFWDL_ROM_DOWNLOAD: u8 = 1 << 3;
+pub const CR: u16 = 0x0100;
+pub const CR_RUNNING: u16 = 0x06FF;
+pub const SECCFG: u16 = 0x0680;
+pub const RCR: u16 = 0x0608;
+pub const MACID: u16 = 0x0610;
+pub const RXFLTMAP_MANAGEMENT: u16 = 0x06A0;
+pub const RXFLTMAP_DATA: u16 = 0x06A4;
+pub const LSSI_PATH_A: u16 = 0x0840;
+pub const RF_CHANNEL_MASK: u32 = 0xFF;
+
+pub const RCR_APM: u32 = 1 << 1;
+pub const RCR_AM: u32 = 1 << 2;
+pub const RCR_AB: u32 = 1 << 3;
+pub const RCR_AMF: u32 = 1 << 13;
+pub const RCR_ADF: u32 = 1 << 11;
+pub const RCR_APP_PHYSTATUS: u32 = 1 << 28;
