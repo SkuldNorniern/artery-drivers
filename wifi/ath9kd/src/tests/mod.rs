@@ -10,6 +10,7 @@ mod chip;
 mod eeprom;
 mod frames;
 mod gain;
+mod keys;
 mod radio;
 mod reset;
 
