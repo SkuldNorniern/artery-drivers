@@ -31,7 +31,7 @@ impl Endpoints {
 }
 
 pub fn parse(configuration: &[u8]) -> Result<Endpoints, Error> {
-    let pipes = bulk_pipes(configuration).map_err(|error| match error {
+    let pipes = bulk_pipes(configuration, None).map_err(|error| match error {
         descriptor::Error::NoBulk => Error::NoReceive,
         _ => Error::Malformed,
     })?;

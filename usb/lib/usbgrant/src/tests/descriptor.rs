@@ -10,7 +10,7 @@ const CONFIGURATION: [u8; 39] = [
 
 #[test]
 fn bulk_pipes_list_endpoints_by_direction_in_descriptor_order() {
-    let pipes = bulk_pipes(&CONFIGURATION).unwrap();
+    let pipes = bulk_pipes(&CONFIGURATION, None).unwrap();
     assert_eq!(pipes.inbound_count(), 1);
     assert_eq!(pipes.outbound_count(), 2);
     assert_eq!(
@@ -29,7 +29,7 @@ fn bulk_pipes_list_endpoints_by_direction_in_descriptor_order() {
 fn bulk_pipes_ignore_endpoints_of_a_non_default_alternate_setting() {
     let mut configuration = CONFIGURATION;
     configuration[12] = 1;
-    assert_eq!(bulk_pipes(&configuration), Err(Error::NoBulk));
+    assert_eq!(bulk_pipes(&configuration, None), Err(Error::NoBulk));
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn bulk_pipes_stop_at_the_second_interface_that_follows_endpoints() {
     let mut configuration = [0u8; 48];
     configuration[..39].copy_from_slice(&CONFIGURATION);
     configuration[39..48].copy_from_slice(&[9, 4, 1, 0, 1, 8, 6, 80, 0]);
-    let pipes = bulk_pipes(&configuration).unwrap();
+    let pipes = bulk_pipes(&configuration, None).unwrap();
     assert_eq!(pipes.inbound_count() + pipes.outbound_count(), 3);
 }
 
@@ -99,4 +99,27 @@ fn a_setup_packet_is_little_endian() {
         setup(0xC0, 5, 0x1234, 0x0056, 0x0007),
         [0xC0, 5, 0x34, 0x12, 0x56, 0, 7, 0]
     );
+}
+
+#[test]
+fn bulk_pipes_skip_an_interface_of_another_class_when_one_is_asked_for() {
+    let mut configuration = [0u8; 48];
+    configuration[..9].copy_from_slice(&[9, 2, 48, 0, 2, 1, 0, 0x80, 250]);
+    configuration[9..18].copy_from_slice(&[9, 4, 0, 0, 1, 8, 6, 80, 0]);
+    configuration[18..25].copy_from_slice(&[7, 5, 0x81, 2, 0, 2, 0]);
+    configuration[25..34].copy_from_slice(&[9, 4, 1, 0, 1, 0xff, 0xff, 0xff, 0]);
+    configuration[34..41].copy_from_slice(&[7, 5, 0x83, 2, 0, 2, 0]);
+    configuration[41..48].copy_from_slice(&[7, 5, 0x04, 2, 0, 2, 0]);
+    let any = bulk_pipes(&configuration, None).unwrap();
+    assert_eq!(any.inbound(0).map(|endpoint| endpoint.address), Some(0x81));
+    let vendor = bulk_pipes(&configuration, Some(0xff)).unwrap();
+    assert_eq!(
+        vendor.inbound(0).map(|endpoint| endpoint.address),
+        Some(0x83)
+    );
+    assert_eq!(
+        vendor.outbound(0).map(|endpoint| endpoint.address),
+        Some(0x04)
+    );
+    assert_eq!(bulk_pipes(&configuration, Some(0x09)), Err(Error::NoBulk));
 }

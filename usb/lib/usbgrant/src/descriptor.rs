@@ -144,7 +144,7 @@ impl BulkPipes {
     }
 }
 
-pub fn bulk_pipes(configuration: &[u8]) -> Result<BulkPipes, Error> {
+pub fn bulk_pipes(configuration: &[u8], class: Option<u8>) -> Result<BulkPipes, Error> {
     let empty = Endpoint {
         address: 0,
         max_packet: 0,
@@ -162,7 +162,8 @@ pub fn bulk_pipes(configuration: &[u8]) -> Result<BulkPipes, Error> {
             if found.inbound_count + found.outbound_count > 0 {
                 break;
             }
-            default_alternate = interface.alternate == 0;
+            default_alternate =
+                interface.alternate == 0 && class.is_none_or(|wanted| wanted == interface.class);
             continue;
         }
         let (true, Some(endpoint), Some(ENDPOINT_BULK)) =
