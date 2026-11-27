@@ -22,21 +22,28 @@ impl<T: Transport> Wmi<T> {
         Ok(u32::from_be_bytes(reply))
     }
 
-    pub fn write(&mut self, writes: &[Write]) -> Result<(), Error> {
-        for batch in writes.chunks(WRITES_PER_COMMAND) {
-            let mut params = [0u8; MAX_PARAMS];
-            let (slots, _) = params.as_chunks_mut::<WRITE_BYTES>();
-            for (slot, write) in slots.iter_mut().zip(batch) {
-                slot[..4].copy_from_slice(&write.address.to_be_bytes());
-                slot[4..].copy_from_slice(&write.value.to_be_bytes());
+    pub fn write<I: IntoIterator<Item = Write>>(&mut self, writes: I) -> Result<(), Error> {
+        let mut params = [0u8; MAX_PARAMS];
+        let mut count = 0;
+        for write in writes {
+            let at = count * WRITE_BYTES;
+            params[at..at + 4].copy_from_slice(&write.address.to_be_bytes());
+            params[at + 4..at + WRITE_BYTES].copy_from_slice(&write.value.to_be_bytes());
+            count += 1;
+            if count == WRITES_PER_COMMAND {
+                self.flush_writes(&params[..count * WRITE_BYTES])?;
+                count = 0;
             }
-            let mut status = [0u8; 4];
-            self.command(
-                Command::RegWrite,
-                &params[..batch.len() * WRITE_BYTES],
-                &mut status,
-            )?;
         }
+        if count > 0 {
+            self.flush_writes(&params[..count * WRITE_BYTES])?;
+        }
+        Ok(())
+    }
+
+    fn flush_writes(&mut self, params: &[u8]) -> Result<(), Error> {
+        let mut status = [0u8; 4];
+        self.command(Command::RegWrite, params, &mut status)?;
         Ok(())
     }
 
