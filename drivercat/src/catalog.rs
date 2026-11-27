@@ -4,8 +4,15 @@ use std::path::{Path, PathBuf};
 use serum_package::manifest::Driver as Spec;
 use serum_package::toml::Table;
 
-pub const CLASSES: [&str; 7] = [
-    "net", "storage", "input", "wifi", "audio", "display", "platform",
+pub const CLASSES: [&str; 8] = [
+    "net",
+    "storage",
+    "input",
+    "wifi",
+    "audio",
+    "display",
+    "platform",
+    "bluetooth",
 ];
 pub const ARCHES: [&str; 2] = ["x86_64", "aarch64"];
 pub const CATALOG: &str = "catalog.toml";
