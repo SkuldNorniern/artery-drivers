@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::mem::take;
 use wifiport::message::{FrameKind, MAX_BYTES, Message};
 use wifisim::access_point::{AccessPoint, Secrets};
+use wland::station::SCAN_DWELL_MS;
 use wland::station::{Action, Entropy, Security, Station, Status};
 use wland::supplicant::Akm;
 
@@ -279,7 +280,7 @@ fn a_scan_through_the_air_trait_hands_beacons_to_wland_which_lists_each_network_
         ]
     );
     assert!(bench.refusals.is_empty());
-    assert_eq!(bench.now, 13 * u64::from(wland::station::SCAN_DWELL_MS));
+    assert_eq!(bench.now, 13 * u64::from(SCAN_DWELL_MS));
 }
 
 #[test]
