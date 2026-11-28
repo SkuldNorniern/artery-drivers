@@ -279,7 +279,7 @@ fn a_scan_through_the_air_trait_hands_beacons_to_wland_which_lists_each_network_
         ]
     );
     assert!(bench.refusals.is_empty());
-    assert_eq!(bench.now, 13 * 60);
+    assert_eq!(bench.now, 13 * u64::from(wland::station::SCAN_DWELL_MS));
 }
 
 #[test]
