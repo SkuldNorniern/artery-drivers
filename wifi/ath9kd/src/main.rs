@@ -68,9 +68,7 @@ fn fail(kernel: &mut Kernel, console: CapabilityHandle, what: &[u8], why: &[u8])
     exit(kernel, 1)
 }
 
-#[unsafe(no_mangle)]
-#[unsafe(link_section = ".text._start")]
-pub extern "C" fn _start() -> ! {
+fn main() -> ! {
     let mut kernel = machine();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
     let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
@@ -236,3 +234,5 @@ pub extern "C" fn _start() -> ! {
     let _ = send_service(&mut kernel, &control, &ServiceMessage::stopping());
     exit(&mut kernel, 0)
 }
+
+artery_program::entry!(main);
