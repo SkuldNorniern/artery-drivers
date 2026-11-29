@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use artery_abi::memory::{MMAP_RIGHT_READ, MMAP_RIGHT_WRITE};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
+use core::mem;
 use core::slice::from_raw_parts_mut;
 use ieee80211::Address;
 use nicport::VERSION as NIC_VERSION;
@@ -15,7 +16,7 @@ use nicport::message::{
 use nicport::pool::Layout;
 use wifiport::assembler::Assembler;
 use wifiport::channel as wifi_channel;
-use wifiport::message::{FrameKind, MAX_BYTES, Message};
+use wifiport::message::{FrameKind, MAX_BYTES, Message, split};
 
 const LAYOUT: Layout = Layout {
     receive_slots: 16,
@@ -23,6 +24,8 @@ const LAYOUT: Layout = Layout {
     slot_bytes: 2048,
 };
 const MEGABITS: u32 = 1;
+const WIFI_RETRIES: u32 = 32;
+const WIFI_RETRY_MS: u64 = 1;
 const MTU: u16 = 1500;
 
 pub struct Ports {
@@ -33,6 +36,7 @@ pub struct Ports {
     base: u64,
     free: Vec<SlotRef>,
     frame_id: u8,
+    dropped: u16,
 }
 
 impl Ports {
@@ -59,7 +63,24 @@ impl Ports {
                 })
                 .collect(),
             frame_id: 0,
+            dropped: 0,
         })
+    }
+
+    pub fn take_dropped(&mut self) -> u16 {
+        mem::take(&mut self.dropped)
+    }
+
+    fn push(&mut self, wifi: CapabilityHandle, message: &Message<'_>) -> bool {
+        for attempt in 0..WIFI_RETRIES {
+            if attempt > 0 {
+                let _ = self.kernel.wait_ms(WIFI_RETRY_MS);
+            }
+            if wifi_channel::send(&mut self.kernel, &wifi, message) {
+                return true;
+            }
+        }
+        false
     }
 
     fn slot(&mut self, slot: u32, length: usize) -> Option<&mut [u8]> {
@@ -170,15 +191,20 @@ impl Ports {
 impl Sink for Ports {
     fn stack(&mut self, message: &Message<'_>) {
         if let Some(wifi) = self.wifi {
-            let _ = wifi_channel::send(&mut self.kernel, &wifi, message);
+            let _ = self.push(wifi, message);
         }
     }
 
     fn frame(&mut self, kind: FrameKind, channel: u8, rssi: i8, data: &[u8]) {
-        if let Some(wifi) = self.wifi {
-            self.frame_id = self.frame_id.wrapping_add(1);
-            let id = self.frame_id;
-            wifi_channel::send_frame(&mut self.kernel, &wifi, kind, id, channel, rssi, data);
+        let Some(wifi) = self.wifi else {
+            return;
+        };
+        self.frame_id = self.frame_id.wrapping_add(1);
+        let id = self.frame_id;
+        let delivered =
+            split(kind, id, channel, rssi, data).all(|fragment| self.push(wifi, &fragment));
+        if !delivered {
+            self.dropped = self.dropped.saturating_add(1);
         }
     }
 
