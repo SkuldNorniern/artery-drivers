@@ -85,9 +85,7 @@ fn hold(kernel: &mut Kernel, control: &CapabilityHandle) {
     }
 }
 
-#[unsafe(no_mangle)]
-#[unsafe(link_section = ".text._start")]
-pub extern "C" fn _start() -> ! {
+fn main() -> ! {
     let mut kernel = machine();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
     let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
@@ -129,3 +127,5 @@ pub extern "C" fn _start() -> ! {
     hold(&mut kernel, &control);
     exit(&mut kernel, 0)
 }
+
+artery_program::entry!(main);

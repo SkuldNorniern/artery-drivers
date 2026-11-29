@@ -8,8 +8,8 @@ mod device;
 use device::Nic;
 use nicport::driver::run;
 
-#[unsafe(no_mangle)]
-#[unsafe(link_section = ".text._start")]
-pub extern "C" fn _start() -> ! {
+fn main() -> ! {
     run::<Nic>()
 }
+
+artery_program::entry!(main);

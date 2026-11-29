@@ -8,8 +8,8 @@ mod device;
 use blockport::driver::run;
 use device::Block;
 
-#[unsafe(no_mangle)]
-#[unsafe(link_section = ".text._start")]
-pub extern "C" fn _start() -> ! {
+fn main() -> ! {
     run::<Block>()
 }
+
+artery_program::entry!(main);
