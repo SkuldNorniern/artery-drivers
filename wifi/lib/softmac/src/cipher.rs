@@ -54,6 +54,10 @@ impl Keys {
         }
     }
 
+    pub const fn pmf_active(&self) -> bool {
+        self.integrity.is_some()
+    }
+
     pub const fn has_pairwise(&self) -> bool {
         self.pairwise.is_some() || self.hardware_pn.is_some()
     }

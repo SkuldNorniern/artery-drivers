@@ -514,6 +514,24 @@ fn broadcast_deauthentication_needs_a_valid_integrity_tag_and_a_newer_packet_num
 }
 
 #[test]
+fn an_unprotected_deauthentication_is_dropped_once_the_integrity_key_is_installed() {
+    let mut session = session();
+    let mut sink = Capture::default();
+    connected(&mut session, &mut sink);
+    sink.0.clear();
+    let plain = management(SUBTYPE_DEAUTHENTICATION, STATION);
+    session.air().inbound.push_back((plain.clone(), false));
+    session.pump(&mut sink);
+    assert_eq!(sink.0, [Event::Frame(FrameKind::Management, plain.clone())]);
+    sink.0.clear();
+    session.command(&mut sink, &key(KeyKind::Integrity, 4, IGTK), 0);
+    sink.0.clear();
+    session.air().inbound.push_back((plain, false));
+    session.pump(&mut sink);
+    assert!(sink.0.is_empty());
+}
+
+#[test]
 fn unicast_protected_management_goes_out_sealed_and_comes_back_opened() {
     let mut session = session();
     let mut sink = Capture::default();
