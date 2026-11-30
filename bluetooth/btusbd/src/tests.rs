@@ -82,6 +82,8 @@ impl Transport for Controller {
     fn receive_acl(&mut self, _: &mut [u8], _: u32) -> Result<usize, Fault> {
         Err(Fault::Timeout)
     }
+
+    fn pause(&mut self, _: u32) {}
 }
 
 const LOCAL_BROADCOM: [u8; 9] = [0x00, 0x06, 0x34, 0x12, 0x06, 0x0F, 0x00, 0x78, 0x56];

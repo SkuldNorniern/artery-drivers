@@ -127,6 +127,8 @@ impl Transport for Controller {
     fn receive_acl(&mut self, out: &mut [u8], _: u32) -> Result<usize, Fault> {
         copy_out(self.acl_in.pop(), out).unwrap_or(Err(Fault::Timeout))
     }
+
+    fn pause(&mut self, _: u32) {}
 }
 
 struct Session {

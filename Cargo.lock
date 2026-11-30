@@ -219,6 +219,7 @@ dependencies = [
  "artery-program",
  "artery-syscall",
  "controlport",
+ "firmwareport",
  "hci",
  "hciport",
  "usbgrant",
@@ -664,6 +665,7 @@ dependencies = [
  "artery-program",
  "artery-update",
  "blake3",
+ "controlport",
 ]
 
 [[package]]
