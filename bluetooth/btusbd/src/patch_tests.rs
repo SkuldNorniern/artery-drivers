@@ -44,7 +44,7 @@ impl Transport for Recorder {
         Ok(())
     }
 
-    fn receive_event(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
+    fn receive_event(&mut self, out: &mut [u8], _: u32) -> Result<usize, Fault> {
         let event = self.pending.take().ok_or(Fault::Timeout)?;
         out[..event.len()].copy_from_slice(&event);
         Ok(event.len())
@@ -54,7 +54,7 @@ impl Transport for Recorder {
         Err(Fault::Stalled)
     }
 
-    fn receive_acl(&mut self, _: &mut [u8]) -> Result<usize, Fault> {
+    fn receive_acl(&mut self, _: &mut [u8], _: u32) -> Result<usize, Fault> {
         Err(Fault::Timeout)
     }
 }
@@ -64,16 +64,16 @@ impl<T: Transport> Transport for &mut T {
         (**self).send_command(packet)
     }
 
-    fn receive_event(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
-        (**self).receive_event(out)
+    fn receive_event(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
+        (**self).receive_event(out, timeout_ms)
     }
 
     fn send_acl(&mut self, packet: &[u8]) -> Result<(), Fault> {
         (**self).send_acl(packet)
     }
 
-    fn receive_acl(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
-        (**self).receive_acl(out)
+    fn receive_acl(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
+        (**self).receive_acl(out, timeout_ms)
     }
 }
 

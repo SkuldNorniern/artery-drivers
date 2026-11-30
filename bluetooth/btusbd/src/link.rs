@@ -6,6 +6,7 @@ use hci::event::{self, Event};
 const COMMAND_CAPACITY: usize = 4 + u8::MAX as usize;
 const EVENT_CAPACITY: usize = 2 + u8::MAX as usize;
 const EVENTS_PER_COMMAND: usize = 16;
+const EVENT_TIMEOUT_MS: u32 = 5_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -25,6 +26,10 @@ impl<T: Transport> Link<T> {
         Self { transport }
     }
 
+    pub fn into_transport(self) -> T {
+        self.transport
+    }
+
     pub fn command(
         &mut self,
         opcode: Opcode,
@@ -40,7 +45,7 @@ impl<T: Transport> Link<T> {
             let mut bytes = [0u8; EVENT_CAPACITY];
             let len = self
                 .transport
-                .receive_event(&mut bytes)
+                .receive_event(&mut bytes, EVENT_TIMEOUT_MS)
                 .map_err(Error::Transport)?;
             match event::parse(&bytes[..len]).map_err(Error::Packet)? {
                 Event::CommandComplete {

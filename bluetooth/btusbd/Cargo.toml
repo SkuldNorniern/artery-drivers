@@ -21,6 +21,7 @@ artery-program.workspace = true
 artery-syscall.workspace = true
 controlport.workspace = true
 hci.workspace = true
+hciport.workspace = true
 usbgrant.workspace = true
 
 [build-dependencies]

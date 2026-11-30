@@ -14,6 +14,7 @@ use artery_program::{Kernel, exit, granted, kernel as machine, require};
 use artery_syscall::heap::Allocator;
 use btusbd::identify::identify;
 use btusbd::link::Link;
+use btusbd::session;
 use btusbd::transport::{Fault, Transport};
 use btusbd::vendor::Vendor;
 use controlport::channel::send_service;
@@ -29,7 +30,6 @@ const ACL_OUT: u8 = 0x02;
 const CONTROL_OUT_CLASS_INTERFACE: u8 = 0x20;
 const COMMAND_BYTES: usize = 4 + u8::MAX as usize;
 const REGION_BYTES: usize = 4096;
-const TRANSFER_TIMEOUT_MS: u32 = 5_000;
 
 struct Usb {
     interface: Interface,
@@ -44,18 +44,17 @@ impl Transport for Usb {
         self.interface.control(request, copy).map(drop)
     }
 
-    fn receive_event(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
+    fn receive_event(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
         self.interface
-            .receive(Pipe::interrupt(EVENTS), out, TRANSFER_TIMEOUT_MS)
+            .receive(Pipe::interrupt(EVENTS), out, timeout_ms)
     }
 
     fn send_acl(&mut self, packet: &[u8]) -> Result<(), Fault> {
         self.interface.send(Pipe::bulk(ACL_OUT), packet)
     }
 
-    fn receive_acl(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
-        self.interface
-            .receive(Pipe::bulk(ACL_IN), out, TRANSFER_TIMEOUT_MS)
+    fn receive_acl(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
+        self.interface.receive(Pipe::bulk(ACL_IN), out, timeout_ms)
     }
 }
 
@@ -101,7 +100,8 @@ fn main() -> ! {
         });
         exit(&mut kernel, 1)
     };
-    let identity = identify(&mut Link::new(Usb { interface }));
+    let mut link = Link::new(Usb { interface });
+    let identity = identify(&mut link);
     let identity = match identity {
         Ok(identity) => identity,
         Err(_) => {
@@ -129,6 +129,7 @@ fn main() -> ! {
                 line.text(b"controller broadcom ready");
             });
             let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
+            session::run(&mut kernel, console, control, link.into_transport());
         }
         Some(Vendor::Intel) => say(&mut kernel, console, |line| {
             line.text(b"intel firmware not installed");

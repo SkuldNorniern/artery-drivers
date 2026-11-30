@@ -15,6 +15,7 @@ artery-program = { path = "../Artery/artery-program" }
 artery-syscall = { path = "../Artery/artery-syscall" }
 blockport = { path = "../Artery/blockport" }
 hci = { path = "../Artery/hci" }
+hciport = { path = "../Artery/hciport", features = ["channel"] }
 controlport = { path = "../Artery/controlport" }
 firmwareport = { path = "../Artery/firmwareport", features = ["channel"] }
 ieee80211 = { path = "../Artery/ieee80211" }
