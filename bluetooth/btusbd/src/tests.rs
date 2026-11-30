@@ -45,7 +45,7 @@ impl Controller {
 
 impl Transport for Controller {
     fn send_command(&mut self, packet: &[u8]) -> Result<(), Fault> {
-        let opcode = Opcode(u16::from_le_bytes([packet[1], packet[2]]));
+        let opcode = Opcode(u16::from_le_bytes([packet[0], packet[1]]));
         if self.silent {
             return Ok(());
         }
