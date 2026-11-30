@@ -25,6 +25,16 @@ pub fn say(kernel: &mut Kernel, console: CapabilityHandle, text: &[u8]) {
     let _ = line.write(kernel, console);
 }
 
+pub fn step(kernel: &mut Kernel, console: CapabilityHandle, name: &str, outcome: &str) {
+    let mut line = Line::new();
+    line.text(b"btusbd: step=")
+        .text(name.as_bytes())
+        .text(b" outcome=")
+        .text(outcome.as_bytes())
+        .text(b"\n");
+    let _ = line.write(kernel, console);
+}
+
 struct Port {
     kernel: Kernel,
     endpoint: Option<CapabilityHandle>,

@@ -54,6 +54,8 @@ impl Transport for Recorder {
         Err(Fault::Stalled)
     }
 
+    fn pause(&mut self, _: u32) {}
+
     fn receive_acl(&mut self, _: &mut [u8], _: u32) -> Result<usize, Fault> {
         Err(Fault::Timeout)
     }
@@ -74,6 +76,10 @@ impl<T: Transport> Transport for &mut T {
 
     fn receive_acl(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
         (**self).receive_acl(out, timeout_ms)
+    }
+
+    fn pause(&mut self, milliseconds: u32) {
+        (**self).pause(milliseconds);
     }
 }
 
@@ -102,7 +108,7 @@ fn a_record_cut_short_refuses_the_whole_image_before_any_command() {
     let mut controller = Recorder::new(None);
     let mut link = Link::new(&mut controller);
     assert_eq!(
-        patch::apply(&mut link, cut),
+        patch::apply(&mut link, cut, &mut |_, _| {}),
         Err(Failure::Image(Error::Truncated))
     );
     assert_eq!(controller.count, 0);
@@ -112,7 +118,7 @@ fn a_record_cut_short_refuses_the_whole_image_before_any_command() {
 fn every_record_reaches_the_controller_in_file_order() {
     let mut controller = Recorder::new(None);
     let mut link = Link::new(&mut controller);
-    assert_eq!(patch::apply(&mut link, &IMAGE), Ok(3));
+    assert_eq!(patch::apply(&mut link, &IMAGE, &mut |_, _| {}), Ok(3));
     assert_eq!(
         controller.opcodes(),
         &[WRITE_RAM.0, WRITE_RAM.0, LAUNCH_RAM.0]
@@ -124,7 +130,7 @@ fn a_refused_record_stops_the_download_at_that_record() {
     let mut controller = Recorder::new(Some(1));
     let mut link = Link::new(&mut controller);
     assert_eq!(
-        patch::apply(&mut link, &IMAGE),
+        patch::apply(&mut link, &IMAGE, &mut |_, _| {}),
         Err(Failure::Link(LinkError::Status {
             opcode: Opcode(WRITE_RAM.0),
             status: 0x0C,
@@ -134,9 +140,12 @@ fn a_refused_record_stops_the_download_at_that_record() {
 }
 
 #[test]
-fn an_empty_image_sends_nothing() {
+fn an_image_without_a_launch_record_sends_nothing() {
     let mut controller = Recorder::new(None);
     let mut link = Link::new(&mut controller);
-    assert_eq!(patch::apply(&mut link, &[]), Ok(0));
+    assert_eq!(
+        patch::apply(&mut link, &IMAGE[..7], &mut |_, _| {}),
+        Err(Failure::Image(Error::NoLaunch))
+    );
     assert_eq!(controller.count, 0);
 }

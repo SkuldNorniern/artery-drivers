@@ -5,4 +5,5 @@ pub trait Transport {
     fn receive_event(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault>;
     fn send_acl(&mut self, packet: &[u8]) -> Result<(), Fault>;
     fn receive_acl(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault>;
+    fn pause(&mut self, milliseconds: u32);
 }

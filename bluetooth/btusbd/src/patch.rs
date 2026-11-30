@@ -11,6 +11,16 @@ const REPLY_CAPACITY: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Truncated,
+    NoLaunch,
+}
+
+impl Error {
+    pub const fn reason(&self) -> &'static str {
+        match self {
+            Self::Truncated => "truncated image",
+            Self::NoLaunch => "no launch record",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,17 +71,45 @@ impl<'a> Iterator for Records<'a> {
 }
 
 pub fn validate(image: &[u8]) -> Result<(), Error> {
-    records(image).try_for_each(|record| record.map(drop))
+    let mut last = None;
+    for record in records(image) {
+        last = Some(record?.opcode);
+    }
+    (last == Some(LAUNCH_RAM))
+        .then_some(())
+        .ok_or(Error::NoLaunch)
 }
 
-pub fn apply<T: Transport>(link: &mut Link<T>, image: &[u8]) -> Result<usize, Failure> {
-    validate(image).map_err(Failure::Image)?;
+pub fn apply<T: Transport>(
+    link: &mut Link<T>,
+    image: &[u8],
+    log: &mut dyn FnMut(&str, &str),
+) -> Result<usize, Failure> {
+    if let Err(error) = validate(image) {
+        let step = if error == Error::NoLaunch {
+            "launch"
+        } else {
+            "ram"
+        };
+        log(step, error.reason());
+        return Err(Failure::Image(error));
+    }
     let mut reply = [0u8; REPLY_CAPACITY];
     let mut sent = 0;
     for record in records(image) {
         let record = record.map_err(Failure::Image)?;
-        link.command(record.opcode, record.params, &mut reply)
-            .map_err(Failure::Link)?;
+        let launch = record.opcode == LAUNCH_RAM;
+        let step = if launch { "launch" } else { "ram" };
+        if launch {
+            log("ram", "ok");
+        }
+        if let Err(error) = link.command(record.opcode, record.params, &mut reply) {
+            log(step, error.reason());
+            return Err(Failure::Link(error));
+        }
+        if launch {
+            log("launch", "ok");
+        }
         sent += 1;
     }
     Ok(sent)

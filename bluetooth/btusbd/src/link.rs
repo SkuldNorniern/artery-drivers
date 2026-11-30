@@ -17,6 +17,20 @@ pub enum Error {
     ReplyBuffer,
 }
 
+impl Error {
+    pub const fn reason(&self) -> &'static str {
+        match self {
+            Self::Transport(Fault::Timeout) => "timeout",
+            Self::Transport(Fault::Stalled) => "stalled",
+            Self::Transport(Fault::Disconnected) => "disconnected",
+            Self::Packet(_) => "malformed",
+            Self::Status { .. } => "refused",
+            Self::NoReply => "no reply",
+            Self::ReplyBuffer => "reply buffer too small",
+        }
+    }
+}
+
 pub struct Link<T> {
     transport: T,
 }
@@ -24,6 +38,10 @@ pub struct Link<T> {
 impl<T: Transport> Link<T> {
     pub const fn new(transport: T) -> Self {
         Self { transport }
+    }
+
+    pub fn pause(&mut self, milliseconds: u32) {
+        self.transport.pause(milliseconds);
     }
 
     pub fn into_transport(self) -> T {
