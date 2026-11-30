@@ -17,6 +17,7 @@ const IGTK: [u8; 16] = [0x6c; 16];
 #[derive(Default)]
 struct Script {
     refused: Vec<u8>,
+    unsent: bool,
     tuned: Vec<u8>,
     sent: Vec<Vec<u8>>,
     inbound: VecDeque<(Vec<u8>, bool)>,
@@ -32,6 +33,9 @@ impl Air for Script {
     }
 
     fn transmit(&mut self, frame: &[u8]) -> bool {
+        if self.unsent {
+            return false;
+        }
         self.sent.push(frame.to_vec());
         true
     }
@@ -529,4 +533,33 @@ fn unicast_protected_management_goes_out_sealed_and_comes_back_opened() {
         sink.0,
         [Event::Frame(FrameKind::ProtectedManagement, from_ap)]
     );
+}
+
+#[test]
+fn a_frame_the_radio_refuses_to_send_is_reported_to_the_stack_for_every_kind() {
+    let mut session = session();
+    let mut sink = Capture::default();
+    session.air().unsent = true;
+    session.frame(
+        &mut sink,
+        FrameKind::Management,
+        &management(SUBTYPE_BEACON, BSSID),
+    );
+    session.command(
+        &mut sink,
+        &Message::Bind(Bind {
+            bssid: BSSID,
+            aid: 1,
+        }),
+        0,
+    );
+    session.frame(&mut sink, FrameKind::Eapol, &[1, 2, 3]);
+    assert_eq!(
+        sink.0,
+        [
+            stack(Message::Failed(Refusal::Transmit)),
+            stack(Message::Failed(Refusal::Transmit))
+        ]
+    );
+    assert!(session.air().sent.is_empty());
 }
