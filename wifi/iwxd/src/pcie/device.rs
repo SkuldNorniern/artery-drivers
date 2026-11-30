@@ -10,6 +10,7 @@ pub trait Device {
     fn now_us(&mut self) -> Option<u64>;
     fn wait_interrupt(&mut self, micros: u32) -> bool;
     fn acknowledge_interrupt(&mut self);
+    fn report(&mut self, step: &'static [u8], outcome: &'static [u8]);
 }
 
 const POLL_STEP_US: u32 = 10;

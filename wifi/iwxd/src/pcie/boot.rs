@@ -138,34 +138,61 @@ fn kick(hw: &mut impl Hardware, plan: &Plan, interrupts: &Interrupts) -> Result<
     nic::umac_prph_write(hw, UREG_CPU_INIT_RUN, 1)
 }
 
+fn step<T>(
+    device: &mut impl Device,
+    name: &'static [u8],
+    result: Result<T, Error>,
+) -> Result<T, Error> {
+    let outcome = match &result {
+        Ok(_) => &b"ok"[..],
+        Err(error) => error.reason(),
+    };
+    device.report(name, outcome);
+    result
+}
+
 pub fn start(
     hw: &mut impl Hardware,
     arena: &mut Arena,
     ucode: &Ucode<'_>,
 ) -> Result<Running, Error> {
-    let row = model::identify(hw, MODELS)?;
-    let identity = nic::identify(hw, row.hw_type)?;
-    quiesce(hw)?;
-    nic::enable_bus_master(hw)?;
-    let mode = interrupt::detect(hw)?;
-    nic::power_up(hw)?;
-    let interrupts = interrupt::configure(hw, mode)?;
+    let found = model::identify(hw, MODELS);
+    let row = step(hw, b"pci-id", found)?;
+    let found = nic::identify(hw, row.hw_type);
+    let identity = step(hw, b"hw-rev", found)?;
+    let quiet = quiesce(hw);
+    step(hw, b"reset", quiet)?;
+    let master = nic::enable_bus_master(hw);
+    step(hw, b"bus-master", master)?;
+    let detected = interrupt::detect(hw);
+    let mode = step(hw, b"interrupt-mode", detected)?;
+    let powered = nic::power_up(hw);
+    step(hw, b"mac-clock", powered)?;
+    let configured = interrupt::configure(hw, mode);
+    let interrupts = step(hw, b"interrupt-config", configured)?;
     interrupts.disable(hw);
     set_bits(hw, MAC_SHADOW_CTRL, SHADOW_ENABLE);
-    let plan = Plan::build(hw, arena, ucode, row)?;
+    let built = Plan::build(hw, arena, ucode, row);
+    let plan = step(hw, b"dma", built)?;
     plan.program(hw, identity.hw_rev as u16);
     let mut rx = Rx::new(plan);
     rx.post_all(hw);
-    kick(hw, &plan, &interrupts)?;
+    let kicked = kick(hw, &plan, &interrupts);
+    step(hw, b"kick", kicked)?;
     let mut buffer = [0u8; PACKET_MAX];
-    let packet = wait_for(
+    let received = wait_for(
         hw,
         &interrupts,
         &mut rx,
         (ALIVE_GROUP, ALIVE_COMMAND),
         &mut buffer,
+    )
+    .map(|packet| packet.bytes);
+    let alive = step(
+        hw,
+        b"alive",
+        received.and_then(|bytes| parse_alive(&buffer[..bytes])),
     )?;
-    let alive = parse_alive(&buffer[..packet.bytes])?;
     interrupts.enable_all(hw);
     Ok(Running {
         identity,
@@ -224,6 +251,17 @@ impl Running {
     }
 
     pub fn load_pnvm(
+        &mut self,
+        hw: &mut impl Hardware,
+        arena: &mut Arena,
+        ucode: &Ucode<'_>,
+        pnvm: &Pnvm<'_>,
+    ) -> Result<(), Error> {
+        let loaded = self.send_pnvm(hw, arena, ucode, pnvm);
+        step(hw, b"pnvm", loaded)
+    }
+
+    fn send_pnvm(
         &mut self,
         hw: &mut impl Hardware,
         arena: &mut Arena,
