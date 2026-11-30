@@ -352,6 +352,12 @@ impl Session {
                     );
                 }
             }
+            TYPE_MANAGEMENT
+                if self.keys.pmf_active()
+                    && matches!(
+                        header.subtype,
+                        SUBTYPE_DISASSOCIATION | SUBTYPE_DEAUTHENTICATION | SUBTYPE_ACTION
+                    ) => {}
             TYPE_MANAGEMENT => {
                 sink.frame(
                     FrameKind::Management,
