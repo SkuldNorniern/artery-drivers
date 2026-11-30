@@ -29,7 +29,7 @@ impl Recorder {
 
 impl Transport for Recorder {
     fn send_command(&mut self, packet: &[u8]) -> Result<(), Fault> {
-        let opcode = u16::from_le_bytes([packet[1], packet[2]]);
+        let opcode = u16::from_le_bytes([packet[0], packet[1]]);
         if let Some(slot) = self.sent.get_mut(self.count) {
             *slot = opcode;
         }
