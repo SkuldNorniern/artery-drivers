@@ -65,7 +65,7 @@ impl Transport for Controller {
         Ok(())
     }
 
-    fn receive_event(&mut self, out: &mut [u8]) -> Result<usize, Fault> {
+    fn receive_event(&mut self, out: &mut [u8], _: u32) -> Result<usize, Fault> {
         if self.noise {
             out[..3].copy_from_slice(&[0x01, 0x01, 0x00]);
             return Ok(3);
@@ -79,7 +79,7 @@ impl Transport for Controller {
         Err(Fault::Stalled)
     }
 
-    fn receive_acl(&mut self, _: &mut [u8]) -> Result<usize, Fault> {
+    fn receive_acl(&mut self, _: &mut [u8], _: u32) -> Result<usize, Fault> {
         Err(Fault::Timeout)
     }
 }

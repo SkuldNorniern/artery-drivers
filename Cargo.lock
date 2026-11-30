@@ -220,6 +220,7 @@ dependencies = [
  "artery-syscall",
  "controlport",
  "hci",
+ "hciport",
  "usbgrant",
 ]
 
@@ -720,6 +721,14 @@ dependencies = [
 [[package]]
 name = "hci"
 version = "0.0.1"
+
+[[package]]
+name = "hciport"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
+]
 
 [[package]]
 name = "hkdf"
