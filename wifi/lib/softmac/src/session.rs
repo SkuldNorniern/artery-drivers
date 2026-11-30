@@ -24,6 +24,12 @@ pub struct Received<'a> {
     pub decrypted: bool,
 }
 
+fn report_transmit<S: Sink>(sent: bool, sink: &mut S) {
+    if !sent {
+        sink.stack(&Message::Failed(Refusal::Transmit));
+    }
+}
+
 pub trait Sink {
     fn stack(&mut self, message: &Message<'_>);
     fn frame(&mut self, kind: FrameKind, channel: u8, rssi: i8, data: &[u8]);
@@ -239,12 +245,14 @@ impl Session {
     ) {
         match kind {
             FrameKind::Management => {
-                air.transmit(data);
+                report_transmit(air.transmit(data), sink);
             }
             FrameKind::ProtectedManagement => {
-                if let Some(length) = self.keys.seal(data, &mut self.sealed) {
-                    air.transmit(&self.sealed[..length]);
-                }
+                let sent = self
+                    .keys
+                    .seal(data, &mut self.sealed)
+                    .is_some_and(|length| air.transmit(&self.sealed[..length]));
+                report_transmit(sent, sink);
             }
             FrameKind::Eapol => {
                 let Some(bind) = self.bound else {
@@ -252,11 +260,10 @@ impl Session {
                     return;
                 };
                 let sequence = self.next_sequence();
-                if let Some(length) =
+                let sent =
                     link::eapol_frame(&mut self.plain, bind.bssid, self.address, sequence, data)
-                {
-                    self.emit(air, length, self.keys.has_pairwise());
-                }
+                        .is_some_and(|length| self.emit(air, length, self.keys.has_pairwise()));
+                report_transmit(sent, sink);
             }
         }
     }
@@ -286,11 +293,13 @@ impl Session {
         sequence
     }
 
-    fn emit<A: Air>(&mut self, air: &mut A, length: usize, protect: bool) {
+    fn emit<A: Air>(&mut self, air: &mut A, length: usize, protect: bool) -> bool {
         if !protect {
-            air.transmit(&self.plain[..length]);
-        } else if let Some(sealed) = self.keys.seal(&self.plain[..length], &mut self.sealed) {
-            air.transmit(&self.sealed[..sealed]);
+            air.transmit(&self.plain[..length])
+        } else {
+            self.keys
+                .seal(&self.plain[..length], &mut self.sealed)
+                .is_some_and(|sealed| air.transmit(&self.sealed[..sealed]))
         }
     }
 
