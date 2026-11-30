@@ -123,7 +123,20 @@ fn main() -> ! {
                 None => &b"unknown"[..],
             });
     });
-    let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
+    match identity.vendor {
+        Some(Vendor::Broadcom) => {
+            say(&mut kernel, console, |line| {
+                line.text(b"controller broadcom ready");
+            });
+            let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
+        }
+        Some(Vendor::Intel) => say(&mut kernel, console, |line| {
+            line.text(b"intel firmware not installed");
+        }),
+        None => say(&mut kernel, console, |line| {
+            line.text(b"controller vendor not supported");
+        }),
+    }
     hold(&mut kernel, &control);
     exit(&mut kernel, 0)
 }
