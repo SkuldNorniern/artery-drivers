@@ -7,6 +7,7 @@ pub mod interrupt;
 pub mod model;
 pub mod nic;
 pub mod plan;
+pub mod power;
 pub mod regs;
 pub mod rx;
 
@@ -22,6 +23,9 @@ impl<T: Device + Dma> Hardware for T {}
 pub enum Error {
     NoDevice,
     WrongDevice(u32),
+    NoPowerManagement,
+    NotD0(u32),
+    DecodeOff,
     NotReady,
     ClockStuck,
     BusMaster,
@@ -46,6 +50,9 @@ impl Error {
         match self {
             Self::NoDevice => b"registers read all ones",
             Self::WrongDevice(_) => b"hardware revision is not AX210",
+            Self::NoPowerManagement => b"no power management capability",
+            Self::NotD0(_) => b"function is not in d0",
+            Self::DecodeOff => b"memory decoding is off",
             Self::NotReady => b"card did not hand over ownership",
             Self::ClockStuck => b"mac clock did not stabilise",
             Self::BusMaster => b"bus mastering was refused",

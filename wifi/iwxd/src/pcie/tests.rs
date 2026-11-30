@@ -357,6 +357,8 @@ fn a_pci_id_without_a_row_is_refused_by_its_id() {
 
 const STEPS: &[&[u8]] = &[
     b"pci-id",
+    b"power",
+    b"decode",
     b"hw-rev",
     b"reset",
     b"bus-master",
@@ -392,6 +394,8 @@ fn a_refused_step_is_the_last_line_and_nothing_after_it_is_reported() {
         fake.reports,
         [
             (&b"pci-id"[..], &b"ok"[..]),
+            (&b"power"[..], &b"ok"[..]),
+            (&b"decode"[..], &b"ok"[..]),
             (&b"hw-rev"[..], &b"hardware revision is not AX210"[..]),
         ]
     );
@@ -409,4 +413,52 @@ fn silence_after_the_kick_is_reported_as_the_alive_step() {
         fake.reports.last(),
         Some(&(&b"alive"[..], &b"no answer from firmware"[..]))
     );
+}
+
+#[test]
+fn a_function_still_in_d3_is_refused_before_any_register_is_read() {
+    let options = Options {
+        start_in_d3: true,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert_eq!(result.unwrap_err(), Error::NotD0(3));
+    assert_eq!(
+        fake.reports,
+        [
+            (&b"pci-id"[..], &b"ok"[..]),
+            (&b"power"[..], &b"function is not in d0"[..]),
+        ]
+    );
+}
+
+#[test]
+fn a_function_with_memory_decoding_off_is_refused_at_the_decode_step() {
+    let options = Options {
+        memory_decode_off: true,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert_eq!(result.unwrap_err(), Error::DecodeOff);
+    assert_eq!(
+        fake.reports.last(),
+        Some(&(&b"decode"[..], &b"memory decoding is off"[..]))
+    );
+}
+
+#[test]
+fn a_function_refused_in_d3_comes_up_after_a_function_level_reset() {
+    let options = Options {
+        start_in_d3: true,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert!(result.is_err());
+    let mut fake = fake.function_level_reset();
+    let mut arena = Arena::new(BUDGET);
+    let bytes = synthetic::ucode();
+    let ucode = Ucode::parse(&bytes).unwrap();
+    let running = start(&mut fake, &mut arena, &ucode);
+    assert!(running.is_ok(), "{:?}", running.err());
+    assert!(fake.violations.is_empty(), "{:?}", fake.violations);
 }

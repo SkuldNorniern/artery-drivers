@@ -33,6 +33,8 @@ pub struct Options {
     pub wrong_revision: bool,
     pub fragmented: bool,
     pub pnvm: Vec<Vec<u8>>,
+    pub start_in_d3: bool,
+    pub memory_decode_off: bool,
 }
 
 impl Default for Options {
@@ -55,6 +57,8 @@ impl Default for Options {
             wrong_revision: false,
             fragmented: false,
             pnvm: Vec::new(),
+            start_in_d3: false,
+            memory_decode_off: false,
         }
     }
 }
@@ -116,8 +120,14 @@ impl Fake {
         config[0x06] = 0x10;
         config[0x34] = 0x40;
         config[0x40] = 0x05;
-        config[0x41] = 0x70;
+        config[0x41] = 0x50;
+        config[0x50] = 0x01;
+        config[0x51] = 0x70;
+        config[0x54] = if options.start_in_d3 { 3 } else { 0 };
         config[0x70] = 0x11;
+        if !options.memory_decode_off {
+            config[0x04] |= 0x02;
+        }
         let (msi_enable, msix_enable) = if options.msix { (0, 0x80) } else { (1, 0) };
         config[0x42] = msi_enable;
         config[0x73] = msix_enable;
@@ -179,6 +189,18 @@ impl Fake {
         self.events.push((self.now + after, event));
     }
 
+    pub fn function_level_reset(self) -> Self {
+        Self::new(Options {
+            start_in_d3: false,
+            memory_decode_off: false,
+            ..self.options
+        })
+    }
+
+    fn in_d3(&self) -> bool {
+        self.config[0x54] & 0x3 != 0
+    }
+
     fn bus_master(&self) -> bool {
         !self.options.bus_master_ignored && self.config[0x04] & 0x04 != 0
     }
@@ -231,11 +253,16 @@ impl Dma for Fake {
 
 impl Device for Fake {
     fn read32(&mut self, offset: u32) -> u32 {
+        if self.in_d3() || self.options.memory_decode_off {
+            return u32::MAX;
+        }
         self.register_read(offset)
     }
 
     fn write32(&mut self, offset: u32, value: u32) {
-        self.register_write(offset, value);
+        if !self.in_d3() && !self.options.memory_decode_off {
+            self.register_write(offset, value);
+        }
     }
 
     fn write8(&mut self, offset: u32, value: u8) {

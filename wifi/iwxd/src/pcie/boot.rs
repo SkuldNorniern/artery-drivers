@@ -4,6 +4,7 @@ use super::interrupt::{self, Interrupts};
 use super::model::{self, MODELS};
 use super::nic::{self, Identity};
 use super::plan::Plan;
+use super::power;
 use super::regs::{
     AUTO_FUNC_BOOT_ENA, CTXT_INFO_ADDR, CTXT_INFO_BOOT_CTRL, DOORBELL_PNVM, IML_DATA_ADDR,
     IML_SIZE, INT, LTR_LONG_VAL, LTR_VALUE, MAC_SHADOW_CTRL, SHADOW_ENABLE, UCODE_DRV_GP1_CLR,
@@ -158,6 +159,10 @@ pub fn start(
 ) -> Result<Running, Error> {
     let found = model::identify(hw, MODELS);
     let row = step(hw, b"pci-id", found)?;
+    let powered = power::check_d0(hw);
+    step(hw, b"power", powered)?;
+    let decoding = power::check_decode(hw);
+    step(hw, b"decode", decoding)?;
     let found = nic::identify(hw, row.hw_type);
     let identity = step(hw, b"hw-rev", found)?;
     let quiet = quiesce(hw);
