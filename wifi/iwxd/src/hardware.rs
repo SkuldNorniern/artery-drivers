@@ -6,6 +6,7 @@ use artery_abi::wait::{
     WaitRegistration,
 };
 use artery_program::dma::{Dma as Mapping, dma};
+use artery_program::line::{Part, write};
 use artery_program::time::monotonic_ns;
 use artery_program::{Kernel, exit};
 use core::hint::spin_loop;
@@ -20,6 +21,7 @@ const INTERRUPT_KEY: u64 = 1;
 
 pub struct Ax210 {
     kernel: Kernel,
+    console: CapabilityHandle,
     function: CapabilityHandle,
     interrupt: CapabilityHandle,
     wait: CapabilityHandle,
@@ -29,15 +31,47 @@ pub struct Ax210 {
     count: usize,
 }
 
+/// Writes the one line that reports a bring-up step. Every step, including the ones that fail,
+/// goes through here so the console carries exactly one line per step.
+pub fn line(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], outcome: &[u8]) {
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"iwxd: step="),
+            Part::Text(step),
+            Part::Text(b" outcome="),
+            Part::Text(outcome),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
+fn refused<T>(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    step: &[u8],
+    reason: &[u8],
+) -> Option<T> {
+    line(kernel, console, step, reason);
+    None
+}
+
 impl Ax210 {
-    pub fn open(mut kernel: Kernel, function: CapabilityHandle) -> Option<Self> {
+    pub fn open(
+        mut kernel: Kernel,
+        function: CapabilityHandle,
+        console: CapabilityHandle,
+    ) -> Option<Self> {
         let mut region = CapabilityHandle::empty();
         let mut base = 0u64;
-        if kernel.pci_bar_region(&function, BAR, &mut region).errno != 0
-            || kernel.region_map(&region, &mut base).errno != 0
-        {
-            return None;
+        if kernel.pci_bar_region(&function, BAR, &mut region).errno != 0 {
+            return refused(&mut kernel, console, b"bar", b"region refused");
         }
+        if kernel.region_map(&region, &mut base).errno != 0 {
+            return refused(&mut kernel, console, b"bar", b"map refused");
+        }
+        line(&mut kernel, console, b"bar", b"ok");
         let mut interrupt = CapabilityHandle::empty();
         let mut wait = CapabilityHandle::empty();
         let mut sleeper = CapabilityHandle::empty();
@@ -45,7 +79,7 @@ impl Ax210 {
             || kernel.wait_create(&mut wait).errno != 0
             || kernel.wait_create(&mut sleeper).errno != 0
         {
-            return None;
+            return refused(&mut kernel, console, b"interrupt", b"object refused");
         }
         let registration = WaitRegistration {
             wait,
@@ -55,10 +89,12 @@ impl Ax210 {
             source: WAIT_SOURCE_INTERRUPT,
         };
         if kernel.wait_register(&registration).errno != 0 {
-            return None;
+            return refused(&mut kernel, console, b"interrupt", b"registration refused");
         }
+        line(&mut kernel, console, b"interrupt", b"ok");
         Some(Self {
             kernel,
+            console,
             function,
             interrupt,
             wait,
@@ -81,6 +117,10 @@ impl Ax210 {
 }
 
 impl Device for Ax210 {
+    fn report(&mut self, step: &'static [u8], outcome: &'static [u8]) {
+        line(&mut self.kernel, self.console, step, outcome);
+    }
+
     fn read32(&mut self, offset: u32) -> u32 {
         if offset + 4 > BAR_BYTES {
             return u32::MAX;

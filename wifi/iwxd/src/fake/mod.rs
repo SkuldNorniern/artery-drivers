@@ -75,6 +75,7 @@ pub struct Fake {
     pub resets: u32,
     pub acknowledgements: u32,
     pub received: Vec<Received>,
+    pub reports: Vec<(&'static [u8], &'static [u8])>,
     pub pnvm: Option<Vec<u8>>,
     pub verified_sections: usize,
     pub verified_loader: bool,
@@ -128,6 +129,7 @@ impl Fake {
             resets: 0,
             acknowledgements: 0,
             received: Vec::new(),
+            reports: Vec::new(),
             pnvm: None,
             verified_sections: 0,
             verified_loader: false,
@@ -290,5 +292,9 @@ impl Device for Fake {
     fn acknowledge_interrupt(&mut self) {
         self.acknowledgements += 1;
         self.held = false;
+    }
+
+    fn report(&mut self, step: &'static [u8], outcome: &'static [u8]) {
+        self.reports.push((step, outcome));
     }
 }

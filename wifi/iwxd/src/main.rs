@@ -7,14 +7,13 @@ use artery_abi::service::{
     CAPABILITY_SERVICE_CONTROL, ServiceMessage, capability_service_connector,
 };
 use artery_abi::wait::{CapabilityHandle, WAIT_TIMEOUT_NONE};
-use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel as machine, require};
 use artery_syscall::heap::Allocator;
 use controlport::channel::{ServiceInput, receive_service_input, send_service};
 use firmwareport::message::Request;
 use iwxd::firmware::pnvm::Pnvm;
 use iwxd::firmware::ucode::Ucode;
-use iwxd::hardware::Ax210;
+use iwxd::hardware::{self, Ax210};
 use iwxd::pcie::boot::{self, Running};
 use iwxd::pcie::dma::Arena;
 use iwxd::pcie::nic;
@@ -31,22 +30,8 @@ const CHIP: &[u8] = b"ty-a0-gf-a0";
 const VERSION: &[u8] = b"77";
 const DMA_BYTES: u32 = 16 << 20;
 
-fn say(kernel: &mut Kernel, console: CapabilityHandle, parts: &[Part<'_>]) {
-    write(kernel, console, parts);
-}
-
-fn fail(kernel: &mut Kernel, console: CapabilityHandle, what: &[u8], why: &[u8]) -> ! {
-    say(
-        kernel,
-        console,
-        &[
-            Part::Text(b"iwxd: "),
-            Part::Text(what),
-            Part::Text(b": "),
-            Part::Text(why),
-            Part::Text(b"\n"),
-        ],
-    );
+fn fail(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], reason: &[u8]) -> ! {
+    hardware::line(kernel, console, step, reason);
     exit(kernel, 1)
 }
 
@@ -54,22 +39,19 @@ fn bring_up(hw: &mut Ax210, console: CapabilityHandle, ucode: &Ucode<'_>, pnvm: 
     let mut arena = Arena::new(DMA_BYTES);
     let mut running = match boot::start(hw, &mut arena, ucode) {
         Ok(running) => running,
-        Err(error) => {
+        Err(_) => {
             let _ = nic::power_down(hw);
-            fail(&mut machine(), console, b"bring-up", error.reason())
+            exit(&mut machine(), 1)
         }
     };
     if running.needs_pnvm() {
-        let loaded = Pnvm::parse(pnvm, running.pnvm_target())
-            .map_err(|_| ())
-            .and_then(|image| {
-                running
-                    .load_pnvm(hw, &mut arena, ucode, &image)
-                    .map_err(|_| ())
-            });
-        if loaded.is_err() {
+        let Ok(image) = Pnvm::parse(pnvm, running.pnvm_target()) else {
             let _ = running.stop(hw);
-            fail(&mut machine(), console, b"pnvm", b"not loaded");
+            fail(&mut machine(), console, b"pnvm", b"image invalid");
+        };
+        if running.load_pnvm(hw, &mut arena, ucode, &image).is_err() {
+            let _ = running.stop(hw);
+            exit(&mut machine(), 1)
         }
     }
     running
@@ -82,7 +64,7 @@ fn main() -> ! {
     let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
     let connector = require(&mut kernel, CONNECTOR);
     let Some(session) = service_blob::open_session(&mut kernel, &connector) else {
-        fail(&mut kernel, console, b"firmware", b"no session");
+        fail(&mut kernel, console, b"firmware-session", b"no session");
     };
     let mut ask = |role: &'static [u8]| {
         service_blob::fetch(
@@ -95,39 +77,28 @@ fn main() -> ! {
             },
         )
     };
-    let (ucode_bytes, pnvm_bytes) = match (ask(b"ucode"), ask(b"pnvm")) {
-        (Ok(ucode), Ok(pnvm)) => (ucode, pnvm),
-        (Err(why), _) | (_, Err(why)) => fail(&mut machine(), console, b"firmware", why),
+    let ucode_bytes = match ask(b"ucode") {
+        Ok(bytes) => bytes,
+        Err(why) => fail(&mut machine(), console, b"firmware-ucode", why),
     };
     let Ok(ucode) = Ucode::parse(ucode_bytes) else {
         fail(
             &mut machine(),
             console,
-            b"firmware",
-            b"ucode container invalid",
+            b"firmware-ucode",
+            b"container invalid",
         );
     };
-    let Some(mut hw) = Ax210::open(machine(), function) else {
-        fail(
-            &mut machine(),
-            console,
-            b"device",
-            b"registers or interrupt refused",
-        );
+    let pnvm_bytes = match ask(b"pnvm") {
+        Ok(bytes) => bytes,
+        Err(why) => fail(&mut machine(), console, b"firmware-pnvm", why),
+    };
+    let Some(mut hw) = Ax210::open(machine(), function, console) else {
+        exit(&mut machine(), 1)
     };
     let running = bring_up(&mut hw, console, &ucode, pnvm_bytes);
     let mut kernel = machine();
-    say(
-        &mut kernel,
-        console,
-        &[
-            Part::Text(b"iwxd: alive lmac "),
-            Part::Number(running.alive.lmac_major),
-            Part::Text(b" umac "),
-            Part::Number(running.alive.umac_major),
-            Part::Text(b"\n"),
-        ],
-    );
+    hardware::line(&mut kernel, console, b"ready", b"ok");
     let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
     loop {
         if !service_blob::wait_readable(&mut kernel, &control, WAIT_TIMEOUT_NONE) {

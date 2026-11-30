@@ -354,3 +354,59 @@ fn a_pci_id_without_a_row_is_refused_by_its_id() {
         Error::UnknownDevice(0x2725_8086)
     );
 }
+
+const STEPS: &[&[u8]] = &[
+    b"pci-id",
+    b"hw-rev",
+    b"reset",
+    b"bus-master",
+    b"interrupt-mode",
+    b"mac-clock",
+    b"interrupt-config",
+    b"dma",
+    b"kick",
+    b"alive",
+];
+
+#[test]
+fn every_bring_up_step_reports_ok_once_in_order() {
+    let (fake, _, _) = alive(Options::synthetic());
+    let steps: Vec<&[u8]> = fake.reports.iter().map(|(step, _)| *step).collect();
+    assert_eq!(steps, STEPS);
+    assert!(
+        fake.reports
+            .iter()
+            .all(|(_, outcome)| *outcome == &b"ok"[..])
+    );
+}
+
+#[test]
+fn a_refused_step_is_the_last_line_and_nothing_after_it_is_reported() {
+    let options = Options {
+        wrong_revision: true,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert!(matches!(result, Err(Error::WrongDevice(_))));
+    assert_eq!(
+        fake.reports,
+        [
+            (&b"pci-id"[..], &b"ok"[..]),
+            (&b"hw-rev"[..], &b"hardware revision is not AX210"[..]),
+        ]
+    );
+}
+
+#[test]
+fn silence_after_the_kick_is_reported_as_the_alive_step() {
+    let options = Options {
+        never_alive: true,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert_eq!(result.unwrap_err(), Error::Timeout);
+    assert_eq!(
+        fake.reports.last(),
+        Some(&(&b"alive"[..], &b"no answer from firmware"[..]))
+    );
+}
