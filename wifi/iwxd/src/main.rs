@@ -29,10 +29,11 @@ const CONNECTOR: u32 = match capability_service_connector(1) {
 const CHIP: &[u8] = b"ty-a0-gf-a0";
 const VERSION: &[u8] = b"77";
 const DMA_BYTES: u32 = 16 << 20;
+const STAYS_DOWN: i32 = 0;
 
 fn fail(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], reason: &[u8]) -> ! {
     hardware::line(kernel, console, step, reason);
-    exit(kernel, 1)
+    exit(kernel, STAYS_DOWN)
 }
 
 fn bring_up(hw: &mut Ax210, console: CapabilityHandle, ucode: &Ucode<'_>, pnvm: &[u8]) -> Running {
@@ -41,7 +42,7 @@ fn bring_up(hw: &mut Ax210, console: CapabilityHandle, ucode: &Ucode<'_>, pnvm: 
         Ok(running) => running,
         Err(_) => {
             let _ = nic::power_down(hw);
-            exit(&mut machine(), 1)
+            exit(&mut machine(), STAYS_DOWN)
         }
     };
     if running.needs_pnvm() {
@@ -51,7 +52,7 @@ fn bring_up(hw: &mut Ax210, console: CapabilityHandle, ucode: &Ucode<'_>, pnvm: 
         };
         if running.load_pnvm(hw, &mut arena, ucode, &image).is_err() {
             let _ = running.stop(hw);
-            exit(&mut machine(), 1)
+            exit(&mut machine(), STAYS_DOWN)
         }
     }
     running
@@ -94,7 +95,7 @@ fn main() -> ! {
         Err(why) => fail(&mut machine(), console, b"firmware-pnvm", why),
     };
     let Some(mut hw) = Ax210::open(machine(), function, console) else {
-        exit(&mut machine(), 1)
+        exit(&mut machine(), STAYS_DOWN)
     };
     let running = bring_up(&mut hw, console, &ucode, pnvm_bytes);
     let mut kernel = machine();

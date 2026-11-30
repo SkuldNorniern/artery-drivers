@@ -75,8 +75,12 @@ packages `ty-a0-gf-a0-ucode` and `ty-a0-gf-a0-pnvm`, version `77`, installed thr
    image's driver list and a `8086:2725` function is present, and its `role wifi` gets `netd` and
    `wland` wired to it and the shell its Wi-Fi panel. To run it alone, by hand:
    `supervise --no-client /bin/iwxd,connect=firmwared /bin/firmwared` and `svc wait iwxd 10000`.
-   The driver is first on the line because the sealed PCI function is bound to the first image. A failure prints `iwxd: <stage>: <reason>`. Work through the
-   stages below, stopping at the first one that fails.
+   The driver is first on the line because the sealed PCI function is bound to the first image.
+   Every bring-up step prints one line, `iwxd: step=<name> outcome=<ok|reason>`. Work through the
+   steps below, stopping at the first line whose outcome is not `ok`.
+
+   A refused bring-up exits with status 0, so the supervisor leaves the driver down instead of
+   restarting it. The supervisor reports only the status, so the step line is the reason.
 4. Registers: `registers read all ones` means BAR0 did not map or the card is in D3. Read config
    space and the BAR from the kernel before touching the driver. `hardware revision is not AX210`
    means the type bits of `CSR_HW_REV` differ from `0x420`. Print the raw value and compare.
