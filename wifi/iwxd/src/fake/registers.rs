@@ -138,9 +138,12 @@ impl Fake {
     }
 
     fn start_boot(&mut self) {
-        if self.verify_boot() && !self.options.never_alive {
-            self.booted = true;
-            self.schedule(BOOT_DELAY_US, Event::Alive);
+        if self.verify_boot() {
+            self.flood_step();
+            if !self.options.never_alive {
+                self.booted = true;
+                self.schedule(BOOT_DELAY_US, Event::Alive);
+            }
         }
     }
 

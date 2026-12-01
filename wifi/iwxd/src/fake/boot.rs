@@ -152,6 +152,24 @@ impl Fake {
         true
     }
 
+    pub(super) fn flood_step(&mut self) {
+        if self.flood_left == 0 || self.rx.ring == 0 || self.free_buffers() == 0 {
+            return;
+        }
+        self.flood_left -= 1;
+        let frames = if self.options.flood_blank {
+            Vec::new()
+        } else {
+            vec![Frame {
+                group: 0,
+                command: 0x42,
+                sequence: 0,
+                payload: vec![0; 8],
+            }]
+        };
+        self.deliver(&frames, false);
+    }
+
     pub(super) fn deliver_alive(&mut self) {
         let mut payload = vec![0u8; 144];
         payload[..2].copy_from_slice(&self.options.alive_status.to_le_bytes());

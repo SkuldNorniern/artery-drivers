@@ -484,3 +484,15 @@ fn msix_unmasks_the_receive_queue_cause_so_receive_completions_interrupt() {
     let (mut fake, _, _) = alive(options);
     assert_eq!(fake.read32(MSIX_FH_INT_MASK) & MSIX_FH_RX_QUEUE0, 0);
 }
+
+#[test]
+fn a_receive_flood_is_acknowledged_while_the_driver_drains_it() {
+    let options = Options {
+        never_alive: true,
+        flood: 4096,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert_eq!(result.unwrap_err(), Error::Timeout);
+    assert!(fake.acknowledgements >= 64, "{}", fake.acknowledgements);
+}

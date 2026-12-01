@@ -44,6 +44,10 @@ impl Memory {
         block.data[offset as usize..offset as usize + data.len()].copy_from_slice(data);
     }
 
+    pub fn address_of(&self, chunk: u16, offset: u32) -> u64 {
+        self.blocks[usize::from(chunk)].base + u64::from(offset)
+    }
+
     pub fn read(&self, chunk: u16, offset: u32, out: &mut [u8]) {
         let block = &self.blocks[usize::from(chunk)];
         out.copy_from_slice(&block.data[offset as usize..offset as usize + out.len()]);
