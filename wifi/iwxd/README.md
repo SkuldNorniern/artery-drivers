@@ -76,8 +76,11 @@ packages `ty-a0-gf-a0-ucode` and `ty-a0-gf-a0-pnvm`, version `77`, installed thr
    `wland` wired to it and the shell its Wi-Fi panel. To run it alone, by hand:
    `supervise --no-client /bin/iwxd,connect=firmwared /bin/firmwared` and `svc wait iwxd 10000`.
    The driver is first on the line because the sealed PCI function is bound to the first image.
-   Every bring-up step prints one line, `iwxd: step=<name> outcome=<ok|reason>`. Work through the
-   steps below, stopping at the first line whose outcome is not `ok`.
+   Steps before the kick print one line, `iwxd: step=<name> outcome=<ok|reason>`. From the
+   firmware sections on, a step prints `iwxd: step=<name> outcome=<ok|timeout|error> ms=<n>`, and
+   the refused steps are followed by `halt`, which stops the function and clears its bus
+   mastering before the process exits. Work through the steps below, stopping at the first line
+   whose outcome is not `ok`.
 
    A refused bring-up exits with status 0, so the supervisor leaves the driver down instead of
    restarting it. The supervisor reports only the status, so the step line is the reason.
@@ -89,17 +92,19 @@ packages `ty-a0-gf-a0-ucode` and `ty-a0-gf-a0-pnvm`, version `77`, installed thr
 6. Interrupt: `no message interrupt enabled` means neither MSI nor MSI-X is enabled in config
    space after `pci_interrupt` opened. The kernel must enable one.
 7. Clock: `mac clock did not stabilise` means `INIT_DONE` never produced `MAC_CLOCK_READY`.
-8. DMA: `dma memory was refused` carries the pool error. Compare the reserved bytes with the
-   manifest budget of 16 MiB and the 1 MiB allocation cap.
-9. Kick and ALIVE: `no answer from firmware` after two seconds is the expected first failure. In
-   order of suspicion: context info and scratch offsets, the loader image, interrupt mask and
-   routing, bus mastering, peripheral register access, receive ring registers. Poll `CSR_INT`
-   and the MSI-X cause registers directly to separate an interrupt that never fired from a
-   notification that never arrived.
+8. DMA: `step=firmware-sections-mapped outcome=error` means a section, ring or structure could not
+   be placed. Compare the reserved bytes with the manifest budget of 16 MiB and the 1 MiB cap.
+9. Kick and ALIVE: `step=alive outcome=timeout ms=2000` is the expected first failure. The
+   `context-info-written` line must precede it with `outcome=ok`. In order of suspicion: scratch
+   image map offset and size (128 and 1664 bytes), the loader image, interrupt mask and routing,
+   bus mastering, peripheral register access, receive ring registers. Poll `CSR_INT` and the
+   MSI-X cause registers directly to separate an interrupt that never fired from a notification
+   that never arrived.
 10. ALIVE status: `firmware reported failure` carries the status word. Read the firmware error log
     through the peripheral window before resetting.
-11. PNVM: `pnvm: not loaded`. Check that the SKU in the alive notification matches a section in
-    the image, then the doorbell and the completion notification.
+11. PNVM: `step=pnvm-loaded outcome=timeout` after two seconds. Check that the SKU in the alive
+    notification matches a section in the image, then the doorbell and the completion
+    notification.
 12. First command: send `ECHO_CMD` through `Host` and compare the reply. This proves the command
     ring, the doorbell register and sequence matching on real silicon.
 13. Recovery: kill `iwxd`, confirm the function is reset before its DMA memory is released, then
