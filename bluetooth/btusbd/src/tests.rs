@@ -1,7 +1,7 @@
 use crate::identify::identify;
 use crate::link::{Error, Link};
 use crate::transport::{Fault, Transport};
-use crate::vendor::{INTEL_READ_VERSION, IntelVersion, Vendor};
+use crate::vendor::{INTEL_READ_VERSION, IntelIdentity, IntelVersion, Vendor};
 use hci::command::{self, Opcode};
 
 const REPLIES: usize = 4;
@@ -84,6 +84,10 @@ impl Transport for Controller {
     }
 
     fn pause(&mut self, _: u32) {}
+
+    fn now_ms(&mut self) -> u64 {
+        0
+    }
 }
 
 const LOCAL_BROADCOM: [u8; 9] = [0x00, 0x06, 0x34, 0x12, 0x06, 0x0F, 0x00, 0x78, 0x56];
@@ -169,7 +173,7 @@ fn identify_reads_intel_version_after_the_standard_version() {
     assert_eq!(identity.map(|id| id.vendor), Some(Some(Vendor::Intel)));
     assert_eq!(
         identity.and_then(|id| id.intel),
-        Some(IntelVersion {
+        Some(IntelIdentity::Legacy(IntelVersion {
             hw_platform: 0x37,
             hw_variant: 0x17,
             hw_revision: 0x10,
@@ -179,7 +183,7 @@ fn identify_reads_intel_version_after_the_standard_version() {
             fw_build_ww: 0x14,
             fw_build_yy: 0x0A,
             fw_patch_num: 0x02,
-        })
+        }))
     );
 }
 

@@ -104,6 +104,10 @@ fn copy_out(packet: Option<Packet>, out: &mut [u8]) -> Option<Result<usize, Faul
 }
 
 impl Transport for Controller {
+    fn now_ms(&mut self) -> u64 {
+        0
+    }
+
     fn send_command(&mut self, packet: &[u8]) -> Result<(), Fault> {
         if let Some(fault) = self.command_fault {
             return Err(fault);
