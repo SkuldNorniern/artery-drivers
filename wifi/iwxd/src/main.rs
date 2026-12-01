@@ -6,7 +6,7 @@ use artery_abi::pci::CAPABILITY_PCI_FUNCTION;
 use artery_abi::service::{
     CAPABILITY_SERVICE_CONTROL, ServiceMessage, capability_service_connector,
 };
-use artery_abi::wait::{CapabilityHandle, WAIT_TIMEOUT_NONE};
+use artery_abi::wait::CapabilityHandle;
 use artery_program::{Kernel, exit, kernel as machine, require};
 use artery_syscall::heap::Allocator;
 use controlport::channel::{ServiceInput, receive_service_input, send_service};
