@@ -93,15 +93,17 @@ fn main() -> ! {
     let Some(mut hw) = Ax210::open(machine(), function, console) else {
         exit(&mut machine(), STAYS_DOWN)
     };
-    let running = bring_up(&mut hw, console, &ucode, pnvm_bytes);
+    let mut running = bring_up(&mut hw, console, &ucode, pnvm_bytes);
     let mut kernel = machine();
     hardware::line(&mut kernel, console, b"ready", b"ok");
     let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
     loop {
-        if !service_blob::wait_readable(&mut kernel, &control, WAIT_TIMEOUT_NONE) {
+        if running.service(&mut hw).is_err() {
             break;
         }
-        if let Some(ServiceInput::Stop) = receive_service_input(&mut kernel, &control) {
+        if service_blob::wait_readable(&mut kernel, &control, 0)
+            && let Some(ServiceInput::Stop) = receive_service_input(&mut kernel, &control)
+        {
             break;
         }
     }
