@@ -1,5 +1,5 @@
 use crate::pcie::Error;
-use crate::pcie::device::Device;
+use crate::pcie::device::{Device, Outcome};
 use crate::pcie::dma::{Chunk, Dma};
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
@@ -119,6 +119,22 @@ impl Ax210 {
 impl Device for Ax210 {
     fn report(&mut self, step: &'static [u8], outcome: &'static [u8]) {
         line(&mut self.kernel, self.console, step, outcome);
+    }
+
+    fn report_timed(&mut self, step: &'static [u8], outcome: Outcome, ms: u32) {
+        write(
+            &mut self.kernel,
+            self.console,
+            &[
+                Part::Text(b"iwxd: step="),
+                Part::Text(step),
+                Part::Text(b" outcome="),
+                Part::Text(outcome.bytes()),
+                Part::Text(b" ms="),
+                Part::Number(ms),
+                Part::Text(b"\n"),
+            ],
+        );
     }
 
     fn read32(&mut self, offset: u32) -> u32 {

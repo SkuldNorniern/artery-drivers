@@ -11,6 +11,24 @@ pub trait Device {
     fn wait_interrupt(&mut self, micros: u32) -> bool;
     fn acknowledge_interrupt(&mut self);
     fn report(&mut self, step: &'static [u8], outcome: &'static [u8]);
+    fn report_timed(&mut self, step: &'static [u8], outcome: Outcome, ms: u32);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Ok,
+    Timeout,
+    Error,
+}
+
+impl Outcome {
+    pub const fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Ok => b"ok",
+            Self::Timeout => b"timeout",
+            Self::Error => b"error",
+        }
+    }
 }
 
 const POLL_STEP_US: u32 = 10;

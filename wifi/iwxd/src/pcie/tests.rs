@@ -365,7 +365,8 @@ const STEPS: &[&[u8]] = &[
     b"interrupt-mode",
     b"mac-clock",
     b"interrupt-config",
-    b"dma",
+    b"firmware-sections-mapped",
+    b"context-info-written",
     b"kick",
     b"alive",
 ];
@@ -410,10 +411,7 @@ fn silence_after_the_kick_is_reported_as_the_alive_step() {
     let (fake, result, _) = boot_with(options, &synthetic::ucode());
     assert_eq!(result.unwrap_err(), Error::Timeout);
     let n = fake.reports.len();
-    assert_eq!(
-        fake.reports[n - 2],
-        (&b"alive"[..], &b"no answer from firmware"[..])
-    );
+    assert_eq!(fake.reports[n - 2], (&b"alive"[..], &b"timeout"[..]));
     assert_eq!(fake.reports[n - 1], (&b"halt"[..], &b"ok"[..]));
 }
 
@@ -533,4 +531,17 @@ fn a_card_that_is_not_an_ax210_is_not_reset_on_the_way_out() {
     let (fake, result, _) = boot_with(options, &synthetic::ucode());
     assert!(matches!(result, Err(Error::WrongDevice(_))));
     assert_eq!(fake.resets, 0);
+}
+
+#[test]
+fn a_refused_alive_is_reported_as_an_error_outcome_before_the_halt() {
+    let options = Options {
+        alive_status: 0x0bad,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert!(matches!(result, Err(Error::AliveRefused(_))));
+    let n = fake.reports.len();
+    assert_eq!(fake.reports[n - 2], (&b"alive"[..], &b"error"[..]));
+    assert_eq!(fake.reports[n - 1], (&b"halt"[..], &b"ok"[..]));
 }
