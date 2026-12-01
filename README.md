@@ -127,7 +127,7 @@ a driver builds against the tag it names. a tag moves only when the driver ABI o
 the repo is MPL-2.0, see `LICENSE`. these parts are not:
 
 - `wifi/bcm43d`, including `fwcut`: GPL-2.0-or-later. its tables come from Linux b43. it runs as its own program. see `wifi/bcm43d/LICENSE`
-- `wifi/rtl8812aud/src/tables.rs`: BSD-3-Clause. the Realtek table is dual GPL-2.0 OR BSD-3-Clause and we take the BSD side. see `wifi/rtl8812aud/src/LICENSE-BSD-3`
+- `wifi/rtl8812aud/src/tables.rs` and `power.rs`: BSD-3-Clause. the Realtek source is dual GPL-2.0 OR BSD-3-Clause and we take the BSD side. see `wifi/rtl8812aud/src/LICENSE-BSD-3`
 - `wifi/mt76d/src/mt7601u/tables.rs`: ISC. the values come from FreeBSD and OpenBSD `if_mtwreg.h`. see `wifi/mt76d/src/mt7601u/LICENSE-ISC`. values we do not have from that source are listed in `wifi/mt76d/CAPTURE-NEEDED.md`
 
 a file that names one of these licences in its header is under that licence, not MPL-2.0.
