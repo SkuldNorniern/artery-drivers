@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Register values from rtw88 rtw8812a_table.c, Copyright(c) 2024 Realtek Corporation, dual GPL-2.0 OR BSD-3-Clause; elected BSD-3-Clause (see LICENSE-BSD-3).
+// Register values from rtw88 rtw8812a_table.c, Copyright(c) 2024 Realtek Corporation, upstream dual-licensed, elected BSD-3-Clause (see LICENSE-BSD-3).
 use crate::phy::Entry::{Check, Elif, Else, Endif, If, Rf, Sleep, Write, Write8};
 use crate::phy::{Entry, Predicate};
 
