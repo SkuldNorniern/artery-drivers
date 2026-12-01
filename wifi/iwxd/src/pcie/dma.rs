@@ -34,11 +34,20 @@ pub struct Span {
 }
 
 impl Span {
+    fn contains(&self, at: u32, length: usize) -> bool {
+        u64::from(at) + length as u64 <= u64::from(self.bytes)
+    }
+
     pub fn write(&self, dma: &mut impl Dma, at: u32, data: &[u8]) {
+        assert!(
+            self.contains(at, data.len()),
+            "write past the end of a span"
+        );
         dma.write(self.chunk, self.offset + at, data);
     }
 
     pub fn read(&self, dma: &mut impl Dma, at: u32, out: &mut [u8]) {
+        assert!(self.contains(at, out.len()), "read past the end of a span");
         dma.read(self.chunk, self.offset + at, out);
     }
 

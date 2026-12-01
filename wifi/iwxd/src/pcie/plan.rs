@@ -6,10 +6,12 @@ use crate::firmware::ucode::{IMAGE_ENTRIES, Section, Ucode};
 
 pub const RX_DESCRIPTOR_BYTES: u32 = 16;
 pub const RX_COMPLETION_BYTES: u32 = 32;
-pub const RX_STATUS_BYTES: u32 = 16;
+pub const TRANSFER_RINGS: u32 = 527;
+pub const COMPLETION_RINGS: u32 = 31;
+pub const INDEX_BYTES: u32 = 2;
+pub const RX_STATUS_BYTES: u32 = COMPLETION_RINGS * INDEX_BYTES;
 const INFO_BYTES: u32 = PAGE;
-const TRANSFER_TAIL_AT: u32 = PAGE / 2;
-const COMPLETION_TAIL_AT: u32 = 3 * PAGE / 4;
+const INDEX_ALIGN: u32 = 64;
 const SECTION_ALIGN: u32 = PAGE;
 const RING_ALIGN: u32 = 256;
 
@@ -19,6 +21,8 @@ pub struct Plan {
     pub context: Span,
     pub scratch: Span,
     pub info: Span,
+    pub transfer_tail: Span,
+    pub completion_tail: Span,
     pub loader: Span,
     pub cmd_ring: Span,
     pub cmd_first: Span,
@@ -71,6 +75,8 @@ impl Plan {
             context: ring(CONTEXT_BYTES as u32, RING_ALIGN)?,
             scratch: ring(SCRATCH_BYTES as u32, RING_ALIGN)?,
             info: ring(INFO_BYTES, PAGE)?,
+            transfer_tail: ring(TRANSFER_RINGS * INDEX_BYTES, INDEX_ALIGN)?,
+            completion_tail: ring(COMPLETION_RINGS * INDEX_BYTES, INDEX_ALIGN)?,
             loader,
             cmd_ring: ring(model.cmd_entries * model.tfd_bytes, PAGE)?,
             cmd_first: ring(
@@ -80,7 +86,7 @@ impl Plan {
             cmd_buffers: ring(model.cmd_entries * model.cmd_buffer_bytes, RING_ALIGN)?,
             rx_ring: ring(model.rx_entries * RX_DESCRIPTOR_BYTES, PAGE)?,
             rx_used: ring(model.rx_entries * RX_COMPLETION_BYTES, PAGE)?,
-            rx_status: ring(RX_STATUS_BYTES, 64)?,
+            rx_status: ring(RX_STATUS_BYTES, INDEX_ALIGN)?,
             rx_buffers: ring(model.rx_entries * model.rx_buffer_bytes, PAGE)?,
             umac,
             lmac,
@@ -95,6 +101,8 @@ impl Plan {
     pub fn program(&self, dma: &mut impl Dma, mac_id: u16) {
         for span in [
             &self.info,
+            &self.transfer_tail,
+            &self.completion_tail,
             &self.cmd_ring,
             &self.rx_ring,
             &self.rx_used,
@@ -105,8 +113,8 @@ impl Plan {
         let context = Context {
             prph_info: self.info.device,
             completion_head: self.rx_status.device,
-            transfer_tail: self.info.device + u64::from(TRANSFER_TAIL_AT),
-            completion_tail: self.info.device + u64::from(COMPLETION_TAIL_AT),
+            transfer_tail: self.transfer_tail.device,
+            completion_tail: self.completion_tail.device,
             transfer_base: self.cmd_ring.device,
             completion_base: self.rx_used.device,
             transfer_size: (self.model.cmd_entries.ilog2() - 3) as u16,
