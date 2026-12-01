@@ -1,7 +1,8 @@
 use crate::firmware::ucode::IMAGE_ENTRIES;
 
 pub const CONTEXT_BYTES: usize = 104;
-pub const SCRATCH_BYTES: usize = 1660;
+pub const IMAGE_MAPS_AT: usize = 128;
+pub const SCRATCH_BYTES: usize = IMAGE_MAPS_AT + 3 * IMAGE_ENTRIES * 8;
 
 pub mod context_at {
     pub const PRPH_INFO: usize = 8;
@@ -25,7 +26,7 @@ pub mod scratch_at {
     pub const FREE_RBD: usize = 48;
     use crate::firmware::ucode::IMAGE_ENTRIES;
 
-    pub const UMAC: usize = 124;
+    pub const UMAC: usize = super::IMAGE_MAPS_AT;
     pub const LMAC: usize = UMAC + IMAGE_ENTRIES * 8;
     pub const PAGING: usize = LMAC + IMAGE_ENTRIES * 8;
 }
