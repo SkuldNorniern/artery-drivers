@@ -462,3 +462,14 @@ fn a_function_refused_in_d3_comes_up_after_a_function_level_reset() {
     assert!(running.is_ok(), "{:?}", running.err());
     assert!(fake.violations.is_empty(), "{:?}", fake.violations);
 }
+
+#[test]
+fn image_maps_start_after_the_reserved_words_the_firmware_skips() {
+    use super::context::{SCRATCH_BYTES, scratch_at};
+    use crate::firmware::ucode::IMAGE_ENTRIES;
+    assert_eq!(scratch_at::UMAC, 128);
+    assert_eq!(scratch_at::LMAC, 128 + IMAGE_ENTRIES * 8);
+    assert_eq!(scratch_at::PAGING, 128 + 2 * IMAGE_ENTRIES * 8);
+    assert_eq!(SCRATCH_BYTES, 1664);
+    assert_eq!(SCRATCH_BYTES / 4, 416);
+}
