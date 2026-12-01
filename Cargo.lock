@@ -800,24 +800,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mt76d"
-version = "0.0.1"
-dependencies = [
- "artery-abi",
- "artery-pack",
- "artery-panic",
- "artery-program",
- "artery-syscall",
- "controlport",
- "firmwareport",
- "ieee80211",
- "mtusb",
- "softmac",
- "usbgrant",
- "wifiport",
-]
-
-[[package]]
 name = "mtusb"
 version = "0.0.1"
 dependencies = [

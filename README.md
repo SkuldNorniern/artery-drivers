@@ -22,7 +22,6 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 - `storage/pvscsid`: VMware PVSCSI, storage
 - `wifi/iwxd`: Intel AX210 Wi-Fi, wifi
 - `wifi/ath9kd`: Atheros AR9271 USB Wi-Fi, hardware cipher, wifi
-- `wifi/mt76d`: MediaTek MT7601U USB Wi-Fi, wifi
 - `wifi/rtl8812aud`: Realtek RTL8812AU USB Wi-Fi, firmware up only, does not serve `wifiport` yet, wifi
 - `wifi/rtlacd`: Realtek RTL8821CU USB Wi-Fi on 2.4 and 5 GHz, wifi
 - `wifi/rtlnd`: Realtek RTL8188EU USB Wi-Fi, wifi
