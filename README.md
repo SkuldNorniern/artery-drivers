@@ -121,4 +121,12 @@ artery-abi = { git = "<artery remote>", tag = "abi-v1" }
 
 a driver builds against the tag it names. a tag moves only when the driver ABI or a port library breaks.
 
-licensed under MPL-2.0.
+## licence
+
+the repo is MPL-2.0, see `LICENSE`. these parts are not:
+
+- `wifi/rtl8812aud/src/tables.rs`: BSD-3-Clause. the Realtek table is dual GPL-2.0 OR BSD-3-Clause and we take the BSD side. see `wifi/rtl8812aud/src/LICENSE-BSD-3`
+- `wifi/mt76d/src/mt7601u/tables.rs`: ISC. the values come from FreeBSD and OpenBSD `if_mtwreg.h`. see `wifi/mt76d/src/mt7601u/LICENSE-ISC`. values we do not have from that source are listed in `wifi/mt76d/CAPTURE-NEEDED.md`
+
+a file that names one of these licences in its header is under that licence, not MPL-2.0.
+
