@@ -496,3 +496,16 @@ fn a_receive_flood_is_acknowledged_while_the_driver_drains_it() {
     assert_eq!(result.unwrap_err(), Error::Timeout);
     assert!(fake.acknowledgements >= 64, "{}", fake.acknowledgements);
 }
+
+#[test]
+fn a_flood_of_blank_completions_is_acknowledged_while_the_driver_drains_it() {
+    let options = Options {
+        never_alive: true,
+        flood: 4096,
+        flood_blank: true,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert_eq!(result.unwrap_err(), Error::Timeout);
+    assert!(fake.acknowledgements >= 8, "{}", fake.acknowledgements);
+}

@@ -124,7 +124,7 @@ impl Rx {
         hw: &mut impl Hardware,
         out: &mut [u8; PACKET_MAX],
     ) -> Result<Option<Packet>, Error> {
-        loop {
+        for _ in 0..self.entries() * 2 {
             let Some(open) = self.open else {
                 if !self.open_next(hw)? {
                     return Ok(None);
@@ -172,5 +172,6 @@ impl Rx {
                 bytes: length,
             }));
         }
+        Ok(None)
     }
 }
