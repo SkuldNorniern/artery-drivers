@@ -77,6 +77,7 @@ fn route_msix(device: &mut impl Device) {
         clear_bits(device, MSIX_HW_INT_MASK, 1 << bit);
     }
     device.write8(MSIX_RX_IVAR, MSIX_NON_AUTO_CLEAR);
+    clear_bits(device, MSIX_FH_INT_MASK, MSIX_FH_RX_QUEUE0);
 }
 
 pub fn configure(device: &mut impl Device, mode: Mode) -> Result<Interrupts, Error> {
