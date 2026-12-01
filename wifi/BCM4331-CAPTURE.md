@@ -18,7 +18,7 @@ of this plan.
 
 Some values also match brcmsmac, which is ISC. ISC is permissive, so that match needs no licence change.
 
-- The person who runs the capture and the person who writes the tables do not read any GPL driver
+- The person who runs the capture and the person who writes the tables do not read any copyleft driver
   source while doing it. The inputs are the hardware trace and the trace format, nothing else.
 - What is kept is register address, value, access width and order. Facts only.
 - The extraction script and the generated tables are ours. Write them from the trace.

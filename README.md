@@ -35,6 +35,10 @@ code two or more drivers run is a library package under `<class>/lib/<name>`, ne
 - `wifi/lib/rtlusb`: Realtek vendor register bus, efuse, register table interpreter, transmit queue
 - `wifi/lib/mtusb`: MediaTek transfer framing, command channel, vendor register requests
 
+## tools
+
+- `tools/brcmfwcut`: cuts the bcm4331 firmware packages out of a broadcom-wl object (`.o` or `.ko`) you supply. it finds the arrays by ELF symbol name and writes each one only when its blake3 matches the known value. host tool, its own workspace, MPL-2.0. this repo never carries broadcom binaries
+
 `catalog.toml` lists every driver with its match ids, class, role, interface, grants, firmware and arch. it is generated, see drivercat below.
 
 ## layout
@@ -122,11 +126,11 @@ a driver builds against the tag it names. a tag moves only when the driver ABI o
 
 ## licence
 
-the repo is MPL-2.0, see `LICENSE`. these parts are not:
+the repo is MPL-2.0, see `LICENSE`. two parts carry their own licence:
 
-
-- `wifi/rtl8812aud/src/tables.rs` and `power.rs`: BSD-3-Clause. the Realtek source is dual GPL-2.0 OR BSD-3-Clause and we take the BSD side. see `wifi/rtl8812aud/src/LICENSE-BSD-3`
-- `wifi/mt76d/src/mt7601u/tables.rs`: ISC. the values come from FreeBSD and OpenBSD `if_mtwreg.h`. see `wifi/mt76d/src/mt7601u/LICENSE-ISC`. values we do not have from that source are listed in `wifi/mt76d/CAPTURE-NEEDED.md`
+- `wifi/rtl8812aud/src/tables.rs` and `power.rs`: BSD-3-Clause. the Realtek source is dual licensed and we take the BSD side. see `wifi/rtl8812aud/src/LICENSE-BSD-3`
+- `wifi/ath9kd/src/ini/`: ISC. see `wifi/ath9kd/src/ini/LICENSE-ISC`
 
 a file that names one of these licences in its header is under that licence, not MPL-2.0.
+the BCM4331 driver is kept out of this repo until its tables are recaptured, see `wifi/BCM4331-CAPTURE.md`.
 
