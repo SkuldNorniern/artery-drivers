@@ -4,7 +4,7 @@ mod memory;
 mod registers;
 
 use crate::pcie::Error;
-use crate::pcie::device::Device;
+use crate::pcie::device::{Device, Outcome};
 use crate::pcie::dma::{Chunk, Dma};
 use crate::synthetic;
 use std::collections::HashMap;
@@ -332,5 +332,9 @@ impl Device for Fake {
 
     fn report(&mut self, step: &'static [u8], outcome: &'static [u8]) {
         self.reports.push((step, outcome));
+    }
+
+    fn report_timed(&mut self, step: &'static [u8], outcome: Outcome, _ms: u32) {
+        self.reports.push((step, outcome.bytes()));
     }
 }

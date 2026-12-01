@@ -1,4 +1,4 @@
-use super::device::{Device, set_bits, write64};
+use super::device::{Device, Outcome, set_bits, write64};
 use super::dma::{Arena, Span};
 use super::interrupt::{self, Interrupts};
 use super::model::{self, MODELS, Model};
@@ -143,6 +143,26 @@ fn kick(hw: &mut impl Hardware, plan: &Plan, interrupts: &Interrupts) -> Result<
     nic::umac_prph_write(hw, UREG_CPU_INIT_RUN, 1)
 }
 
+fn now(device: &mut impl Device) -> u64 {
+    device.now_us().unwrap_or(0)
+}
+
+fn timed<T>(
+    device: &mut impl Device,
+    name: &'static [u8],
+    since: u64,
+    result: Result<T, Error>,
+) -> Result<T, Error> {
+    let elapsed_ms = device.now_us().unwrap_or(since).saturating_sub(since) / 1000;
+    let outcome = match &result {
+        Ok(_) => Outcome::Ok,
+        Err(Error::Timeout) => Outcome::Timeout,
+        Err(_) => Outcome::Error,
+    };
+    device.report_timed(name, outcome, u32::try_from(elapsed_ms).unwrap_or(u32::MAX));
+    result
+}
+
 fn step<T>(
     device: &mut impl Device,
     name: &'static [u8],
@@ -170,8 +190,9 @@ pub fn start(
     let found = nic::identify(hw, row.hw_type);
     let identity = step(hw, b"hw-rev", found)?;
     claim(hw, arena, ucode, row, identity).inspect_err(|_| {
+        let since = now(hw);
         let halted = halt(hw);
-        let _ = step(hw, b"halt", halted);
+        let _ = timed(hw, b"halt", since, halted);
     })
 }
 
@@ -201,14 +222,19 @@ fn claim(
     let interrupts = step(hw, b"interrupt-config", configured)?;
     interrupts.disable(hw);
     set_bits(hw, MAC_SHADOW_CTRL, SHADOW_ENABLE);
+    let since = now(hw);
     let built = Plan::build(hw, arena, ucode, row);
-    let plan = step(hw, b"dma", built)?;
+    let plan = timed(hw, b"firmware-sections-mapped", since, built)?;
+    let since = now(hw);
     plan.program(hw, identity.hw_rev as u16);
+    timed(hw, b"context-info-written", since, Ok(()))?;
     let mut rx = Rx::new(plan);
     rx.post_all(hw);
+    let since = now(hw);
     let kicked = kick(hw, &plan, &interrupts);
-    step(hw, b"kick", kicked)?;
+    timed(hw, b"kick", since, kicked)?;
     let mut buffer = [0u8; PACKET_MAX];
+    let since = now(hw);
     let received = wait_for(
         hw,
         &interrupts,
@@ -217,9 +243,10 @@ fn claim(
         &mut buffer,
     )
     .map(|packet| packet.bytes);
-    let alive = step(
+    let alive = timed(
         hw,
         b"alive",
+        since,
         received.and_then(|bytes| parse_alive(&buffer[..bytes])),
     )?;
     interrupts.enable_all(hw);
@@ -285,8 +312,9 @@ impl Running {
         ucode: &Ucode<'_>,
         pnvm: &Pnvm<'_>,
     ) -> Result<(), Error> {
+        let since = now(hw);
         let loaded = self.send_pnvm(hw, arena, ucode, pnvm);
-        step(hw, b"pnvm", loaded)
+        timed(hw, b"pnvm-loaded", since, loaded)
     }
 
     fn send_pnvm(
