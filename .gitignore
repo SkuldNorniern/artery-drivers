@@ -9,4 +9,3 @@ Cargo.lock.bak
 /build/
 .DS_Store
 /drivercat/target
-/wifi/bcm43d/fwcut/target

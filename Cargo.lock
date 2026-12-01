@@ -140,22 +140,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bcm43d"
-version = "0.0.1"
-dependencies = [
- "artery-abi",
- "artery-pack",
- "artery-panic",
- "artery-program",
- "artery-syscall",
- "controlport",
- "firmwareport",
- "ieee80211",
- "softmac",
- "wifiport",
-]
-
-[[package]]
 name = "bcm57765d"
 version = "0.0.1"
 dependencies = [
