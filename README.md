@@ -32,7 +32,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 code two or more drivers run is a library package under `<class>/lib/<name>`, never inside a driver. a library has no `driver.toml`, so `drivercat` skips it. drivers are `<class>/<name>d`, and the workspace lists `wifi/*d` next to `wifi/lib/*` so the two do not mix.
 
 - `usb/lib/usbgrant`: descriptor walk, control transfers, bulk and interrupt transfers on regions, over the usb interface grant. `btusbd`, `cdcnetd` and every USB Wi-Fi driver use it
-- `wifi/lib/softmac`: the station session, channel plans with radar channels passive, keys, the `wifiport` and `nicport` channels and the firmware blob fetch for a radio that moves 802.11 frames. a driver picks software CCMP or the chip's key slots. every SoftMAC USB driver use it
+- `wifi/lib/softmac`: the station session, channel plans with radar channels passive, keys, the `wifiport` and `nicport` channels and the firmware blob fetch for a radio that moves 802.11 frames. a driver picks software CCMP or the chip's key slots. every SoftMAC USB driver uses it
 - `wifi/lib/rtlusb`: Realtek vendor register bus, efuse, register table interpreter, transmit queue
 - `wifi/lib/mtusb`: MediaTek transfer framing, command channel, vendor register requests
 
@@ -124,6 +124,7 @@ a driver builds against the tag it names. a tag moves only when the driver ABI o
 ## licence
 
 the repo is MPL-2.0, see `LICENSE`. these parts are not:
+
 
 - `wifi/rtl8812aud/src/tables.rs` and `power.rs`: BSD-3-Clause. the Realtek source is dual GPL-2.0 OR BSD-3-Clause and we take the BSD side. see `wifi/rtl8812aud/src/LICENSE-BSD-3`
 - `wifi/mt76d/src/mt7601u/tables.rs`: ISC. the values come from FreeBSD and OpenBSD `if_mtwreg.h`. see `wifi/mt76d/src/mt7601u/LICENSE-ISC`. values we do not have from that source are listed in `wifi/mt76d/CAPTURE-NEEDED.md`
