@@ -409,10 +409,12 @@ fn silence_after_the_kick_is_reported_as_the_alive_step() {
     };
     let (fake, result, _) = boot_with(options, &synthetic::ucode());
     assert_eq!(result.unwrap_err(), Error::Timeout);
+    let n = fake.reports.len();
     assert_eq!(
-        fake.reports.last(),
-        Some(&(&b"alive"[..], &b"no answer from firmware"[..]))
+        fake.reports[n - 2],
+        (&b"alive"[..], &b"no answer from firmware"[..])
     );
+    assert_eq!(fake.reports[n - 1], (&b"halt"[..], &b"ok"[..]));
 }
 
 #[test]
@@ -508,4 +510,27 @@ fn a_flood_of_blank_completions_is_acknowledged_while_the_driver_drains_it() {
     let (fake, result, _) = boot_with(options, &synthetic::ucode());
     assert_eq!(result.unwrap_err(), Error::Timeout);
     assert!(fake.acknowledgements >= 8, "{}", fake.acknowledgements);
+}
+
+#[test]
+fn a_failed_bring_up_leaves_the_function_without_bus_mastering() {
+    let options = Options {
+        never_alive: true,
+        ..Options::synthetic()
+    };
+    let (mut fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert_eq!(result.unwrap_err(), Error::Timeout);
+    assert_eq!(fake.config_read(0x04, 2) & (1 << 2), 0);
+    assert!(fake.resets >= 1);
+}
+
+#[test]
+fn a_card_that_is_not_an_ax210_is_not_reset_on_the_way_out() {
+    let options = Options {
+        wrong_revision: true,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert!(matches!(result, Err(Error::WrongDevice(_))));
+    assert_eq!(fake.resets, 0);
 }
