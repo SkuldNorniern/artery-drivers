@@ -35,6 +35,24 @@ pub fn step(kernel: &mut Kernel, console: CapabilityHandle, name: &str, outcome:
     let _ = line.write(kernel, console);
 }
 
+pub fn intel_step(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    name: &str,
+    outcome: &str,
+    ms: u32,
+) {
+    let mut line = Line::new();
+    line.text(b"btusbd: intel step=")
+        .text(name.as_bytes())
+        .text(b" outcome=")
+        .text(outcome.as_bytes())
+        .text(b" ms=")
+        .number(ms)
+        .text(b"\n");
+    let _ = line.write(kernel, console);
+}
+
 struct Port {
     kernel: Kernel,
     endpoint: Option<CapabilityHandle>,

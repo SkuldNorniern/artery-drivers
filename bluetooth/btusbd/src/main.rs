@@ -12,14 +12,16 @@ use artery_abi::wait::{
 };
 use artery_panic as _;
 use artery_program::line::Line;
+use artery_program::time::monotonic_ns;
 use artery_program::{Kernel, exit, granted, kernel as machine, require};
 use artery_syscall::heap::Allocator;
 use btusbd::broadcom;
 use btusbd::identify::identify;
+use btusbd::intel::{self, Images, Outcome};
 use btusbd::link::Link;
 use btusbd::session;
 use btusbd::transport::{Fault, Transport};
-use btusbd::vendor::Vendor;
+use btusbd::vendor::{IntelIdentity, Vendor};
 use controlport::channel::send_service;
 use firmwareport::client;
 use firmwareport::message::Request;
@@ -65,6 +67,18 @@ impl Transport for Usb {
     fn pause(&mut self, milliseconds: u32) {
         self.interface.pause(milliseconds.saturating_mul(1000));
     }
+
+    fn now_ms(&mut self) -> u64 {
+        millis()
+    }
+}
+
+fn millis() -> u64 {
+    monotonic_ns().unwrap_or(0) / 1_000_000
+}
+
+fn elapsed(started: u64) -> u32 {
+    u32::try_from(millis().saturating_sub(started)).unwrap_or(u32::MAX)
 }
 
 fn say(kernel: &mut Kernel, console: CapabilityHandle, build: impl FnOnce(&mut Line)) {
@@ -93,6 +107,79 @@ fn hold(kernel: &mut Kernel, control: &CapabilityHandle) {
     }
 }
 
+fn firmware_session(kernel: &mut Kernel, console: CapabilityHandle) -> Option<CapabilityHandle> {
+    let Some(connector) =
+        capability_service_connector(1).and_then(|capability| granted(kernel, capability))
+    else {
+        session::step(kernel, console, "request", "no firmware connector");
+        return None;
+    };
+    let session = client::open_session(kernel, &connector);
+    if session.is_none() {
+        session::step(kernel, console, "request", "firmware service unavailable");
+    }
+    session
+}
+
+fn intel_bring_up(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    link: &mut Link<Usb>,
+    version: &IntelIdentity,
+) -> bool {
+    let name = intel::firmware_name(version);
+    let started = millis();
+    let Some(firmware) = firmware_session(kernel, console) else {
+        session::intel_step(
+            kernel,
+            console,
+            "fetch",
+            Outcome::Error.as_str(),
+            elapsed(started),
+        );
+        return false;
+    };
+    let fetched = fetch_intel_images(kernel, &firmware, name.as_bytes());
+    let outcome = if fetched.is_ok() {
+        Outcome::Ok
+    } else {
+        Outcome::Error
+    };
+    session::intel_step(kernel, console, "fetch", outcome.as_str(), elapsed(started));
+    let Ok(images) = fetched else {
+        return false;
+    };
+    intel::load(link, images, &mut |step, outcome, ms| {
+        session::intel_step(kernel, console, step, outcome.as_str(), ms);
+    })
+}
+
+fn fetch_intel_images(
+    kernel: &mut Kernel,
+    session: &CapabilityHandle,
+    chip: &[u8],
+) -> Result<Images<'static>, &'static str> {
+    let firmware = client::fetch(
+        kernel,
+        session,
+        &Request {
+            chip,
+            role: intel::ROLE_FIRMWARE,
+            version: intel::PACKAGE_VERSION,
+        },
+    )?;
+    let ddc = client::fetch(
+        kernel,
+        session,
+        &Request {
+            chip,
+            role: intel::ROLE_DDC,
+            version: intel::PACKAGE_VERSION,
+        },
+    )?;
+    Ok(Images { firmware, ddc })
+}
+
 fn broadcom_bring_up(
     kernel: &mut Kernel,
     console: CapabilityHandle,
@@ -115,14 +202,7 @@ fn broadcom_bring_up(
         role: b"patch",
         version: &version,
     };
-    let Some(connector) =
-        capability_service_connector(1).and_then(|capability| granted(kernel, capability))
-    else {
-        session::step(kernel, console, "request", "no firmware connector");
-        return false;
-    };
-    let Some(firmware) = client::open_session(kernel, &connector) else {
-        session::step(kernel, console, "request", "firmware service unavailable");
+    let Some(firmware) = firmware_session(kernel, console) else {
         return false;
     };
     let image = match client::fetch(kernel, &firmware, &request) {
@@ -155,6 +235,7 @@ fn main() -> ! {
         exit(&mut kernel, 1)
     };
     let mut link = Link::new(Usb { interface });
+    let started = millis();
     let identity = identify(&mut link);
     let identity = match identity {
         Ok(identity) => identity,
@@ -165,6 +246,15 @@ fn main() -> ! {
             exit(&mut kernel, 1)
         }
     };
+    if identity.vendor == Some(Vendor::Intel) {
+        session::intel_step(
+            &mut kernel,
+            console,
+            "version",
+            Outcome::Ok.as_str(),
+            elapsed(started),
+        );
+    }
     say(&mut kernel, console, |line| {
         line.text(b"controller hci ")
             .number(u32::from(identity.local.hci_version))
@@ -192,9 +282,20 @@ fn main() -> ! {
                 session::run(&mut kernel, console, control, link.into_transport());
             }
         }
-        Some(Vendor::Intel) => say(&mut kernel, console, |line| {
-            line.text(b"intel firmware not installed");
-        }),
+        Some(Vendor::Intel) => match identity.intel {
+            Some(version) => {
+                if intel_bring_up(&mut kernel, console, &mut link, &version) {
+                    say(&mut kernel, console, |line| {
+                        line.text(b"controller intel ready");
+                    });
+                    let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
+                    session::run(&mut kernel, console, control, link.into_transport());
+                }
+            }
+            None => say(&mut kernel, console, |line| {
+                line.text(b"controller version missing");
+            }),
+        },
         None => say(&mut kernel, console, |line| {
             line.text(b"controller vendor not supported");
         }),

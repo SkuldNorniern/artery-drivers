@@ -28,6 +28,10 @@ impl Recorder {
 }
 
 impl Transport for Recorder {
+    fn now_ms(&mut self) -> u64 {
+        0
+    }
+
     fn send_command(&mut self, packet: &[u8]) -> Result<(), Fault> {
         let opcode = u16::from_le_bytes([packet[0], packet[1]]);
         if let Some(slot) = self.sent.get_mut(self.count) {
@@ -80,6 +84,10 @@ impl<T: Transport> Transport for &mut T {
 
     fn pause(&mut self, milliseconds: u32) {
         (**self).pause(milliseconds);
+    }
+
+    fn now_ms(&mut self) -> u64 {
+        (**self).now_ms()
     }
 }
 

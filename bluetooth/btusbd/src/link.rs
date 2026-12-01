@@ -15,6 +15,7 @@ pub enum Error {
     Status { opcode: Opcode, status: u8 },
     NoReply,
     ReplyBuffer,
+    Firmware,
 }
 
 impl Error {
@@ -27,6 +28,7 @@ impl Error {
             Self::Status { .. } => "refused",
             Self::NoReply => "no reply",
             Self::ReplyBuffer => "reply buffer too small",
+            Self::Firmware => "bad firmware image",
         }
     }
 }
@@ -44,8 +46,33 @@ impl<T: Transport> Link<T> {
         self.transport.pause(milliseconds);
     }
 
+    pub fn now_ms(&mut self) -> u64 {
+        self.transport.now_ms()
+    }
+
     pub fn into_transport(self) -> T {
         self.transport
+    }
+
+    pub fn send_only(&mut self, opcode: Opcode, params: &[u8]) -> Result<(), Error> {
+        let mut packet = [0u8; COMMAND_CAPACITY];
+        let len = command::encode(opcode, params, &mut packet).map_err(Error::Packet)?;
+        self.transport
+            .send_command(&packet[..len])
+            .map_err(Error::Transport)
+    }
+
+    pub fn next_event<'a>(
+        &mut self,
+        out: &'a mut [u8],
+        timeout_ms: u32,
+    ) -> Result<Event<'a>, Error> {
+        let len = self
+            .transport
+            .receive_event(out, timeout_ms)
+            .map_err(Error::Transport)?;
+        let bytes: &'a [u8] = out.get(..len).ok_or(Error::ReplyBuffer)?;
+        event::parse(bytes).map_err(Error::Packet)
     }
 
     pub fn command(
@@ -54,11 +81,7 @@ impl<T: Transport> Link<T> {
         params: &[u8],
         reply: &mut [u8],
     ) -> Result<usize, Error> {
-        let mut packet = [0u8; COMMAND_CAPACITY];
-        let len = command::encode(opcode, params, &mut packet).map_err(Error::Packet)?;
-        self.transport
-            .send_command(&packet[..len])
-            .map_err(Error::Transport)?;
+        self.send_only(opcode, params)?;
         for _ in 0..EVENTS_PER_COMMAND {
             let mut bytes = [0u8; EVENT_CAPACITY];
             let len = self

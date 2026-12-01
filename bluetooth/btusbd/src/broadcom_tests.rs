@@ -38,6 +38,10 @@ impl Scripted {
 }
 
 impl Transport for Scripted {
+    fn now_ms(&mut self) -> u64 {
+        0
+    }
+
     fn send_command(&mut self, packet: &[u8]) -> Result<(), Fault> {
         let opcode = u16::from_le_bytes([packet[0], packet[1]]);
         self.sent[self.count] = opcode;
