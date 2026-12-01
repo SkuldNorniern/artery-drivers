@@ -113,20 +113,6 @@ match = ["pci:8086:2725"]
 grants = ["console", "pci-function", "service-control", "service-connector"]
 firmware = ["ty-a0-gf-a0-ucode@77", "ty-a0-gf-a0-pnvm@77"]
 
-[[driver]]
-name = "mt76d"
-path = "wifi/mt76d"
-version = "0.0.1"
-class = "wifi"
-role = "wifi"
-arch = ["x86_64"]
-interface = "wifiport"
-interface_version = 1
-match = ["usb:0b05:17d3", "usb:0e8d:760a", "usb:0e8d:760b", "usb:13d3:3431", "usb:13d3:3434", "usb:148f:7601", "usb:148f:760a", "usb:148f:760b", "usb:148f:760c", "usb:148f:760d", "usb:2001:3d04", "usb:2717:4106", "usb:2955:0001", "usb:2955:1001", "usb:2955:1003", "usb:2a5f:1000", "usb:7392:7710"]
-grants = ["console", "usb-interface", "service-control", "service-connector"]
-firmware = ["mt7601u-fw@0.1.00"]
-
-[[driver]]
 name = "rtl8812aud"
 path = "wifi/rtl8812aud"
 version = "0.0.1"
