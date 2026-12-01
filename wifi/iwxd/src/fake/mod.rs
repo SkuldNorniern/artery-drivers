@@ -168,6 +168,16 @@ impl Fake {
         }
     }
 
+    pub fn device_read_into(&self, address: u64, out: &mut [u8]) -> bool {
+        match self.memory.device_read(address, out.len()) {
+            Some(bytes) => {
+                out.copy_from_slice(&bytes);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn push_notification(&mut self, frame: Frame) {
         self.schedule(100, Event::Deliver(vec![frame]));
     }
