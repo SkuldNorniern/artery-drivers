@@ -4,6 +4,6 @@ role = "bluetooth"
 arch = ["x86_64"]
 interface = "hci"
 interface_version = 1
-match = ["usb:e0:01:01"]
+match = ["usb:e0:01:01", "usb:8087:0025", "usb:8087:0026", "usb:8087:0032"]
 grants = ["console", "usb-interface", "service-control", "service-connector"]
 firmware = []

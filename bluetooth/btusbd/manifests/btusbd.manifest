@@ -1,6 +1,6 @@
 role bluetooth
 stack-size 65536
 required console console write
-required usb-interface usb-interface read,write,wait usb=e0:01:01
+required usb-interface usb-interface read,write,wait usb=e0:01:01 usb=8087:0025 usb=8087:0026 usb=8087:0032
 required service-control channel/endpoint read,write,wait
 required service-connector channel/endpoint read,write,wait
