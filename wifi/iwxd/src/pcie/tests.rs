@@ -473,3 +473,14 @@ fn image_maps_start_after_the_reserved_words_the_firmware_skips() {
     assert_eq!(SCRATCH_BYTES, 1664);
     assert_eq!(SCRATCH_BYTES / 4, 416);
 }
+
+#[test]
+fn msix_unmasks_the_receive_queue_cause_so_receive_completions_interrupt() {
+    use super::regs::{MSIX_FH_INT_MASK, MSIX_FH_RX_QUEUE0};
+    let options = Options {
+        msix: true,
+        ..Options::synthetic()
+    };
+    let (mut fake, _, _) = alive(options);
+    assert_eq!(fake.read32(MSIX_FH_INT_MASK) & MSIX_FH_RX_QUEUE0, 0);
+}
