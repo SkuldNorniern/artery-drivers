@@ -48,6 +48,15 @@ pub fn identify(device: &mut impl Device, hw_type: u32) -> Result<Identity, Erro
     Ok(Identity { hw_rev, rf_id })
 }
 
+pub fn disable_bus_master(device: &mut impl Device) -> Result<(), Error> {
+    let command = device.config_read(PCI_COMMAND, 2);
+    device.config_write(PCI_COMMAND, 2, command & !PCI_COMMAND_MASTER);
+    if device.config_read(PCI_COMMAND, 2) & PCI_COMMAND_MASTER != 0 {
+        return Err(Error::BusMaster);
+    }
+    Ok(())
+}
+
 pub fn enable_bus_master(device: &mut impl Device) -> Result<(), Error> {
     let command = device.config_read(PCI_COMMAND, 2);
     device.config_write(PCI_COMMAND, 2, command | PCI_COMMAND_MASTER);

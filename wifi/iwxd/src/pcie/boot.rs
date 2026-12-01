@@ -1,7 +1,7 @@
 use super::device::{Device, set_bits, write64};
 use super::dma::{Arena, Span};
 use super::interrupt::{self, Interrupts};
-use super::model::{self, MODELS};
+use super::model::{self, MODELS, Model};
 use super::nic::{self, Identity};
 use super::plan::Plan;
 use super::power;
@@ -169,6 +169,26 @@ pub fn start(
     step(hw, b"decode", decoding)?;
     let found = nic::identify(hw, row.hw_type);
     let identity = step(hw, b"hw-rev", found)?;
+    claim(hw, arena, ucode, row, identity).inspect_err(|_| {
+        let halted = halt(hw);
+        let _ = step(hw, b"halt", halted);
+    })
+}
+
+pub fn halt(hw: &mut impl Device) -> Result<(), Error> {
+    interrupt::mask_all(hw);
+    let stopped = nic::power_down(hw);
+    let detached = nic::disable_bus_master(hw);
+    stopped.and(detached)
+}
+
+fn claim(
+    hw: &mut impl Hardware,
+    arena: &mut Arena,
+    ucode: &Ucode<'_>,
+    row: &'static Model,
+    identity: Identity,
+) -> Result<Running, Error> {
     let quiet = quiesce(hw);
     step(hw, b"reset", quiet)?;
     let master = nic::enable_bus_master(hw);
@@ -226,8 +246,7 @@ impl Running {
     }
 
     pub fn stop(&self, hw: &mut impl Hardware) -> Result<(), Error> {
-        self.interrupts.disable(hw);
-        nic::power_down(hw)
+        halt(hw)
     }
 
     fn stage_pnvm(

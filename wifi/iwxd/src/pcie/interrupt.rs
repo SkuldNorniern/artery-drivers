@@ -102,6 +102,12 @@ pub fn configure(device: &mut impl Device, mode: Mode) -> Result<Interrupts, Err
     })
 }
 
+pub fn mask_all(device: &mut impl Device) {
+    device.write32(INT_MASK, 0);
+    device.write32(MSIX_FH_INT_MASK, u32::MAX);
+    device.write32(MSIX_HW_INT_MASK, u32::MAX);
+}
+
 impl Interrupts {
     pub fn enable_load(&self, device: &mut impl Device) {
         match self.mode {

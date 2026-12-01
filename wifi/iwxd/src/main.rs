@@ -16,7 +16,6 @@ use iwxd::firmware::ucode::Ucode;
 use iwxd::hardware::{self, Ax210};
 use iwxd::pcie::boot::{self, Running};
 use iwxd::pcie::dma::Arena;
-use iwxd::pcie::nic;
 use iwxd::service_blob;
 
 #[global_allocator]
@@ -40,10 +39,7 @@ fn bring_up(hw: &mut Ax210, console: CapabilityHandle, ucode: &Ucode<'_>, pnvm: 
     let mut arena = Arena::new(DMA_BYTES);
     let mut running = match boot::start(hw, &mut arena, ucode) {
         Ok(running) => running,
-        Err(_) => {
-            let _ = nic::power_down(hw);
-            exit(&mut machine(), STAYS_DOWN)
-        }
+        Err(_) => exit(&mut machine(), STAYS_DOWN),
     };
     if running.needs_pnvm() {
         let Ok(image) = Pnvm::parse(pnvm, running.pnvm_target()) else {
