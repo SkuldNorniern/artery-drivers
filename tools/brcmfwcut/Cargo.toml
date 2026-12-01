@@ -1,0 +1,29 @@
+[package]
+name = "brcmfwcut"
+version = "0.0.1"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "brcmfwcut"
+path = "src/main.rs"
+
+[dependencies]
+blake3 = "1.8"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+absolute_paths = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "warn"
+expect_used = "warn"

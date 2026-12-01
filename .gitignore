@@ -9,3 +9,4 @@ Cargo.lock.bak
 /build/
 .DS_Store
 /drivercat/target
+/tools/brcmfwcut/target

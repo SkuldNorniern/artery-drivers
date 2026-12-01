@@ -1,6 +1,6 @@
 [workspace]
 members = ["bluetooth/*", "net/*", "storage/*", "usb/lib/*", "wifi/*d", "wifi/lib/*"]
-exclude = ["drivercat"]
+exclude = ["drivercat", "tools/brcmfwcut"]
 resolver = "3"
 
 [workspace.package]
