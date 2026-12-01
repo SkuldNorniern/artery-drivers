@@ -35,6 +35,8 @@ pub struct Options {
     pub pnvm: Vec<Vec<u8>>,
     pub start_in_d3: bool,
     pub memory_decode_off: bool,
+    pub flood: u32,
+    pub flood_blank: bool,
 }
 
 impl Default for Options {
@@ -59,6 +61,8 @@ impl Default for Options {
             pnvm: Vec::new(),
             start_in_d3: false,
             memory_decode_off: false,
+            flood: 0,
+            flood_blank: false,
         }
     }
 }
@@ -100,6 +104,7 @@ pub struct Fake {
     events: Vec<(u64, Event)>,
     rx: boot::RxModel,
     tx: commands::TxModel,
+    flood_left: u32,
 }
 
 impl Options {
@@ -134,6 +139,7 @@ impl Fake {
         let gate_open = !options.needs_prepare;
         Self {
             memory: Memory::new(options.first_base, options.allocation_limit),
+            flood_left: options.flood,
             options,
             violations: Vec::new(),
             resets: 0,
@@ -248,6 +254,9 @@ impl Dma for Fake {
 
     fn read(&mut self, chunk: u16, offset: u32, out: &mut [u8]) {
         self.memory.read(chunk, offset, out);
+        if self.memory.address_of(chunk, offset) == self.rx.status {
+            self.flood_step();
+        }
     }
 }
 

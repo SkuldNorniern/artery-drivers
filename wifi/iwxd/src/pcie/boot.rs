@@ -24,6 +24,7 @@ pub const PNVM_COMMAND: u8 = 0xfe;
 const RFKILL_HANDSHAKE: u32 = 0x2;
 const COMMAND_BLOCKED: u32 = 0x4;
 const SLICE_US: u32 = 10_000;
+const RECEIVE_BURST: usize = 32;
 const LMAC_ALIVE_BYTES: usize = 48;
 const UMAC_ALIVE_BYTES: usize = 16;
 const ALIVE_HEAD_BYTES: usize = 4;
@@ -110,7 +111,10 @@ pub fn wait_for(
 ) -> Result<Packet, Error> {
     let deadline = hw.now_us().ok_or(Error::Clock)? + u64::from(WAIT_US);
     loop {
-        while let Some(packet) = rx.poll(hw, out)? {
+        for _ in 0..RECEIVE_BURST {
+            let Some(packet) = rx.poll(hw, out)? else {
+                break;
+            };
             if (packet.group, packet.command) == expect {
                 return Ok(packet);
             }
