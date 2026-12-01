@@ -25,6 +25,7 @@ const RFKILL_HANDSHAKE: u32 = 0x2;
 const COMMAND_BLOCKED: u32 = 0x4;
 const SLICE_US: u32 = 10_000;
 const RECEIVE_BURST: usize = 32;
+const SERVICE_US: u32 = 10_000;
 const LMAC_ALIVE_BYTES: usize = 48;
 const UMAC_ALIVE_BYTES: usize = 16;
 const ALIVE_HEAD_BYTES: usize = 4;
@@ -270,6 +271,18 @@ impl Running {
             rf_id: self.identity.rf_type(),
             sku: self.alive.sku,
         }
+    }
+
+    pub fn service(&mut self, hw: &mut impl Hardware) -> Result<(), Error> {
+        if hw.wait_interrupt(SERVICE_US) && self.interrupts.take(hw).error {
+            return Err(Error::Fault);
+        }
+        for _ in 0..RECEIVE_BURST {
+            if self.rx.poll(hw, &mut [0u8; PACKET_MAX])?.is_none() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     pub fn stop(&self, hw: &mut impl Hardware) -> Result<(), Error> {

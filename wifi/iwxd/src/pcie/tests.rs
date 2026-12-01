@@ -545,3 +545,20 @@ fn a_refused_alive_is_reported_as_an_error_outcome_before_the_halt() {
     assert_eq!(fake.reports[n - 2], (&b"alive"[..], &b"error"[..]));
     assert_eq!(fake.reports[n - 1], (&b"halt"[..], &b"ok"[..]));
 }
+
+#[test]
+fn a_fault_raised_after_bring_up_is_taken_by_the_service_pass() {
+    let (mut fake, mut running, _) = alive(Options::synthetic());
+    fake.fault_after(1_000);
+    let before = fake.acknowledgements;
+    assert_eq!(running.service(&mut fake).unwrap_err(), Error::Fault);
+    assert!(fake.acknowledgements > before);
+}
+
+#[test]
+fn a_quiet_device_returns_from_the_service_pass_within_one_slice() {
+    let (mut fake, mut running, _) = alive(Options::synthetic());
+    let before = fake.now_us().unwrap();
+    assert!(running.service(&mut fake).is_ok());
+    assert!(fake.now_us().unwrap() - before <= 10_000);
+}
