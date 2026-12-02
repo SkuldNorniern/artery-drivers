@@ -2,7 +2,7 @@ use super::Hardware;
 use super::plan::{Plan, RX_COMPLETION_BYTES, RX_DESCRIPTOR_BYTES};
 use super::regs::RX_FREE_WIDX_TRIGGER;
 
-pub const PACKET_MAX: usize = 1024;
+pub const PACKET_MAX: usize = 2560;
 pub const FRAME_INVALID: u32 = 0x5555_0000;
 const FRAME_SIZE_MASK: u32 = 0x3fff;
 const FRAME_ALIGN: u32 = 64;
@@ -11,6 +11,7 @@ const BUFFER_ID_MASK: u16 = 0x0fff;
 const INDEX_MASK: u16 = 0x0fff;
 const COMPLETION_BUFFER_ID_AT: u32 = 4;
 const WRITE_STEP: u32 = 8;
+const RESPONSE_FAILED: u8 = 0x40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -24,6 +25,7 @@ pub struct Packet {
     pub group: u8,
     pub sequence: u16,
     pub bytes: usize,
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -167,9 +169,10 @@ impl Rx {
             });
             return Ok(Some(Packet {
                 command: head[4],
-                group: head[5],
+                group: head[5] & !RESPONSE_FAILED,
                 sequence: u16::from_le_bytes([head[6], head[7]]),
                 bytes: length,
+                failed: head[5] & RESPONSE_FAILED != 0,
             }));
         }
         Ok(None)

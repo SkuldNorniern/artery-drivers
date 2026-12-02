@@ -14,6 +14,7 @@ const INFO_BYTES: u32 = PAGE;
 const INDEX_ALIGN: u32 = 64;
 const SECTION_ALIGN: u32 = PAGE;
 const RING_ALIGN: u32 = 256;
+pub const LARGE_COMMAND_BYTES: u32 = 2048;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Plan {
@@ -27,6 +28,7 @@ pub struct Plan {
     pub cmd_ring: Span,
     pub cmd_first: Span,
     pub cmd_buffers: Span,
+    pub cmd_large: Span,
     pub rx_ring: Span,
     pub rx_used: Span,
     pub rx_status: Span,
@@ -84,6 +86,7 @@ impl Plan {
                 model.first_tb_stride,
             )?,
             cmd_buffers: ring(model.cmd_entries * model.cmd_buffer_bytes, RING_ALIGN)?,
+            cmd_large: ring(LARGE_COMMAND_BYTES, RING_ALIGN)?,
             rx_ring: ring(model.rx_entries * RX_DESCRIPTOR_BYTES, PAGE)?,
             rx_used: ring(model.rx_entries * RX_COMPLETION_BYTES, PAGE)?,
             rx_status: ring(RX_STATUS_BYTES, INDEX_ALIGN)?,

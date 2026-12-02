@@ -181,3 +181,73 @@ fn a_response_for_a_command_never_sent_is_a_mismatch() {
     let result = host.call(&mut fake, &echo(&[1]), TIMEOUT_US, &mut out, ignore);
     assert_eq!(result.unwrap_err(), Error::Mismatch(5));
 }
+
+#[test]
+fn a_command_past_the_first_buffer_travels_in_a_second_block_and_returns_whole() {
+    let (mut fake, mut host) = host(Options::synthetic());
+    let mut out = [0u8; PACKET_MAX];
+    let payload: Vec<u8> = (0..1940u32).map(|at| at as u8).collect();
+    let packet = host
+        .call(&mut fake, &echo(&payload), TIMEOUT_US, &mut out, ignore)
+        .unwrap();
+    assert_eq!(&out[..packet.bytes], payload.as_slice());
+    assert_eq!(fake.received[0].payload, payload);
+    assert!(fake.violations.is_empty(), "{:?}", fake.violations);
+}
+
+#[test]
+fn only_one_oversized_command_is_in_flight_and_the_next_waits_for_its_reply() {
+    let options = Options {
+        silent_commands: true,
+        ..Options::synthetic()
+    };
+    let (mut fake, mut host) = host(options);
+    let big = vec![3u8; 1000];
+    host.send(&mut fake, &echo(&big)).unwrap();
+    assert_eq!(
+        host.send(&mut fake, &echo(&big)).unwrap_err(),
+        Error::QueueFull
+    );
+    assert!(host.send(&mut fake, &echo(&[1])).is_ok());
+}
+
+#[test]
+fn a_reply_on_another_queue_is_reported_with_its_queue_and_index_and_matches_no_command() {
+    let (mut fake, mut host) = host(Options::synthetic());
+    fake.push_notification(Frame {
+        group: 0,
+        command: 0x1c,
+        sequence: (1 << 8) | 5,
+        payload: vec![0; 8],
+    });
+    let mut out = [0u8; PACKET_MAX];
+    let incoming = loop {
+        if let Some(incoming) = host.poll(&mut fake, &mut out).unwrap() {
+            break incoming;
+        }
+        fake.wait_for_event();
+    };
+    assert_eq!(
+        (incoming.ticket, incoming.queue, incoming.index),
+        (None, 1, 5)
+    );
+}
+
+#[test]
+fn the_failed_bit_of_a_reply_is_cleared_from_its_group_and_reported() {
+    let (mut fake, mut host) = host(Options::synthetic());
+    fake.push_notification(Frame {
+        group: 0x40 | 5,
+        command: 0x22,
+        sequence: 0x8000,
+        payload: vec![],
+    });
+    let mut out = [0u8; PACKET_MAX];
+    let incoming = loop {
+        if let Some(incoming) = host.poll(&mut fake, &mut out).unwrap() {
+            break incoming;
+        }
+        fake.wait_for_event();
+    };
+    assert_eq!((incoming.packet.group, incoming.packet.failed), (5, true));
+}
