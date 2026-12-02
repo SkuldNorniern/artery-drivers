@@ -31,8 +31,6 @@ pub struct Ax210 {
     count: usize,
 }
 
-/// Writes the one line that reports a bring-up step. Every step, including the ones that fail,
-/// goes through here so the console carries exactly one line per step.
 pub fn line(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], outcome: &[u8]) {
     write(
         kernel,
