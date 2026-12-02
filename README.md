@@ -82,7 +82,7 @@ firmware = []
 - `arch`: arches the driver is built and packaged for
 - `interface`: the port library the driver speaks, nicport or blockport
 - `interface_version`: the version that port reports. leave it out if the port has none
-- `match`: device ids, `pci:vendor:device` or `usb:vendor:product`
+- `match`: device ids, `pci:vendor:device`, `usb:vendor:product`, or `usb:class:subclass:protocol` for an interface class on any vendor; `usb:vendor:class:subclass:protocol` names one vendor's interface class
 - `grants`: names of the manifest entries the driver needs
 - `firmware`: serum packages it needs. empty if none
 
