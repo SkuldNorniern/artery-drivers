@@ -35,6 +35,14 @@ pub fn step(kernel: &mut Kernel, console: CapabilityHandle, name: &str, outcome:
     let _ = line.write(kernel, console);
 }
 
+pub fn intel_state(kernel: &mut Kernel, console: CapabilityHandle, outcome: &str) {
+    let mut line = Line::new();
+    line.text(b"btusbd: intel step=state outcome=")
+        .text(outcome.as_bytes())
+        .text(b"\n");
+    let _ = line.write(kernel, console);
+}
+
 pub fn intel_step(
     kernel: &mut Kernel,
     console: CapabilityHandle,

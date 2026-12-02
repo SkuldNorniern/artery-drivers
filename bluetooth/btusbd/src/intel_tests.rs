@@ -3,7 +3,8 @@ use crate::intel::{Images, Outcome, firmware_name, load};
 use crate::link::Link;
 use crate::transport::{Fault, Transport};
 use crate::vendor::{
-    INTEL_ENTER_MANUFACTURER, INTEL_READ_VERSION, INTEL_RESET, INTEL_SECURE_SEND, INTEL_WRITE_DDC,
+    IMAGE_TYPE_BOOTLOADER, IMAGE_TYPE_OPERATIONAL, INTEL_ENTER_MANUFACTURER, INTEL_READ_VERSION,
+    INTEL_RESET, INTEL_SECURE_SEND, INTEL_WRITE_DDC, Image, IntelIdentity,
 };
 use hci::command::{self, Opcode};
 use std::string::String;
@@ -250,4 +251,38 @@ fn a_legacy_version_names_the_firmware_from_hw_variant_revision_and_fw_variant()
     let identity = identify(&mut Link::new(&mut bench)).expect("identified");
     let name = firmware_name(&identity.intel.expect("intel version"));
     assert_eq!(name.as_bytes(), b"ibt-23-16-35");
+}
+
+const TLV_IMAGE_TAG: [u8; 3] = [0x1C, 0x01, 0x00];
+
+fn identity_with_image(image: u8) -> IntelIdentity {
+    let mut tlv = TLV_VERSION.to_vec();
+    tlv.extend_from_slice(&TLV_IMAGE_TAG);
+    *tlv.last_mut().expect("image tag") = image;
+    let mut bench = Bench::new()
+        .answer(command::RESET, None, &[0x00])
+        .answer(command::READ_LOCAL_VERSION, None, &LOCAL_INTEL)
+        .answer(INTEL_READ_VERSION, Some(0xFF), &tlv);
+    identify(&mut Link::new(&mut bench))
+        .expect("identified")
+        .intel
+        .expect("intel version")
+}
+
+#[test]
+fn a_tlv_version_in_the_bootloader_state_names_the_bootloader_image() {
+    let identity = identity_with_image(IMAGE_TYPE_BOOTLOADER);
+    assert_eq!(identity.image(), Some(Image::Bootloader));
+    assert_eq!(firmware_name(&identity).as_bytes(), b"ibt-0040-0041");
+}
+
+#[test]
+fn a_tlv_version_in_the_operational_state_names_the_operational_image() {
+    let identity = identity_with_image(IMAGE_TYPE_OPERATIONAL);
+    assert_eq!(identity.image(), Some(Image::Operational));
+}
+
+#[test]
+fn a_tlv_version_with_an_unknown_image_type_names_no_image() {
+    assert_eq!(identity_with_image(0x05).image(), None);
 }

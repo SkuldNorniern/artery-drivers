@@ -21,7 +21,7 @@ use btusbd::intel::{self, Images, Outcome};
 use btusbd::link::Link;
 use btusbd::session;
 use btusbd::transport::{Fault, Transport};
-use btusbd::vendor::{IntelIdentity, Vendor};
+use btusbd::vendor::{Image, IntelIdentity, Vendor};
 use controlport::channel::send_service;
 use firmwareport::client;
 use firmwareport::message::Request;
@@ -120,6 +120,17 @@ fn intel_bring_up(
     link: &mut Link<Usb>,
     version: &IntelIdentity,
 ) -> bool {
+    match version.image() {
+        Some(Image::Operational) => {
+            session::intel_state(kernel, console, "operational");
+            return true;
+        }
+        Some(Image::Bootloader) => session::intel_state(kernel, console, "bootloader"),
+        None => {
+            session::intel_state(kernel, console, "unknown_image");
+            return false;
+        }
+    }
     let name = intel::firmware_name(version);
     let started = millis();
     let fetched = firmware_session(kernel)

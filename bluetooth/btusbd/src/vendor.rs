@@ -13,6 +13,12 @@ pub const INTEL_BOOTUP_SUBEVENT: u8 = 0x02;
 pub const INTEL_TLV_REQUEST: u8 = 0xFF;
 pub const TLV_CNVI_TOP: u8 = 0x10;
 pub const TLV_CNVR_TOP: u8 = 0x11;
+pub const TLV_IMAGE_TYPE: u8 = 0x1C;
+pub const IMAGE_TYPE_MASK: u8 = 0x07;
+pub const IMAGE_TYPE_BOOTLOADER: u8 = 0x01;
+pub const IMAGE_TYPE_OPERATIONAL: u8 = 0x03;
+pub const LEGACY_VARIANT_BOOTLOADER: u8 = 0x06;
+pub const LEGACY_VARIANT_OPERATIONAL: u8 = 0x23;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Vendor {
@@ -77,34 +83,62 @@ impl IntelVersion {
 pub struct TlvVersion {
     pub cnvi_top: u32,
     pub cnvr_top: u32,
+    pub image_type: Option<u8>,
 }
 
 impl TlvVersion {
     pub fn parse(fields: &[u8]) -> Option<Self> {
         let mut cnvi_top = None;
         let mut cnvr_top = None;
+        let mut image_type = None;
         let mut rest = fields;
         while let [kind, len, tail @ ..] = rest {
             let value = tail.get(..usize::from(*len))?;
-            if let [a, b, c, d] = *value {
-                let word = Some(u32::from_le_bytes([a, b, c, d]));
-                match *kind {
-                    TLV_CNVI_TOP => cnvi_top = word,
-                    TLV_CNVR_TOP => cnvr_top = word,
-                    _ => {}
+            match (*kind, value) {
+                (TLV_CNVI_TOP, [a, b, c, d]) => {
+                    cnvi_top = Some(u32::from_le_bytes([*a, *b, *c, *d]))
                 }
+                (TLV_CNVR_TOP, [a, b, c, d]) => {
+                    cnvr_top = Some(u32::from_le_bytes([*a, *b, *c, *d]))
+                }
+                (TLV_IMAGE_TYPE, [first, ..]) => image_type = Some(first & IMAGE_TYPE_MASK),
+                _ => {}
             }
             rest = tail.get(usize::from(*len)..)?;
         }
         Some(Self {
             cnvi_top: cnvi_top?,
             cnvr_top: cnvr_top?,
+            image_type,
         })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Image {
+    Bootloader,
+    Operational,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntelIdentity {
     Tlv(TlvVersion),
     Legacy(IntelVersion),
+}
+
+impl IntelIdentity {
+    pub fn image(&self) -> Option<Image> {
+        match self {
+            Self::Tlv(tlv) => match tlv.image_type? {
+                IMAGE_TYPE_BOOTLOADER => Some(Image::Bootloader),
+                IMAGE_TYPE_OPERATIONAL => Some(Image::Operational),
+                _ => None,
+            },
+            Self::Legacy(version) => match version.fw_variant {
+                LEGACY_VARIANT_BOOTLOADER => Some(Image::Bootloader),
+                LEGACY_VARIANT_OPERATIONAL => Some(Image::Operational),
+                _ => None,
+            },
+        }
+    }
 }
