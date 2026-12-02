@@ -41,9 +41,17 @@ pub fn firmware_name(chip: u8, subversion: u16) -> ([u8; CHIP_NAME_BYTES], [u8; 
 
 pub fn setup<T: Transport>(
     link: &mut Link<T>,
-    image: &[u8],
+    patch: Result<&[u8], &str>,
     log: &mut dyn FnMut(&str, &str),
 ) -> bool {
+    let image = match patch {
+        Ok(image) => image,
+        Err(reason) => {
+            log("patch", reason);
+            log("firmware", "rom only");
+            return true;
+        }
+    };
     let mut reply = [0u8; 16];
     if let Err(error) = link.command(DOWNLOAD_MINIDRIVER, &[], &mut reply) {
         log("minidriver", error.reason());

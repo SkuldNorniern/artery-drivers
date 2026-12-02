@@ -107,18 +107,11 @@ fn hold(kernel: &mut Kernel, control: &CapabilityHandle) {
     }
 }
 
-fn firmware_session(kernel: &mut Kernel, console: CapabilityHandle) -> Option<CapabilityHandle> {
-    let Some(connector) =
-        capability_service_connector(1).and_then(|capability| granted(kernel, capability))
-    else {
-        session::step(kernel, console, "request", "no firmware connector");
-        return None;
-    };
-    let session = client::open_session(kernel, &connector);
-    if session.is_none() {
-        session::step(kernel, console, "request", "firmware service unavailable");
-    }
-    session
+fn firmware_session(kernel: &mut Kernel) -> Result<CapabilityHandle, &'static str> {
+    let connector = capability_service_connector(1)
+        .and_then(|capability| granted(kernel, capability))
+        .ok_or("no firmware connector")?;
+    client::open_session(kernel, &connector).ok_or("firmware service unavailable")
 }
 
 fn intel_bring_up(
@@ -129,25 +122,20 @@ fn intel_bring_up(
 ) -> bool {
     let name = intel::firmware_name(version);
     let started = millis();
-    let Some(firmware) = firmware_session(kernel, console) else {
-        session::intel_step(
-            kernel,
-            console,
-            "fetch",
-            Outcome::Error.as_str(),
-            elapsed(started),
-        );
-        return false;
-    };
-    let fetched = fetch_intel_images(kernel, &firmware, name.as_bytes());
+    let fetched = firmware_session(kernel)
+        .and_then(|firmware| fetch_intel_images(kernel, &firmware, name.as_bytes()));
     let outcome = if fetched.is_ok() {
         Outcome::Ok
     } else {
         Outcome::Error
     };
     session::intel_step(kernel, console, "fetch", outcome.as_str(), elapsed(started));
-    let Ok(images) = fetched else {
-        return false;
+    let images = match fetched {
+        Ok(images) => images,
+        Err(reason) => {
+            session::step(kernel, console, "fetch", reason);
+            return false;
+        }
     };
     intel::load(link, images, &mut |step, outcome, ms| {
         session::intel_step(kernel, console, step, outcome.as_str(), ms);
@@ -202,18 +190,12 @@ fn broadcom_bring_up(
         role: b"patch",
         version: &version,
     };
-    let Some(firmware) = firmware_session(kernel, console) else {
-        return false;
-    };
-    let image = match client::fetch(kernel, &firmware, &request) {
-        Ok(image) => image,
-        Err(reason) => {
-            session::step(kernel, console, "request", reason);
-            return false;
-        }
-    };
-    session::step(kernel, console, "request", "ok");
-    broadcom::setup(link, image, &mut |name, outcome| {
+    let patch =
+        firmware_session(kernel).and_then(|firmware| client::fetch(kernel, &firmware, &request));
+    if patch.is_ok() {
+        session::step(kernel, console, "request", "ok");
+    }
+    broadcom::setup(link, patch, &mut |name, outcome| {
         session::step(kernel, console, name, outcome);
     })
 }

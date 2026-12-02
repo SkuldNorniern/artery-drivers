@@ -78,9 +78,16 @@ impl Transport for Scripted {
 }
 
 fn run(controller: &mut Scripted, image: &[u8]) -> (bool, Vec<(String, String)>) {
+    run_patch(controller, Ok(image))
+}
+
+fn run_patch(
+    controller: &mut Scripted,
+    patch: Result<&[u8], &str>,
+) -> (bool, Vec<(String, String)>) {
     let mut logs = Vec::new();
     let mut link = Link::new(controller);
-    let ok = broadcom::setup(&mut link, image, &mut |step, outcome| {
+    let ok = broadcom::setup(&mut link, patch, &mut |step, outcome| {
         logs.push((String::from(step), String::from(outcome)));
     });
     (ok, logs)
@@ -182,4 +189,16 @@ fn a_refused_reset_leaves_the_controller_not_ready() {
     let (ok, logs) = run(&mut controller, &IMAGE);
     assert!(!ok);
     assert_eq!(logs.last(), Some(&log("reset", "refused")));
+}
+
+#[test]
+fn a_missing_patch_keeps_the_rom_firmware_and_sends_no_command() {
+    let mut controller = Scripted::new(None);
+    let (ok, logs) = run_patch(&mut controller, Err("not installed"));
+    assert!(ok);
+    assert!(controller.opcodes().is_empty());
+    assert_eq!(
+        logs,
+        [log("patch", "not installed"), log("firmware", "rom only")]
+    );
 }
