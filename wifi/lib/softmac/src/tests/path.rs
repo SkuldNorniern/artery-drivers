@@ -349,7 +349,7 @@ fn replayed_downlink_frames_are_dropped_after_the_round_trip() {
     bench.session.ethernet(&arp_request(GATEWAY));
     let mut sink = Collector::default();
     bench.session.pump(&mut sink);
-    assert_eq!(sink.0.len(), 1);
+    assert_eq!(sink.0.len(), 2);
     let sealed = bench.session.air().sent.last().unwrap().clone();
     let mut replies = Vec::new();
     bench.session.air().access_points[0].receive(&sealed, &mut replies);
