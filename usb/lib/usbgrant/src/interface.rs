@@ -1,4 +1,4 @@
-use crate::bus::{Control, Fault, Pipe, Pipes};
+use crate::bus::{Control, Fault, OpenError, Pipe, Pipes, registered};
 use crate::region::Region;
 use artery_abi::errno as abi_errno;
 use artery_abi::usb::{TRANSFER_BULK, TRANSFER_BYTES_MAX, TRANSFER_CONTROL, endpoint_argument};
@@ -41,7 +41,7 @@ fn register(
     subject: CapabilityHandle,
     key: u64,
     source: u32,
-) -> bool {
+) -> i32 {
     let registration = WaitRegistration {
         wait,
         subject,
@@ -49,34 +49,34 @@ fn register(
         trigger: WAIT_TRIGGER_LEVEL,
         source,
     };
-    kernel.wait_register(&registration).errno == 0
+    kernel.wait_register(&registration).errno
 }
 
 impl Interface {
-    pub fn open(mut kernel: Kernel, handle: CapabilityHandle, region_bytes: usize) -> Option<Self> {
-        let outbound = Region::create(&mut kernel, region_bytes)?;
+    pub fn open(
+        mut kernel: Kernel,
+        handle: CapabilityHandle,
+        region_bytes: usize,
+    ) -> Result<Self, OpenError> {
+        let outbound = Region::create(&mut kernel, region_bytes).map_err(OpenError::Memory)?;
         let mut blocking = CapabilityHandle::empty();
         let mut watcher = CapabilityHandle::empty();
-        if kernel.wait_create(&mut blocking).errno != 0
-            || kernel.wait_create(&mut watcher).errno != 0
-            || !register(
-                &mut kernel,
-                blocking,
-                handle,
-                USB_KEY,
-                WAIT_SOURCE_USB_TRANSFER,
-            )
-            || !register(
-                &mut kernel,
-                watcher,
-                handle,
-                USB_KEY,
-                WAIT_SOURCE_USB_TRANSFER,
-            )
-        {
-            return None;
+        for wait in [&mut blocking, &mut watcher] {
+            let created = kernel.wait_create(wait).errno;
+            if created != 0 {
+                return Err(OpenError::Wait(created));
+            }
         }
-        Some(Self {
+        for wait in [blocking, watcher] {
+            registered(register(
+                &mut kernel,
+                wait,
+                handle,
+                USB_KEY,
+                WAIT_SOURCE_USB_TRANSFER,
+            ))?;
+        }
+        Ok(Self {
             kernel,
             handle,
             blocking,
@@ -97,14 +97,14 @@ impl Interface {
     }
 
     pub fn watch(&mut self, subject: CapabilityHandle, key: u64, source: u32) -> bool {
-        register(&mut self.kernel, self.watcher, subject, key, source)
+        register(&mut self.kernel, self.watcher, subject, key, source) == 0
     }
 
     pub fn wait_events(&mut self, events: &mut [WaitEvent], timeout_ms: i64) -> bool {
         self.kernel.wait(&self.watcher, events, timeout_ms).errno == 0
     }
 
-    pub fn region(&mut self, bytes: usize) -> Option<Region> {
+    pub fn region(&mut self, bytes: usize) -> Result<Region, i32> {
         Region::create(&mut self.kernel, bytes)
     }
 
@@ -229,7 +229,7 @@ impl Interface {
             .position(Option::is_none)
             .ok_or(Fault::Stalled)?;
         let region = if pipe.transfer == TRANSFER_BULK {
-            Some(Region::create(&mut self.kernel, self.region_bytes).ok_or(Fault::Stalled)?)
+            Some(Region::create(&mut self.kernel, self.region_bytes).map_err(|_| Fault::Stalled)?)
         } else {
             None
         };

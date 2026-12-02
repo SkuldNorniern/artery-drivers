@@ -221,11 +221,16 @@ fn main() -> ! {
         });
         exit(&mut kernel, 1)
     };
-    let Some(interface) = Interface::open(machine(), interface, REGION_BYTES) else {
-        say(&mut kernel, console, |line| {
-            line.text(b"usb transfer memory refused");
-        });
-        exit(&mut kernel, 1)
+    let interface = match Interface::open(machine(), interface, REGION_BYTES) {
+        Ok(interface) => interface,
+        Err(error) => {
+            say(&mut kernel, console, |line| {
+                line.text(error.reason())
+                    .text(b" errno ")
+                    .number(error.errno() as u32);
+            });
+            exit(&mut kernel, 1)
+        }
     };
     let mut link = Link::new(Usb { interface });
     let started = millis();

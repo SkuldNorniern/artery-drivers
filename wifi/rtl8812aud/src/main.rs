@@ -98,13 +98,9 @@ fn main() -> ! {
     let interface = require(&mut kernel, CAPABILITY_USB_INTERFACE);
     let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
     let connector = require(&mut kernel, CONNECTOR);
-    let Some(usb) = Interface::open(machine(), interface, REGION_BYTES) else {
-        fail(
-            &mut kernel,
-            console,
-            b"usb",
-            b"transfer memory or wait refused",
-        );
+    let usb = match Interface::open(machine(), interface, REGION_BYTES) {
+        Ok(usb) => usb,
+        Err(error) => fail(&mut kernel, console, b"usb", error.reason()),
     };
     let mut registers = Registers::new(usb);
     let probed = probe(&mut registers);

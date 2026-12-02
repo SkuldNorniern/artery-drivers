@@ -1,3 +1,4 @@
+use artery_abi::errno as abi_errno;
 use artery_abi::memory::{MMAP_RIGHT_READ, MMAP_RIGHT_WRITE};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
@@ -10,17 +11,23 @@ pub struct Region {
 }
 
 impl Region {
-    pub fn create(kernel: &mut Kernel, bytes: usize) -> Option<Self> {
+    pub fn create(kernel: &mut Kernel, bytes: usize) -> Result<Self, i32> {
         let mut object = CapabilityHandle::empty();
-        if kernel.mem_object_create(bytes as u64, &mut object).errno != 0 {
-            return None;
+        let created = kernel.mem_object_create(bytes as u64, &mut object).errno;
+        if created != 0 {
+            return Err(created);
         }
         let mut base = 0u64;
         let rights = (MMAP_RIGHT_READ | MMAP_RIGHT_WRITE) as u32;
-        if kernel.mem_object_map(&object, rights, &mut base).errno != 0 || base == 0 {
-            return None;
+        let mapped = kernel.mem_object_map(&object, rights, &mut base).errno;
+        if mapped != 0 || base == 0 {
+            return Err(if mapped != 0 {
+                mapped
+            } else {
+                abi_errno::ENOMEM
+            });
         }
-        Some(Self {
+        Ok(Self {
             object,
             base: base as *mut u8,
             bytes,

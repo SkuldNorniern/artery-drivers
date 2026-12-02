@@ -95,8 +95,9 @@ fn main() -> ! {
         (Err(_), _) => fail(&mut machine(), console, b"firmware", b"image invalid"),
         (_, Err(_)) => fail(&mut machine(), console, b"tables", b"container invalid"),
     };
-    let Some(usb) = Interface::open(machine(), interface, RECEIVE_BYTES) else {
-        fail(&mut machine(), console, b"usb", b"memory or wait refused");
+    let usb = match Interface::open(machine(), interface, RECEIVE_BYTES) {
+        Ok(usb) => usb,
+        Err(error) => fail(&mut machine(), console, b"usb", error.reason()),
     };
     let mut device = match Device::open(usb, &images) {
         Ok(device) => device,

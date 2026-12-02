@@ -86,13 +86,9 @@ fn main() -> ! {
         Ok(image) => image,
         Err(why) => fail(&mut kernel, console, b"firmware", why),
     };
-    let Some(interface) = Interface::open(machine(), grant, BULK_BYTES) else {
-        fail(
-            &mut kernel,
-            console,
-            b"usb",
-            b"transfer memory or wait refused",
-        );
+    let interface = match Interface::open(machine(), grant, BULK_BYTES) {
+        Ok(interface) => interface,
+        Err(error) => fail(&mut kernel, console, b"usb", error.reason()),
     };
     let (wmi, version, endpoints) = match bringup::start(Usb::new(interface), image) {
         Ok(started) => started,

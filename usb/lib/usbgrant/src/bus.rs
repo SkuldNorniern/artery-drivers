@@ -1,3 +1,4 @@
+use artery_abi::errno as abi_errno;
 use artery_abi::usb::{TRANSFER_BULK, TRANSFER_INTERRUPT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5,6 +6,37 @@ pub enum Fault {
     Stalled,
     Timeout,
     Disconnected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenError {
+    Memory(i32),
+    Wait(i32),
+    NotBound(i32),
+}
+
+impl OpenError {
+    pub const fn errno(self) -> i32 {
+        match self {
+            Self::Memory(errno) | Self::Wait(errno) | Self::NotBound(errno) => errno,
+        }
+    }
+
+    pub const fn reason(self) -> &'static [u8] {
+        match self {
+            Self::Memory(_) => b"usb transfer memory refused",
+            Self::Wait(_) => b"usb wait object refused",
+            Self::NotBound(_) => b"usb interface not bound to a device",
+        }
+    }
+}
+
+pub fn registered(errno: i32) -> Result<(), OpenError> {
+    match errno {
+        0 => Ok(()),
+        abi_errno::EBADF => Err(OpenError::NotBound(errno)),
+        _ => Err(OpenError::Wait(errno)),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

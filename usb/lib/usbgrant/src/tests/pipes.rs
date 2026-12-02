@@ -68,3 +68,23 @@ fn receive_times_out_when_nothing_arrives() {
     );
     assert_eq!(bus.polls, 5);
 }
+
+#[test]
+fn a_registration_refused_with_bad_handle_is_reported_as_not_bound_with_its_errno() {
+    use crate::bus::{OpenError, registered};
+    use artery_abi::errno as abi_errno;
+    assert_eq!(registered(0), Ok(()));
+    assert_eq!(
+        registered(abi_errno::EBADF),
+        Err(OpenError::NotBound(abi_errno::EBADF))
+    );
+    assert_eq!(
+        registered(abi_errno::ENOMEM),
+        Err(OpenError::Wait(abi_errno::ENOMEM))
+    );
+    assert_eq!(OpenError::NotBound(9).errno(), 9);
+    assert_ne!(
+        OpenError::NotBound(9).reason(),
+        OpenError::Memory(12).reason()
+    );
+}

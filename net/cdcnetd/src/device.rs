@@ -7,6 +7,7 @@ use cdcnetd::engine::{Buffer, Engine, Lane, Memory, NOTIFY_BYTES, Outcome, Reque
 use nicport::driver::Nic as NicDriver;
 use nicport::message::{Frame, SlotRef};
 use nicport::pool::Layout;
+use usbgrant::bus::OpenError;
 use usbgrant::bus::{Fault, Pipe};
 use usbgrant::interface::Interface;
 use usbgrant::region::Region;
@@ -57,12 +58,11 @@ const fn lane_index(lane: Lane) -> usize {
 
 impl Nic {
     fn attach(kernel: &mut Kernel, handle: &CapabilityHandle) -> Result<Self, &'static [u8]> {
-        let Some(mut interface) = Interface::open(machine(), *handle, CONTROL_REGION_BYTES) else {
-            return Err(b"memory for usb transfers was refused");
-        };
+        let mut interface =
+            Interface::open(machine(), *handle, CONTROL_REGION_BYTES).map_err(OpenError::reason)?;
         let attached = attach(&mut interface)
             .map_err(|_| &b"the device is not a usable network function"[..])?;
-        let (Some(pool), Some(scratch)) = (
+        let (Ok(pool), Ok(scratch)) = (
             Region::create(kernel, LAYOUT.bytes() as usize),
             Region::create(kernel, SCRATCH_BYTES),
         ) else {
