@@ -1,4 +1,3 @@
-// Card enable and disable sequences from rtw88 rtw8812a_table.c, Copyright(c) 2024 Realtek Corporation, upstream dual-licensed, elected BSD-3-Clause (see LICENSE-BSD-3).
 use rtlusb::bus::Registers;
 use usbgrant::bus::{Control, Fault};
 
