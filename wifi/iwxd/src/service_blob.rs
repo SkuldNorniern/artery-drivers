@@ -76,9 +76,6 @@ fn reply(kernel: &mut Kernel, session: &CapabilityHandle) -> Result<Reply, &'sta
     receive_reply(kernel, session).ok_or(b"no reply")
 }
 
-/// Describes the blob, creates a memory object of its size charged to this driver, has the
-/// service fill it, and maps the object read-only. The service's own memory does not grow with
-/// the blob.
 pub fn fetch(
     kernel: &mut Kernel,
     session: &CapabilityHandle,
