@@ -58,9 +58,6 @@ const SERVICE_ACTION_IN_16: u8 = 0x9E;
 const READ_CAPACITY_16: u8 = 0x10;
 const INQUIRY: u8 = 0x12;
 
-/// The first command after a reset answers UNIT ATTENTION, so the disk is asked if it is ready
-/// until it says so.
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Direction {
     None,
@@ -138,8 +135,6 @@ impl Adapter {
         self.command(CMD_SETUP_RINGS, &words);
     }
 
-    /// Runs one command to completion. The adapter takes one command at a time here, so the
-    /// request ring never holds more than one descriptor and the completion is the next entry.
     fn scsi(
         &mut self,
         kernel: &mut Kernel,
