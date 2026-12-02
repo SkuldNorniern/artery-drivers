@@ -1,6 +1,3 @@
-//! Converts a raw firmware array into the firmware container: a four-byte tag and version, a
-//! big-endian count or length, then big-endian body words.
-
 use crate::Kind;
 use std::fmt;
 

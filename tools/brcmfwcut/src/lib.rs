@@ -1,7 +1,3 @@
-//! Cuts the Broadcom bcm4331 firmware arrays out of a broadcom-wl object and writes them as
-//! `<chip>-<role>@<version>` packages. A part is written only when its blake3 digest matches the
-//! known value in `PARTS`.
-
 pub mod elf;
 pub mod format;
 

@@ -1,7 +1,3 @@
-//! Reads one named object out of an ELF64 little-endian relocatable file (`.o` or `.ko`).
-//! The symbol must be a defined STT_OBJECT in a PROGBITS section, and its bytes must lie inside
-//! that section.
-
 use std::fmt;
 
 const CLASS64: u8 = 2;
@@ -216,7 +212,6 @@ pub(crate) fn synthetic_object(rodata: &[u8], symbols: &[(&str, u16, u64, u64)])
         out.push(0);
     }
     let shoff = out.len();
-    // (type, offset, size, link, entsize)
     let headers: [(u32, usize, usize, u32, usize); 4] = [
         (0, 0, 0, 0, 0),
         (SHT_PROGBITS, rodata_at, rodata.len(), 0, 0),
