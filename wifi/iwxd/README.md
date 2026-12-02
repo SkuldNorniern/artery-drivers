@@ -1,7 +1,9 @@
 # iwxd
 
 Ring-3 driver for the Intel AX210 (PCI 8086:2725, firmware family `ty-a0-gf-a0`). It owns the
-PCIe side of the card: bring-up, firmware load, receive ring and host command queue.
+PCIe side of the card (bring-up, firmware load, receive ring, host command queue) and the station
+path on top of it: scan, join, keys, one transmit queue, `wifiport` towards `wland` and `nicport`
+towards `netd`.
 
 Nothing here has run on an AX210. QEMU has no model of the card. Every claim below is either
 host-tested against a fake device written from the same understanding as the driver, or not
@@ -12,10 +14,11 @@ tested at all. A fake that shares the author's assumptions cannot find a wrong a
 ```
 src/firmware/   ucode TLV container and PNVM parsers, no allocation
 src/pcie/       register trait, DMA arena, context info, bring-up, receive ring, command queue
+src/station/    command ids and layouts, encoders, reply parsers, transmit queue, the radio
 src/fake/       fake device model, tests only
 src/hardware.rs the register and DMA traits over the PCI grant, BAR0, interrupt and pool
 src/service_blob.rs  read-only firmware blobs from firmwared
-src/main.rs     claim, fetch firmware, bring up, report, stop on request
+src/main.rs     claim, fetch firmware, bring up, start the station path, serve, stop on request
 ```
 
 `hardware.rs` and `service_blob.rs` only build for the target. Host tests cannot reach them.
@@ -38,9 +41,18 @@ src/main.rs     claim, fetch firmware, bring up, report, stop on request
 | error interrupt reported as a fault, stop resets the function and masks interrupts | host-tested. Hardware-unproven |
 | claim, BAR0 map, config access, interrupt wait, pool allocation, firmware fetch | compiles for the host only. Never run |
 
-Not written: the NVM and PHY init commands, MAC and PHY context, scan, station and key
-commands, TX data queues, `wifiport` towards `wland`, `nicport` towards `netd`. `main` brings the
-firmware up, reports it and waits for a stop request.
+| piece | state |
+| --- | --- |
+| command ids, versions, offsets and flags of every station command | named constants in `station/layout.rs`, one place. Read from the OpenBSD `iwx(4)` structure layouts. Hardware-unproven |
+| encoders for the init, NVM, country, PHY context, MAC context, binding, station, key, session protection, queue, scan and transmit commands | host-tested against byte vectors built from the layouts. Hardware-unproven |
+| parsers for the NVM, country, queue, scan complete, missed beacons and receive descriptor, with padding and decrypted frames | host-tested. Hardware-unproven |
+| transmit queue 1: 64 descriptors, byte count table, first block of 20 bytes, header block, payload block | host-tested against the fake. Hardware-unproven |
+| scan through the firmware, join in the order phy, mac, binding, station, queue, association, keys | host-tested against the fake. Hardware-unproven |
+| `wifiport` and `nicport` served through `softmac` with the firmware cipher | host-tested in `softmac`. Never run with this driver |
+
+Each stage prints `iwxd: step=<name> outcome=<ok|reason>` so a hardware log shows how far it got.
+`docs/wifi.md` in Artery lists what is unproven and which line shows it. Not written: rate scaling
+(every frame goes at 6 Mbps), power save, directed probes before a bind, 40 MHz and wider.
 
 ## gaps found while writing it
 
@@ -105,12 +117,14 @@ packages `ty-a0-gf-a0-ucode` and `ty-a0-gf-a0-pnvm`, version `77`, installed thr
 11. PNVM: `step=pnvm-loaded outcome=timeout` after two seconds. Check that the SKU in the alive
     notification matches a section in the image, then the doorbell and the completion
     notification.
-12. First command: send `ECHO_CMD` through `Host` and compare the reply. This proves the command
-    ring, the doorbell register and sequence matching on real silicon.
+12. First command: `init` is the first command the driver sends, `INIT_EXTENDED_CFG` in the system
+    group. It proves the command ring, the doorbell register, sequence matching and the wide
+    header on silicon. Old-style opcodes go out in the wide header with group 1, because firmware
+    from API 50 on rejects them in group 0; an echo in group 0 is expected to be refused.
 13. Recovery: kill `iwxd`, confirm the function is reset before its DMA memory is released, then
     start it again.
 
-Only after step 12 is there a base for the NVM and PHY init commands.
+The station steps after `ready` are listed in `docs/wifi.md` of Artery.
 
 ## references
 
