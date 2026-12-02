@@ -95,6 +95,7 @@ fn joined() -> (Session, Slots, Upcalls) {
         Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         key(KeyKind::Pairwise, 0),
         key(KeyKind::Group, 1),
@@ -143,6 +144,7 @@ fn a_radio_without_a_free_key_slot_refuses_the_key_and_no_carrier_follows() {
     let bind = Message::Bind(Bind {
         bssid: BSSID,
         aid: 1,
+        open: false,
     });
     for message in [bind, key(KeyKind::Pairwise, 0), Message::Authorize(true)] {
         session.command(&mut air, &mut sink, &message, 0);

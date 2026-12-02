@@ -109,6 +109,7 @@ fn connected(session: &mut Rig<Script>, sink: &mut Capture) {
         &Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         0,
     );
@@ -259,6 +260,7 @@ fn keys_are_refused_until_a_bind_and_a_group_slot_beyond_key_id_three_is_refused
         &Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         0,
     );
@@ -285,6 +287,7 @@ fn carrier_follows_authorization_and_drops_with_the_keys_or_the_binding() {
         &Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         0,
     );
@@ -313,6 +316,7 @@ fn eapol_leaves_in_the_clear_until_a_pairwise_key_exists_and_protected_after() {
         &Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         0,
     );
@@ -338,6 +342,7 @@ fn unprotected_eapol_goes_up_as_its_payload_even_before_bind_and_other_unprotect
         &Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         0,
     );
@@ -352,6 +357,7 @@ fn unprotected_eapol_goes_up_as_its_payload_even_before_bind_and_other_unprotect
         &Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         0,
     );
@@ -424,6 +430,7 @@ fn protected_eapol_reaches_the_stack_even_before_authorization() {
         &Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         0,
     );
@@ -568,6 +575,7 @@ fn a_frame_the_radio_refuses_to_send_is_reported_to_the_stack_for_every_kind() {
         &Message::Bind(Bind {
             bssid: BSSID,
             aid: 1,
+            open: false,
         }),
         0,
     );
@@ -580,4 +588,50 @@ fn a_frame_the_radio_refuses_to_send_is_reported_to_the_stack_for_every_kind() {
         ]
     );
     assert!(session.air().sent.is_empty());
+}
+
+fn open_link(session: &mut Rig<Script>, sink: &mut Capture) {
+    session.command(
+        sink,
+        &Message::Bind(Bind {
+            bssid: BSSID,
+            aid: 1,
+            open: true,
+        }),
+        0,
+    );
+    session.command(sink, &Message::Authorize(true), 0);
+}
+
+#[test]
+fn an_open_link_gets_carrier_with_no_key_and_carries_data_unprotected() {
+    let mut session = session();
+    let mut sink = Capture::default();
+    open_link(&mut session, &mut sink);
+    assert_eq!(sink.0, [Event::Carrier(true)]);
+    sink.0.clear();
+    let body = ethernet(STATION, BSSID, 0x0800, b"payload");
+    session
+        .air()
+        .inbound
+        .push_back((from_access_point(&body), false));
+    session.pump(&mut sink);
+    assert_eq!(sink.0, [Event::Ethernet(body)]);
+    session.ethernet(&ethernet(BSSID, STATION, 0x0800, b"up"));
+    let sent = session.air().sent.last().cloned().unwrap();
+    assert_eq!(sent[1] & 0x40, 0);
+}
+
+#[test]
+fn a_protected_link_still_refuses_unprotected_data_and_carrier_without_keys() {
+    let mut session = session();
+    let mut sink = Capture::default();
+    connected(&mut session, &mut sink);
+    let body = ethernet(STATION, BSSID, 0x0800, b"payload");
+    session
+        .air()
+        .inbound
+        .push_back((from_access_point(&body), false));
+    session.pump(&mut sink);
+    assert!(sink.0.is_empty());
 }

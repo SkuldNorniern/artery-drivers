@@ -167,7 +167,10 @@ impl Session {
     }
 
     fn authorize<S: Sink>(&mut self, open: bool, sink: &mut S) {
-        let open = open && self.bound.is_some() && self.keys.has_pairwise();
+        let open = open
+            && self
+                .bound
+                .is_some_and(|bind| bind.open || self.keys.has_pairwise());
         if open != self.authorized {
             self.authorized = open;
             sink.carrier(open);
@@ -283,7 +286,7 @@ impl Session {
             ethernet,
             sequence,
         ) {
-            self.emit(air, length, true);
+            self.emit(air, length, !bind.open);
         }
     }
 
@@ -404,7 +407,7 @@ impl Session {
                 received.rssi,
                 &ethernet[ETHERNET_HEADER..length],
             );
-        } else if protected && self.authorized {
+        } else if self.authorized && protected != self.bound.is_some_and(|bind| bind.open) {
             sink.ethernet(&ethernet[..length]);
         }
     }

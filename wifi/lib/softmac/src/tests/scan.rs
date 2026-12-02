@@ -48,6 +48,7 @@ fn beacon(ssid: &[u8], bssid: Address, channel: u8) -> Vec<u8> {
             rates: &RATES,
             channel,
             rsn: None,
+            hash_to_element: false,
         },
         0,
     )

@@ -69,6 +69,7 @@ fn a_protected_frame_goes_out_under_the_pairwise_slot_and_a_clear_one_without_a_
         .bind(&Bind {
             bssid: BSSID,
             aid: 3,
+            open: false,
         })
         .expect("bind");
     driver.install_key(&pairwise()).expect("key");
@@ -90,6 +91,7 @@ fn a_bound_station_is_unbound_and_its_keys_dropped_together() {
         .bind(&Bind {
             bssid: BSSID,
             aid: 3,
+            open: false,
         })
         .expect("bind");
     driver.install_key(&pairwise()).expect("key");
