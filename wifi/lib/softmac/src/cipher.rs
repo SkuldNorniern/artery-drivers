@@ -21,6 +21,13 @@ const PN_LIMIT: u64 = 1 << 48;
 pub enum Cipher {
     Software,
     Hardware,
+    Firmware,
+}
+
+impl Cipher {
+    pub const fn in_radio(self) -> bool {
+        matches!(self, Self::Hardware | Self::Firmware)
+    }
 }
 
 struct Pairwise {
@@ -71,7 +78,7 @@ impl Keys {
                         receive: Ccmp::new(key.key),
                     });
                 }
-                Cipher::Hardware => self.hardware_pn = Some(1),
+                Cipher::Hardware | Cipher::Firmware => self.hardware_pn = Some(1),
             },
             KeyKind::Group => {
                 let slot = self
@@ -99,6 +106,12 @@ impl Keys {
             return pairwise.transmit.encrypt(frame, out).ok();
         }
         let pn = self.hardware_pn.as_mut().filter(|pn| **pn < PN_LIMIT)?;
+        if self.cipher == Cipher::Firmware {
+            let target = out.get_mut(..frame.len())?;
+            target.copy_from_slice(frame);
+            target[1] |= FLAG_PROTECTED;
+            return Some(frame.len());
+        }
         let header = header_length(frame)?;
         let total = frame.len() + CCMP_HEADER;
         let target = out.get_mut(..total)?;

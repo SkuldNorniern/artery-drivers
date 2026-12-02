@@ -1,4 +1,4 @@
-use wifiport::message::{Bind, InstallKey, Refusal};
+use wifiport::message::{Bind, InstallKey, Refusal, Scan};
 
 pub trait Air {
     fn tune(&mut self, channel: u8) -> bool;
@@ -6,6 +6,10 @@ pub trait Air {
 
     fn install_key(&mut self, _key: &InstallKey) -> Result<(), Refusal> {
         Err(Refusal::NoKeySlot)
+    }
+
+    fn offload_scan(&mut self, _scan: &Scan) -> Option<Result<(), Refusal>> {
+        None
     }
 
     fn remove_keys(&mut self) {}

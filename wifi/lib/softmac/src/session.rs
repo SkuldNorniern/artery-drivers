@@ -78,6 +78,7 @@ pub struct Session {
     cipher: Cipher,
     bound: Option<Bind>,
     authorized: bool,
+    offloaded: bool,
     scan: Option<Run>,
     report: Option<ScanReport>,
     keys: Keys,
@@ -94,6 +95,7 @@ impl Session {
             cipher,
             bound: None,
             authorized: false,
+            offloaded: false,
             scan: None,
             report: None,
             keys: Keys::new(cipher),
@@ -119,11 +121,14 @@ impl Session {
         now: u64,
     ) {
         let refusal = match message {
-            Message::Scan(scan) => self.start(air, scan, now, sink),
-            Message::SetChannel(channel) => match self.scan {
-                Some(_) => Err(Refusal::Busy),
-                None => air.tune(*channel).then_some(()).ok_or(Refusal::NoChannel),
-            },
+            Message::Scan(scan) => self.request_scan(air, scan, now, sink),
+            Message::SetChannel(channel) => {
+                if self.scan.is_some() || self.offloaded {
+                    Err(Refusal::Busy)
+                } else {
+                    air.tune(*channel).then_some(()).ok_or(Refusal::NoChannel)
+                }
+            }
             Message::InstallKey(key) => match self.bound {
                 Some(_) => self.install(air, key),
                 None => Err(Refusal::NotBound),
@@ -153,14 +158,14 @@ impl Session {
     }
 
     fn install<A: Air>(&mut self, air: &mut A, key: &InstallKey) -> Result<(), Refusal> {
-        if self.cipher == Cipher::Hardware && key.kind != KeyKind::Integrity {
+        if self.cipher.in_radio() && key.kind != KeyKind::Integrity {
             air.install_key(key)?;
         }
         self.keys.install(key)
     }
 
     fn remove_keys<A: Air>(&mut self, air: &mut A) {
-        if self.cipher == Cipher::Hardware {
+        if self.cipher.in_radio() {
             air.remove_keys();
         }
         self.keys.clear();
@@ -175,6 +180,33 @@ impl Session {
             self.authorized = open;
             sink.carrier(open);
         }
+    }
+
+    fn request_scan<A: Air, S: Sink>(
+        &mut self,
+        air: &mut A,
+        scan: &Scan,
+        now: u64,
+        sink: &mut S,
+    ) -> Result<(), Refusal> {
+        if self.scan.is_some() || self.offloaded {
+            return Err(Refusal::Busy);
+        }
+        match air.offload_scan(scan) {
+            Some(started) => started.map(|()| self.offloaded = true),
+            None => self.start(air, scan, now, sink),
+        }
+    }
+
+    pub fn offloaded_scan_done<S: Sink>(&mut self, sink: &mut S, completed: bool) {
+        if !self.offloaded {
+            return;
+        }
+        self.offloaded = false;
+        if !completed {
+            sink.stack(&Message::Failed(Refusal::NoChannel));
+        }
+        sink.stack(&Message::ScanDone);
     }
 
     fn start<A: Air, S: Sink>(

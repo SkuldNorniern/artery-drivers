@@ -5,7 +5,7 @@ use crate::session::{Received, Session, Sink};
 use ieee80211::Address;
 use ieee80211::data::{Direction, ETHERNET_HEADER, from_ethernet};
 use ieee80211::header::FLAG_PROTECTED;
-use wifiport::message::{Bind, FrameKind, InstallKey, KeyKind, Message, Refusal};
+use wifiport::message::{Bind, FrameKind, InstallKey, KeyKind, Message, Refusal, Scan};
 
 const STATION: Address = [0x02, 0, 0, 0, 0, 0x02];
 const BSSID: Address = [0x02, 0, 0, 0, 0, 0x01];
@@ -13,6 +13,8 @@ const PAYLOAD: [u8; 4] = [1, 2, 3, 4];
 
 #[derive(Default)]
 struct Slots {
+    offload: Option<bool>,
+    tuned: u32,
     installed: Vec<(KeyKind, u8)>,
     refuse: bool,
     cleared: u32,
@@ -23,12 +25,18 @@ struct Slots {
 
 impl Air for Slots {
     fn tune(&mut self, _: u8) -> bool {
+        self.tuned += 1;
         true
     }
 
     fn transmit(&mut self, frame: &[u8]) -> bool {
         self.sent.push(frame.to_vec());
         true
+    }
+
+    fn offload_scan(&mut self, _: &Scan) -> Option<Result<(), Refusal>> {
+        self.offload
+            .map(|accept| accept.then_some(()).ok_or(Refusal::Busy))
     }
 
     fn install_key(&mut self, key: &InstallKey) -> Result<(), Refusal> {
@@ -58,12 +66,15 @@ struct Upcalls {
     ethernet: Vec<Vec<u8>>,
     refusals: Vec<Refusal>,
     frames: Vec<FrameKind>,
+    scan_done: u32,
 }
 
 impl Sink for Upcalls {
     fn stack(&mut self, message: &Message<'_>) {
-        if let Message::Failed(refusal) = message {
-            self.refusals.push(*refusal);
+        match message {
+            Message::Failed(refusal) => self.refusals.push(*refusal),
+            Message::ScanDone => self.scan_done += 1,
+            _ => {}
         }
     }
 
@@ -88,7 +99,11 @@ fn key(kind: KeyKind, index: u8) -> Message<'static> {
 }
 
 fn joined() -> (Session, Slots, Upcalls) {
-    let mut session = Session::new(STATION, BAND_2GHZ, Cipher::Hardware);
+    joined_with(Cipher::Hardware)
+}
+
+fn joined_with(cipher: Cipher) -> (Session, Slots, Upcalls) {
+    let mut session = Session::new(STATION, BAND_2GHZ, cipher);
     let mut air = Slots::default();
     let mut sink = Upcalls::default();
     for message in [
@@ -210,4 +225,49 @@ fn removing_keys_and_unbinding_reach_the_radio() {
     assert!(!session.carrier());
     session.command(&mut air, &mut sink, &Message::Unbind, 0);
     assert_eq!((air.cleared, air.unbound), (2, 1));
+}
+
+#[test]
+fn a_firmware_cipher_marks_a_frame_protected_and_leaves_the_ccmp_header_to_the_radio() {
+    let (mut session, mut air, _) = joined_with(Cipher::Firmware);
+    let plain = ethernet(false);
+    session.ethernet(&mut air, &plain);
+    let [sent] = &air.sent[..] else {
+        panic!("one frame expected");
+    };
+    let mut unprotected = [0u8; 128];
+    let length =
+        from_ethernet(&mut unprotected, Direction::ToAccessPoint, BSSID, &plain, 0).unwrap();
+    assert_eq!(sent.len(), length);
+    assert_eq!(sent[1] & FLAG_PROTECTED, FLAG_PROTECTED);
+    assert_eq!(&sent[24..], &unprotected[24..length]);
+    assert_eq!(
+        air.installed,
+        vec![(KeyKind::Pairwise, 0), (KeyKind::Group, 1)]
+    );
+}
+
+#[test]
+fn a_scan_the_radio_runs_itself_tunes_nothing_and_reports_done_once() {
+    let mut session = Session::new(STATION, BAND_2GHZ, Cipher::Firmware);
+    let mut air = Slots {
+        offload: Some(true),
+        ..Slots::default()
+    };
+    let mut sink = Upcalls::default();
+    let scan = Message::Scan(Scan {
+        channel: 0,
+        dwell_ms: 50,
+    });
+    session.command(&mut air, &mut sink, &scan, 0);
+    session.command(&mut air, &mut sink, &scan, 0);
+    assert_eq!(air.tuned, 0);
+    assert_eq!(sink.refusals, vec![Refusal::Busy]);
+    session.offloaded_scan_done(&mut sink, true);
+    session.offloaded_scan_done(&mut sink, true);
+    assert_eq!(sink.scan_done, 1);
+    session.command(&mut air, &mut sink, &scan, 0);
+    session.offloaded_scan_done(&mut sink, false);
+    assert_eq!(sink.scan_done, 2);
+    assert_eq!(sink.refusals, vec![Refusal::Busy, Refusal::NoChannel]);
 }
