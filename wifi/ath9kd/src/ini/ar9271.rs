@@ -1,5 +1,3 @@
-// Register values for the AR9271 family: Copyright (c) 2010-2011 Atheros Communications Inc., ISC licence.
-
 pub const MODES: [[u32; 5]; 303] = [
     [0x00001030, 0x00000230, 0x00000460, 0x000002c0, 0x00000160],
     [0x00001070, 0x00000168, 0x000002d0, 0x00000318, 0x0000018c],
