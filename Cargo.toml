@@ -20,7 +20,6 @@ controlport = { path = "../Artery/controlport" }
 firmwareport = { path = "../Artery/firmwareport", features = ["channel"] }
 ieee80211 = { path = "../Artery/ieee80211" }
 usbgrant = { path = "usb/lib/usbgrant" }
-mtusb = { path = "wifi/lib/mtusb" }
 rtlusb = { path = "wifi/lib/rtlusb" }
 softmac = { path = "wifi/lib/softmac" }
 nicport = { path = "../Artery/nicport" }
