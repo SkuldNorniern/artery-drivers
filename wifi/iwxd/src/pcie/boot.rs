@@ -164,16 +164,18 @@ fn timed<T>(
     result
 }
 
-fn step<T>(
+pub fn step<T>(
     device: &mut impl Device,
     name: &'static [u8],
     result: Result<T, Error>,
 ) -> Result<T, Error> {
-    let outcome = match &result {
-        Ok(_) => &b"ok"[..],
-        Err(error) => error.reason(),
-    };
-    device.report(name, outcome);
+    match &result {
+        Ok(_) => device.report(name, b"ok"),
+        Err(error) => match error.detail() {
+            Some(detail) => device.report_detail(name, error.reason(), detail),
+            None => device.report(name, error.reason()),
+        },
+    }
     result
 }
 

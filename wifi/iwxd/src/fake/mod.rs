@@ -2,6 +2,7 @@ mod boot;
 mod commands;
 mod memory;
 mod registers;
+mod station;
 
 use crate::pcie::Error;
 use crate::pcie::device::{Device, Outcome};
@@ -11,7 +12,7 @@ use std::collections::HashMap;
 use std::vec::Vec;
 
 pub use boot::Frame;
-pub use commands::Received;
+pub use commands::{Received, Transmitted};
 use memory::Memory;
 
 #[derive(Clone)]
@@ -37,6 +38,9 @@ pub struct Options {
     pub memory_decode_off: bool,
     pub flood: u32,
     pub flood_blank: bool,
+    pub station: bool,
+    pub nvm_info: Vec<u8>,
+    pub scan_status: u8,
 }
 
 impl Default for Options {
@@ -63,6 +67,9 @@ impl Default for Options {
             memory_decode_off: false,
             flood: 0,
             flood_blank: false,
+            station: false,
+            nvm_info: Vec::new(),
+            scan_status: 1,
         }
     }
 }
@@ -83,7 +90,9 @@ pub struct Fake {
     pub resets: u32,
     pub acknowledgements: u32,
     pub received: Vec<Received>,
+    pub transmitted: Vec<Transmitted>,
     pub reports: Vec<(&'static [u8], &'static [u8])>,
+    pub details: Vec<(&'static [u8], u32)>,
     pub pnvm: Option<Vec<u8>>,
     pub verified_sections: usize,
     pub verified_loader: bool,
@@ -104,6 +113,7 @@ pub struct Fake {
     events: Vec<(u64, Event)>,
     rx: boot::RxModel,
     tx: commands::TxModel,
+    queues: HashMap<u32, commands::DataQueue>,
     flood_left: u32,
 }
 
@@ -145,7 +155,10 @@ impl Fake {
             resets: 0,
             acknowledgements: 0,
             received: Vec::new(),
+            transmitted: Vec::new(),
+            queues: HashMap::new(),
             reports: Vec::new(),
+            details: Vec::new(),
             pnvm: None,
             verified_sections: 0,
             verified_loader: false,
@@ -176,6 +189,10 @@ impl Fake {
             }
             None => false,
         }
+    }
+
+    pub fn set_register(&mut self, offset: u32, value: u32) {
+        self.regs.insert(offset, value);
     }
 
     pub fn push_notification(&mut self, frame: Frame) {
@@ -346,5 +363,10 @@ impl Device for Fake {
 
     fn report_timed(&mut self, step: &'static [u8], outcome: Outcome, _ms: u32) {
         self.reports.push((step, outcome.bytes()));
+    }
+
+    fn report_detail(&mut self, step: &'static [u8], outcome: &'static [u8], detail: u32) {
+        self.reports.push((step, outcome));
+        self.details.push((step, detail));
     }
 }

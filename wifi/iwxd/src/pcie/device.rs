@@ -12,6 +12,7 @@ pub trait Device {
     fn acknowledge_interrupt(&mut self);
     fn report(&mut self, step: &'static [u8], outcome: &'static [u8]);
     fn report_timed(&mut self, step: &'static [u8], outcome: Outcome, ms: u32);
+    fn report_detail(&mut self, step: &'static [u8], outcome: &'static [u8], detail: u32);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

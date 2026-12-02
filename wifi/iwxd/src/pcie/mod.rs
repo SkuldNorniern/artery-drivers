@@ -43,6 +43,13 @@ pub enum Error {
     TooLarge,
     Mismatch(u16),
     Firmware(firmware::Error),
+    Rejected(u32),
+    Version(u8),
+    Shape(usize),
+    NoAddress,
+    NotTuned,
+    NotBound,
+    Busy,
 }
 
 impl Error {
@@ -70,6 +77,26 @@ impl Error {
             Self::QueueFull => b"command queue is full",
             Self::TooLarge => b"command payload is too large",
             Self::Mismatch(_) => b"response matches no command",
+            Self::Rejected(_) => b"firmware refused the command",
+            Self::Version(_) => b"command version is not supported",
+            Self::Shape(_) => b"response has an unexpected size",
+            Self::NoAddress => b"no valid hardware address",
+            Self::NotTuned => b"no channel was set before the join",
+            Self::NotBound => b"no access point is bound",
+            Self::Busy => b"a join or scan is already running",
+        }
+    }
+
+    pub const fn detail(&self) -> Option<u32> {
+        match self {
+            Self::WrongDevice(value) | Self::NotD0(value) | Self::UnknownDevice(value) => {
+                Some(*value)
+            }
+            Self::Rejected(value) => Some(*value),
+            Self::AliveRefused(value) | Self::Mismatch(value) => Some(*value as u32),
+            Self::AliveShape(value) | Self::Shape(value) => Some(*value as u32),
+            Self::Version(value) => Some(*value as u32),
+            _ => None,
         }
     }
 }

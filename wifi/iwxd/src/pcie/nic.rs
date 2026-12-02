@@ -182,3 +182,10 @@ pub fn umac_prph_write(device: &mut impl Device, address: u32, value: u32) -> Re
 pub fn umac_prph_read(device: &mut impl Device, address: u32) -> Result<u32, Error> {
     prph_read(device, address + UMAC_PRPH_OFFSET)
 }
+
+pub fn locked_read(device: &mut impl Device, offset: u32) -> Result<u32, Error> {
+    grab_access(device)?;
+    let value = device.read32(offset);
+    clear_bits(device, GP_CNTRL, GP_MAC_ACCESS_REQ);
+    Ok(value)
+}

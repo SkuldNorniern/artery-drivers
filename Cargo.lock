@@ -769,6 +769,10 @@ dependencies = [
  "artery-syscall",
  "controlport",
  "firmwareport",
+ "ieee80211",
+ "nicport",
+ "softmac",
+ "wifiport",
 ]
 
 [[package]]

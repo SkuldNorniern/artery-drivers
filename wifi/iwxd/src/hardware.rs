@@ -17,7 +17,7 @@ const BAR: u64 = 0;
 const BAR_BYTES: u32 = 0x4000;
 const CHUNKS: usize = 64;
 const SPIN_LIMIT_US: u32 = 1000;
-const INTERRUPT_KEY: u64 = 1;
+pub const INTERRUPT_KEY: u64 = 1;
 
 pub struct Ax210 {
     kernel: Kernel,
@@ -103,6 +103,21 @@ impl Ax210 {
         })
     }
 
+    pub fn watch(&mut self, subject: CapabilityHandle, key: u64, source: u32) -> bool {
+        let registration = WaitRegistration {
+            wait: self.wait,
+            subject,
+            key,
+            trigger: WAIT_TRIGGER_LEVEL,
+            source,
+        };
+        self.kernel.wait_register(&registration).errno == 0
+    }
+
+    pub fn wait_events(&mut self, events: &mut [WaitEvent], timeout_ms: i64) -> bool {
+        self.kernel.wait(&self.wait, events, timeout_ms).errno == 0
+    }
+
     fn mapping(&self, chunk: u16, offset: u32, length: usize) -> Option<*mut u8> {
         let (mapping, bytes) = self.chunks.get(usize::from(chunk))?.as_ref()?;
         let end = (offset as usize).checked_add(length)?;
@@ -130,6 +145,22 @@ impl Device for Ax210 {
                 Part::Text(outcome.bytes()),
                 Part::Text(b" ms="),
                 Part::Number(ms),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
+
+    fn report_detail(&mut self, step: &'static [u8], outcome: &'static [u8], detail: u32) {
+        write(
+            &mut self.kernel,
+            self.console,
+            &[
+                Part::Text(b"iwxd: step="),
+                Part::Text(step),
+                Part::Text(b" outcome="),
+                Part::Text(outcome),
+                Part::Text(b" detail="),
+                Part::Number(detail),
                 Part::Text(b"\n"),
             ],
         );

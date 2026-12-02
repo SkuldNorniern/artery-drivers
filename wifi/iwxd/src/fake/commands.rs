@@ -9,6 +9,7 @@ const TB_LIMIT: usize = 25;
 const WIDE_HEADER: usize = 8;
 const RESPONSE_DELAY_US: u64 = 200;
 const ECHO: u8 = 0x03;
+const TX_RESPONSE: u8 = 0x1c;
 const PNVM_GROUP: u8 = 0x0c;
 const PNVM_COMMAND: u8 = 0xfe;
 const DESCRIPTORS: usize = 64;
@@ -19,6 +20,22 @@ pub(super) struct TxModel {
     pub entries: u32,
     pub read: u32,
     pub scratch: u64,
+}
+
+#[derive(Default)]
+pub(super) struct DataQueue {
+    pub ring: u64,
+    pub byte_counts: u64,
+    pub entries: u32,
+    pub read: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transmitted {
+    pub queue: u32,
+    pub index: u32,
+    pub bytes: Vec<u8>,
+    pub byte_count: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +50,11 @@ pub struct Received {
 impl Fake {
     pub(super) fn ring_command_doorbell(&mut self, value: u32) {
         let (write, queue) = (value & 0xffff, value >> 16);
-        if queue != 0 || self.tx.entries == 0 || write >= self.tx.entries {
+        if queue != 0 {
+            self.ring_data_doorbell(queue, write);
+            return;
+        }
+        if self.tx.entries == 0 || write >= self.tx.entries {
             self.violations.push("command doorbell out of range");
             return;
         }
@@ -47,11 +68,8 @@ impl Fake {
         }
     }
 
-    fn fetch_command(&mut self, index: u32) -> Option<Received> {
-        let tfd = self.dma_read(
-            self.tx.ring + u64::from(index) * TFD_BYTES as u64,
-            TFD_BYTES,
-        )?;
+    fn fetch_blocks(&mut self, ring: u64, index: u32) -> Option<Vec<u8>> {
+        let tfd = self.dma_read(ring + u64::from(index) * TFD_BYTES as u64, TFD_BYTES)?;
         let blocks = usize::from(u16::from_le_bytes([tfd[0], tfd[1]]) & 0x1f);
         if blocks == 0 || blocks > TB_LIMIT {
             self.violations.push("descriptor block count invalid");
@@ -64,7 +82,52 @@ impl Fake {
             let address = u64::from_le_bytes(tfd[at + 2..at + 10].try_into().unwrap_or([0; 8]));
             bytes.extend(self.dma_read(address, length)?);
         }
+        Some(bytes)
+    }
+
+    fn fetch_command(&mut self, index: u32) -> Option<Received> {
+        let bytes = self.fetch_blocks(self.tx.ring, index)?;
         self.parse_command(index, &bytes)
+    }
+
+    fn ring_data_doorbell(&mut self, queue: u32, write: u32) {
+        let Some(model) = self.queues.get(&queue) else {
+            self.violations
+                .push("doorbell for a queue nobody configured");
+            return;
+        };
+        let (ring, byte_counts, entries, mut read) =
+            (model.ring, model.byte_counts, model.entries, model.read);
+        if write >= entries {
+            self.violations.push("data doorbell out of range");
+            return;
+        }
+        while read != write {
+            let index = read;
+            read = (read + 1) % entries;
+            let Some(bytes) = self.fetch_blocks(ring, index) else {
+                break;
+            };
+            let Some(count) = self.dma_read(byte_counts + u64::from(index) * 2, 2) else {
+                break;
+            };
+            self.transmitted.push(Transmitted {
+                queue,
+                index,
+                bytes,
+                byte_count: u16::from_le_bytes([count[0], count[1]]),
+            });
+            let response = Frame {
+                group: 0,
+                command: TX_RESPONSE,
+                sequence: ((queue << 8) | index) as u16,
+                payload: vec![0; 44],
+            };
+            self.schedule(RESPONSE_DELAY_US, Event::Deliver(vec![response]));
+        }
+        if let Some(model) = self.queues.get_mut(&queue) {
+            model.read = read;
+        }
     }
 
     fn parse_command(&mut self, index: u32, bytes: &[u8]) -> Option<Received> {
@@ -92,7 +155,9 @@ impl Fake {
             return;
         }
         let payload = if command.command == ECHO && command.group == 0 {
-            command.payload
+            command.payload.clone()
+        } else if self.options.station {
+            self.station_reply(&command)
         } else {
             vec![0; 4]
         };
