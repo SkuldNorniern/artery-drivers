@@ -110,3 +110,48 @@ pub fn station_address(map: &[u8], offset: usize) -> Option<[u8; 6]> {
     let valid = address != [EMPTY; 6] && address != [0; 6] && address[0] & 1 == 0;
     valid.then_some(address)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Chip;
+
+    const MAP_BYTES: usize = 512;
+    const ADDRESS_OFFSET: usize = 0xD7;
+
+    #[test]
+    fn efuse_section_past_the_logical_map_is_a_layout_error() {
+        let mut chip = Chip::new();
+        chip.efuse[..5].copy_from_slice(&[0x0F, 0xF0 | 0x0E, 1, 2, 0xFF]);
+        let mut registers = Registers::new(chip);
+        assert_eq!(
+            read_map::<_, MAP_BYTES>(&mut registers, 256),
+            Err(Error::Layout)
+        );
+    }
+
+    #[test]
+    fn efuse_without_an_end_marker_is_a_layout_error() {
+        let mut registers = Registers::new(Chip::new());
+        registers.bus.efuse = [0x1F; 256];
+        assert_eq!(
+            read_map::<_, MAP_BYTES>(&mut registers, 256),
+            Err(Error::Layout)
+        );
+    }
+
+    #[test]
+    fn a_blank_zero_or_group_address_is_not_a_station_address() {
+        let mut map = [0xFFu8; MAP_BYTES];
+        assert_eq!(station_address(&map, ADDRESS_OFFSET), None);
+        map[ADDRESS_OFFSET..ADDRESS_OFFSET + 6].fill(0);
+        assert_eq!(station_address(&map, ADDRESS_OFFSET), None);
+        map[ADDRESS_OFFSET..ADDRESS_OFFSET + 6].copy_from_slice(&[0x03, 1, 2, 3, 4, 5]);
+        assert_eq!(station_address(&map, ADDRESS_OFFSET), None);
+        map[ADDRESS_OFFSET..ADDRESS_OFFSET + 6].copy_from_slice(&[0x02, 1, 2, 3, 4, 5]);
+        assert_eq!(
+            station_address(&map, ADDRESS_OFFSET),
+            Some([0x02, 1, 2, 3, 4, 5])
+        );
+    }
+}

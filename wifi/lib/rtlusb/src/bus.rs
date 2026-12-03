@@ -78,3 +78,76 @@ impl<B: Control> Registers<B> {
         Ok(false)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{Chip, Event};
+
+    #[test]
+    fn register_read_assembles_little_endian_bytes_at_the_addressed_offset() {
+        let mut chip = Chip::new();
+        chip.registers[0x0608] = 0x34;
+        chip.registers[0x0609] = 0x12;
+        let mut registers = Registers::new(chip);
+        assert_eq!(registers.get(0x0608, 2), Ok(0x1234));
+    }
+
+    #[test]
+    fn register_write_sends_little_endian_bytes_at_the_requested_width() {
+        let mut registers = Registers::new(Chip::new());
+        registers.put(0x0610, 4, 0x0403_0201).unwrap();
+        registers.put(0x0620, 1, 0x7F).unwrap();
+        assert_eq!(
+            registers.bus.writes(),
+            [(0x0610, vec![1, 2, 3, 4]), (0x0620, vec![0x7F])]
+        );
+    }
+
+    #[test]
+    fn update_changes_only_the_bits_its_masks_select() {
+        let mut chip = Chip::new();
+        chip.registers[0x0100] = 0b1010_1010;
+        let mut registers = Registers::new(chip);
+        registers
+            .update(0x0100, 1, 0b0000_1111, 0b0101_0000)
+            .unwrap();
+        assert_eq!(registers.get(0x0100, 1), Ok(0b1111_0000));
+    }
+
+    #[test]
+    fn width_other_than_one_two_or_four_is_refused_without_a_transfer() {
+        let mut registers = Registers::new(Chip::new());
+        assert!(registers.get(0x0100, 5).is_err());
+        assert!(registers.put(0x0100, 5, 1).is_err());
+        assert!(registers.bus.events.is_empty());
+    }
+
+    #[test]
+    fn write_larger_than_the_transfer_limit_is_refused() {
+        let mut registers = Registers::new(Chip::new());
+        assert!(registers.write(0x1000, &[0; BLOCK_BYTES]).is_ok());
+        assert!(registers.write(0x1000, &[0; BLOCK_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn poll_that_never_matches_pauses_between_reads_and_times_out() {
+        let mut registers = Registers::new(Chip::new());
+        assert_eq!(registers.poll(0x0005, 1, (1, 1), 3), Ok(false));
+        let pauses = registers
+            .bus
+            .events
+            .iter()
+            .filter(|event| matches!(event, Event::Pause(_)))
+            .count();
+        assert_eq!(pauses, 3);
+    }
+
+    #[test]
+    fn failed_register_read_is_a_fault_not_a_zero() {
+        let mut chip = Chip::new();
+        chip.fail_reads = true;
+        let mut registers = Registers::new(chip);
+        assert!(registers.get(0x0100, 1).is_err());
+    }
+}

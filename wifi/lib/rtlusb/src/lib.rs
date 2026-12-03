@@ -8,4 +8,4 @@ pub mod rate;
 pub mod tables;
 
 #[cfg(test)]
-mod tests;
+mod fake;
