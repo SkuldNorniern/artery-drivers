@@ -217,3 +217,222 @@ fn put_block(tfd: &mut [u8], block: usize, length: usize, address: u64) {
     tfd[at..at + 2].copy_from_slice(&(length as u16).to_le_bytes());
     tfd[at + 2..at + TB_BYTES].copy_from_slice(&address.to_le_bytes());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{Fake, Frame, Options};
+    use crate::firmware::ucode::Ucode;
+    use crate::pcie::boot::start;
+    use crate::pcie::dma::Arena;
+    use crate::pcie::model::AX210;
+    use crate::synthetic;
+
+    const ECHO: u8 = 0x03;
+    const TIMEOUT_US: u32 = 100_000;
+
+    fn host(options: Options) -> (Fake, Host) {
+        let mut fake = Fake::new(options);
+        let mut arena = Arena::new(16 << 20);
+        let bytes = synthetic::ucode();
+        let ucode = Ucode::parse(&bytes).unwrap();
+        let running = start(&mut fake, &mut arena, &ucode).unwrap();
+        (fake, Host::new(running))
+    }
+
+    fn echo(payload: &[u8]) -> Command<'_> {
+        Command {
+            group: 0,
+            opcode: ECHO,
+            version: 2,
+            payload,
+        }
+    }
+
+    fn ignore(_: &Incoming, _: &[u8]) {}
+
+    fn next_incoming(fake: &mut Fake, host: &mut Host, out: &mut [u8; PACKET_MAX]) -> Incoming {
+        loop {
+            if let Some(incoming) = host.poll(fake, out).unwrap() {
+                return incoming;
+            }
+            fake.wait_for_event();
+        }
+    }
+
+    #[test]
+    fn echo_returns_its_payload_unchanged_and_leaves_nothing_in_flight() {
+        let (mut fake, mut host) = host(Options::synthetic());
+        let mut out = [0u8; PACKET_MAX];
+        let payload: Vec<u8> = (0..30).collect();
+        let packet = host
+            .call(&mut fake, &echo(&payload), TIMEOUT_US, &mut out, ignore)
+            .unwrap();
+        assert_eq!(&out[..packet.bytes], payload.as_slice());
+        assert_eq!(fake.received[0].payload, payload);
+        assert!(fake.violations.is_empty(), "{:?}", fake.violations);
+        assert_eq!(host.in_flight(), 0);
+    }
+
+    #[test]
+    fn payload_one_byte_past_the_maximum_is_refused_as_too_large() {
+        let (mut fake, mut host) = host(Options::synthetic());
+        let big = vec![0x42u8; host.payload_max() + 1];
+        assert_eq!(
+            host.send(&mut fake, &echo(&big)).unwrap_err(),
+            Error::TooLarge
+        );
+        let exact = vec![0x42u8; host.payload_max()];
+        assert!(host.send(&mut fake, &echo(&exact)).is_ok());
+    }
+
+    #[test]
+    fn responses_match_the_ticket_each_command_was_sent_under() {
+        let (mut fake, mut host) = host(Options::synthetic());
+        let tickets: Vec<_> = (0..5u8)
+            .map(|index| host.send(&mut fake, &echo(&[index; 3])).unwrap())
+            .collect();
+        assert_eq!(host.in_flight(), 5);
+        let mut out = [0u8; PACKET_MAX];
+        for (index, ticket) in tickets.iter().enumerate() {
+            let incoming = next_incoming(&mut fake, &mut host, &mut out);
+            assert_eq!(incoming.ticket, Some(*ticket));
+            assert_eq!(&out[..3], &[index as u8; 3]);
+        }
+        assert_eq!(host.in_flight(), 0);
+    }
+
+    #[test]
+    fn ring_wrap_keeps_every_command_and_reply() {
+        let (mut fake, mut host) = host(Options::synthetic());
+        let mut out = [0u8; PACKET_MAX];
+        for round in 0..(AX210.cmd_entries * 3 + 5) {
+            let payload = round.to_le_bytes();
+            let packet = host
+                .call(&mut fake, &echo(&payload), TIMEOUT_US, &mut out, ignore)
+                .unwrap();
+            assert_eq!(&out[..packet.bytes], &payload);
+        }
+        assert!(fake.violations.is_empty(), "{:?}", fake.violations);
+        assert_eq!(fake.received.len() as u32, AX210.cmd_entries * 3 + 5);
+    }
+
+    #[test]
+    fn full_command_queue_refuses_a_send_instead_of_overwriting() {
+        let options = Options {
+            silent_commands: true,
+            ..Options::synthetic()
+        };
+        let (mut fake, mut host) = host(options);
+        for _ in 0..AX210.cmd_entries - 1 {
+            host.send(&mut fake, &echo(&[1])).unwrap();
+        }
+        assert_eq!(
+            host.send(&mut fake, &echo(&[1])).unwrap_err(),
+            Error::QueueFull
+        );
+    }
+
+    #[test]
+    fn silent_device_times_out_and_the_slot_stays_occupied() {
+        let options = Options {
+            silent_commands: true,
+            ..Options::synthetic()
+        };
+        let (mut fake, mut host) = host(options);
+        let mut out = [0u8; PACKET_MAX];
+        let result = host.call(&mut fake, &echo(&[1]), 50_000, &mut out, ignore);
+        assert_eq!(result.unwrap_err(), Error::Timeout);
+        assert_eq!(host.in_flight(), 1);
+    }
+
+    #[test]
+    fn notification_ahead_of_the_response_reaches_the_handler() {
+        let options = Options {
+            notify_before_response: Some(Frame {
+                group: 5,
+                command: 0x22,
+                sequence: 0x8000,
+                payload: vec![9, 9],
+            }),
+            ..Options::synthetic()
+        };
+        let (mut fake, mut host) = host(options);
+        let mut out = [0u8; PACKET_MAX];
+        let mut seen = Vec::new();
+        let packet = host
+            .call(
+                &mut fake,
+                &echo(&[4]),
+                TIMEOUT_US,
+                &mut out,
+                |incoming, data| {
+                    seen.push((
+                        incoming.packet.group,
+                        incoming.packet.command,
+                        data.to_vec(),
+                    ));
+                },
+            )
+            .unwrap();
+        assert_eq!(&out[..packet.bytes], &[4]);
+        assert_eq!(seen, vec![(5, 0x22, vec![9, 9])]);
+    }
+
+    #[test]
+    fn response_for_a_sequence_never_sent_is_a_mismatch() {
+        let (mut fake, mut host) = host(Options::synthetic());
+        fake.push_notification(Frame {
+            group: 0,
+            command: ECHO,
+            sequence: 5,
+            payload: vec![],
+        });
+        let mut out = [0u8; PACKET_MAX];
+        let result = host.call(&mut fake, &echo(&[1]), TIMEOUT_US, &mut out, ignore);
+        assert_eq!(result.unwrap_err(), Error::Mismatch(5));
+    }
+
+    #[test]
+    fn command_larger_than_the_first_block_is_delivered_whole() {
+        let (mut fake, mut host) = host(Options::synthetic());
+        let mut out = [0u8; PACKET_MAX];
+        let payload: Vec<u8> = (0..1940u32).map(|at| at as u8).collect();
+        let packet = host
+            .call(&mut fake, &echo(&payload), TIMEOUT_US, &mut out, ignore)
+            .unwrap();
+        assert_eq!(&out[..packet.bytes], payload.as_slice());
+        assert_eq!(fake.received[0].payload, payload);
+        assert!(fake.violations.is_empty(), "{:?}", fake.violations);
+    }
+
+    #[test]
+    fn oversized_command_holds_the_queue_until_its_reply_arrives() {
+        let options = Options {
+            silent_commands: true,
+            ..Options::synthetic()
+        };
+        let (mut fake, mut host) = host(options);
+        let big = vec![3u8; 1000];
+        host.send(&mut fake, &echo(&big)).unwrap();
+        assert_eq!(
+            host.send(&mut fake, &echo(&big)).unwrap_err(),
+            Error::QueueFull
+        );
+        assert!(host.send(&mut fake, &echo(&[1])).is_ok());
+    }
+
+    #[test]
+    fn reply_with_no_pending_ticket_carries_no_ticket() {
+        let (mut fake, mut host) = host(Options::synthetic());
+        fake.push_notification(Frame {
+            group: 0,
+            command: 0x1c,
+            sequence: (1 << 8) | 5,
+            payload: vec![0; 8],
+        });
+        let mut out = [0u8; PACKET_MAX];
+        let incoming = next_incoming(&mut fake, &mut host, &mut out);
+        assert_eq!(incoming.ticket, None);
+    }
+}
