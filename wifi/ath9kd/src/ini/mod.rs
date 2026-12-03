@@ -102,8 +102,13 @@ pub fn load_ani<T: Transport>(wmi: &mut Wmi<T>, column: usize) -> Result<(), Err
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake::Device;
+    use crate::fake::{Device, Op};
     use crate::fixtures::connected;
+
+    const TWO_GHZ_TWENTY: ChannelMode = ChannelMode {
+        five_ghz: false,
+        ht40: false,
+    };
 
     #[test]
     fn ani_cck_detect_write_changes_only_the_weak_signal_bits() {
@@ -112,5 +117,49 @@ mod tests {
         let mut wmi = connected(&device);
         load_ani(&mut wmi, 1).expect("ani values");
         assert_eq!(wmi.read(CCK_DETECT), Ok(0xFFFF_FFC8));
+    }
+
+    #[test]
+    fn eeprom_tx_gain_type_one_selects_the_high_power_table() {
+        assert_eq!(TxGain::from_eeprom(1), TxGain::High);
+    }
+
+    #[test]
+    fn every_other_eeprom_tx_gain_type_selects_the_normal_table() {
+        for kind in [0, 2, 3, 0xFF] {
+            assert_eq!(TxGain::from_eeprom(kind), TxGain::Normal);
+        }
+    }
+
+    #[test]
+    fn tx_gain_table_rows_reach_the_chip_in_the_column_for_the_channel_mode() {
+        for gain in [TxGain::Normal, TxGain::High] {
+            let device = Device::new();
+            let mut wmi = connected(&device);
+            load(&mut wmi, TWO_GHZ_TWENTY, gain).expect("initial values");
+            for row in gain.table() {
+                assert_eq!(wmi.read(row[0]), Ok(row[TWO_GHZ_TWENTY.column()]));
+            }
+        }
+    }
+
+    #[test]
+    fn tx_gain_rows_are_written_after_the_mode_rows_and_before_the_common_rows() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        device.state().trace.clear();
+        load(&mut wmi, TWO_GHZ_TWENTY, TxGain::Normal).expect("initial values");
+        let state = device.state();
+        let position = |address: u32| {
+            state
+                .trace
+                .iter()
+                .position(|op| matches!(op, Op::Write(a, _) if *a == address))
+        };
+        let modes = position(0x1030).expect("a mode register");
+        let gain = position(0xA304).expect("a gain register");
+        let common = position(0x000C).expect("a common register");
+        assert!(modes < gain);
+        assert!(gain < common);
     }
 }
