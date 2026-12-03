@@ -2,7 +2,6 @@ mod calib;
 mod chip;
 mod driver;
 mod eeprom;
-mod frames;
 mod gain;
 mod keys;
 mod radio;

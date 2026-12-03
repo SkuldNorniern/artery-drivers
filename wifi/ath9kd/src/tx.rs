@@ -77,3 +77,49 @@ pub fn build(
     };
     htc::encode(endpoint, &body[..total], out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{management_frame, qos_data_frame};
+    use crate::htc;
+    use std::vec;
+
+    const ENDPOINTS: Endpoints = Endpoints {
+        management: 4,
+        data: 7,
+    };
+    const STATION: Station = Station { node: 1, vif: 0 };
+
+    #[test]
+    fn management_frame_is_sent_on_the_management_endpoint_after_its_header() {
+        let mut out = [0u8; 256];
+        let frame = management_frame(30);
+        let total = build(&frame, STATION, ENDPOINTS, Key::Clear, 9, &mut out).expect("build");
+        let decoded = htc::decode(&out[..total]).expect("htc");
+        assert_eq!(decoded.endpoint, 4);
+        assert_eq!(&decoded.payload[8..], &frame[..]);
+    }
+
+    #[test]
+    fn data_frame_keeps_its_802_11_header_and_body_around_two_alignment_bytes() {
+        let mut out = [0u8; 256];
+        let frame = qos_data_frame(&[3; 10], true);
+        let total = build(&frame, STATION, ENDPOINTS, Key::Aes(2), 11, &mut out).expect("build");
+        let decoded = htc::decode(&out[..total]).expect("htc");
+        assert_eq!(decoded.endpoint, 7);
+        assert_eq!(&decoded.payload[12..38], &frame[..26]);
+        assert_eq!(decoded.payload[38..40], [0, 0]);
+        assert_eq!(&decoded.payload[40..], &frame[26..]);
+    }
+
+    #[test]
+    fn frame_larger_than_max_frame_is_refused_before_building() {
+        let mut out = [0u8; 4096];
+        let frame = vec![0x80; MAX_FRAME + 1];
+        assert_eq!(
+            build(&frame, STATION, ENDPOINTS, Key::Clear, 0, &mut out),
+            Err(Error::TooLong)
+        );
+    }
+}

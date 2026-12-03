@@ -112,3 +112,87 @@ impl Default for Deframer {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::vec;
+    use std::vec::Vec;
+
+    fn stream_of(packets: &[&[u8]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for packet in packets {
+            out.extend_from_slice(&(packet.len() as u16).to_le_bytes());
+            out.extend_from_slice(&RX_TAG.to_le_bytes());
+            out.extend_from_slice(packet);
+            out.resize(out.len().next_multiple_of(4), 0);
+        }
+        out
+    }
+
+    fn collect(deframer: &mut Deframer, chunk: &[u8]) -> (Vec<Vec<u8>>, Result<(), Error>) {
+        let mut seen = Vec::new();
+        let result = deframer.push(chunk, |packet| seen.push(packet.to_vec()));
+        (seen, result)
+    }
+
+    #[test]
+    fn transmit_packet_larger_than_the_output_buffer_is_refused() {
+        let mut out = [0u8; 4];
+        assert_eq!(frame(&[0; 8], &mut out), Err(Error::TooLong));
+    }
+
+    #[test]
+    fn packets_in_one_transfer_are_separated_and_padding_is_skipped() {
+        let bytes = stream_of(&[&[1; 5], &[2; 8], &[3; 1]]);
+        let mut deframer = Deframer::new();
+        let (seen, result) = collect(&mut deframer, &bytes);
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen, [vec![1; 5], vec![2; 8], vec![3; 1]]);
+    }
+
+    #[test]
+    fn any_split_of_the_stream_yields_the_same_packets() {
+        let bytes = stream_of(&[&[7; 13], &[8; 4], &[9; 30]]);
+        for cut in 0..=bytes.len() {
+            let mut deframer = Deframer::new();
+            let (mut seen, first) = collect(&mut deframer, &bytes[..cut]);
+            let (rest, second) = collect(&mut deframer, &bytes[cut..]);
+            seen.extend(rest);
+            assert_eq!((first, second), (Ok(()), Ok(())));
+            assert_eq!(seen, [vec![7; 13], vec![8; 4], vec![9; 30]], "cut {cut}");
+        }
+    }
+
+    #[test]
+    fn wrong_tag_drops_the_transfer_and_the_next_transfer_resynchronises() {
+        let mut bytes = stream_of(&[&[1; 4]]);
+        bytes[2] ^= 0xFF;
+        bytes.extend_from_slice(&stream_of(&[&[2; 4]]));
+        let mut deframer = Deframer::new();
+        let (seen, result) = collect(&mut deframer, &bytes);
+        assert_eq!(result, Err(Error::Malformed));
+        assert!(seen.is_empty());
+        let (seen, result) = collect(&mut deframer, &stream_of(&[&[3; 4]]));
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen, [vec![3; 4]]);
+    }
+
+    #[test]
+    fn packet_larger_than_the_buffer_is_skipped_without_losing_sync() {
+        let big = vec![0xAA; 5000];
+        let bytes = stream_of(&[&big, &[4; 4]]);
+        let mut deframer = Deframer::new();
+        let (seen, result) = collect(&mut deframer, &bytes);
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen, [vec![4; 4]]);
+    }
+
+    #[test]
+    fn zero_length_packet_is_ignored() {
+        let bytes = stream_of(&[&[], &[1; 4]]);
+        let mut deframer = Deframer::new();
+        let (seen, _) = collect(&mut deframer, &bytes);
+        assert_eq!(seen, [vec![1; 4]]);
+    }
+}
