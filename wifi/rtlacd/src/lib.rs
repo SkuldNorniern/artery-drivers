@@ -7,4 +7,6 @@ pub mod rxdesc;
 pub mod txdesc;
 
 #[cfg(test)]
-mod tests;
+mod fake;
+#[cfg(test)]
+mod rig;

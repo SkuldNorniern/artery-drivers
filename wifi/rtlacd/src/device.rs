@@ -252,3 +252,276 @@ impl<B: Pipes> Air for Device<'_, B> {
         self.send(frame)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Device, Error, Images, receive};
+    use crate::fake::{Chip, Event};
+    use crate::firmware::Image;
+    use crate::rig::{container, rx_packet, standard_image, tables, write};
+    use rtlusb::tables::{Kind, Tables};
+    use softmac::air::Air;
+    use softmac::cipher::Cipher;
+    use softmac::link::{BAND_2GHZ, BAND_DUAL};
+    use softmac::session::{Session, Sink};
+    use wifiport::message::{FrameKind, MAX_BYTES, Message, Scan};
+
+    const ADDRESS: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+
+    fn chip() -> Chip {
+        let mut chip = Chip::new();
+        let mut physical = vec![0x0F, 0x40 | 0x07, 0xEE, ADDRESS[0]];
+        physical.extend([0x2F, 0x40 | 0x08]);
+        physical.extend([
+            ADDRESS[1], ADDRESS[2], ADDRESS[3], ADDRESS[4], ADDRESS[5], 0xEE, 0xFF,
+        ]);
+        chip.efuse.fill(0xFF);
+        chip.efuse[..physical.len()].copy_from_slice(&physical);
+        chip
+    }
+
+    fn open<'a>(
+        chip: &'a mut Chip,
+        image: &'a [u8],
+        table: &'a [u8],
+    ) -> Result<Device<'a, &'a mut Chip>, Error> {
+        let images = Images {
+            firmware: Image::parse(image).unwrap(),
+            tables: Tables::parse(table).unwrap(),
+        };
+        Device::open(chip, &images)
+    }
+
+    fn first(chip: &Chip, predicate: impl Fn(&Event) -> bool) -> usize {
+        chip.events.iter().position(predicate).unwrap()
+    }
+
+    fn writes_to(chip: &Chip, address: u16) -> Vec<Vec<u8>> {
+        chip.writes()
+            .into_iter()
+            .filter(|(seen, _)| *seen == address)
+            .map(|(_, bytes)| bytes)
+            .collect()
+    }
+
+    #[test]
+    fn bring_up_follows_the_readme_order_from_power_through_firmware_to_radio() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        open(&mut chip, &image, &table).unwrap();
+        let at = |address: u16| {
+            first(
+                &chip,
+                |event| matches!(event, Event::Write { address: seen, .. } if *seen == address),
+            )
+        };
+        let order = [
+            at(0x0005),
+            at(0x0080),
+            first(&chip, |event| matches!(event, Event::Bulk { .. })),
+            at(0x0081),
+            at(0x00CF),
+            at(0x0420),
+            at(0x0800),
+            at(0x0C00),
+            at(0x0C90),
+            at(0x0610),
+            at(0x0608),
+        ];
+        assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
+    }
+
+    #[test]
+    fn the_station_address_is_read_from_efuse_and_hardware_crypto_is_disabled() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        let device = open(&mut chip, &image, &table).unwrap();
+        assert_eq!(device.address, ADDRESS);
+        assert!(chip.writes().contains(&(0x0610, ADDRESS.to_vec())));
+        assert!(chip.writes().contains(&(0x0680, vec![0])));
+    }
+
+    #[test]
+    fn a_blank_efuse_or_tables_without_2ghz_stop_bring_up_before_any_write() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut blank = Chip::new();
+        assert!(matches!(
+            open(&mut blank, &image, &table),
+            Err(Error::NoAddress)
+        ));
+        let without = container(&[(Kind::Enable, vec![write(5, 1, 1)])]);
+        let mut chip = chip();
+        assert!(matches!(
+            open(&mut chip, &image, &without),
+            Err(Error::Missing(Kind::Mac))
+        ));
+        assert!(chip.events.is_empty());
+    }
+
+    #[test]
+    fn channels_5ghz_are_planned_only_when_the_tables_carry_a_5ghz_band() {
+        let image = standard_image();
+        let (dual, single) = (tables(true), tables(false));
+        let mut a = chip();
+        assert_eq!(open(&mut a, &image, &dual).unwrap().plan, BAND_DUAL);
+        let mut b = chip();
+        let mut device = open(&mut b, &image, &single).unwrap();
+        assert_eq!(device.plan, BAND_2GHZ);
+        assert!(!device.tune(36));
+    }
+
+    #[test]
+    fn the_5ghz_band_section_is_applied_once_across_consecutive_5ghz_channels() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        let mut device = open(&mut chip, &image, &table).unwrap();
+        assert!(device.tune(6));
+        assert!(device.tune(36));
+        assert!(device.tune(40));
+        assert_eq!(device.channel(), 40);
+        assert_eq!(
+            writes_to(&chip, 0x0808),
+            [vec![2, 0, 0, 0], vec![5, 0, 0, 0]]
+        );
+    }
+
+    #[test]
+    fn returning_to_2ghz_reapplies_the_2ghz_band_section() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        let mut device = open(&mut chip, &image, &table).unwrap();
+        assert!(device.tune(6));
+        assert!(device.tune(149));
+        assert!(device.tune(11));
+        assert_eq!(
+            writes_to(&chip, 0x0808),
+            [vec![2, 0, 0, 0], vec![5, 0, 0, 0], vec![2, 0, 0, 0]]
+        );
+    }
+
+    #[test]
+    fn channels_outside_the_plan_are_refused_and_keep_the_current_one() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        let mut device = open(&mut chip, &image, &table).unwrap();
+        assert!(device.tune(1));
+        for channel in [0, 14, 35, 166] {
+            assert!(!device.tune(channel));
+        }
+        assert_eq!(device.channel(), 1);
+    }
+
+    #[test]
+    fn management_frames_use_the_band_basic_rate_and_data_uses_24_mbit() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        let mut device = open(&mut chip, &image, &table).unwrap();
+        let mut management = vec![0u8; 40];
+        management[0] = 0x40;
+        let mut data = vec![0u8; 100];
+        data[0] = 0x08;
+        let rate_of = |device: &mut Device<'_, &mut Chip>| {
+            let (_, bytes) = device.queue.start().unwrap();
+            let rate = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) & 0x7F;
+            device.queue.finish();
+            rate
+        };
+        assert!(device.tune(6));
+        assert!(device.transmit(&management));
+        assert!(device.transmit(&data));
+        assert_eq!(rate_of(&mut device), 0x00);
+        assert_eq!(rate_of(&mut device), 0x08);
+        assert!(device.tune(36));
+        assert!(device.transmit(&management));
+        assert_eq!(rate_of(&mut device), 0x04);
+    }
+
+    #[test]
+    fn received_packets_are_tagged_with_the_current_channel() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        let mut device = open(&mut chip, &image, &table).unwrap();
+        assert!(device.tune(44));
+        let buffer = rx_packet(&[1; 30], &[], 0x04, 0);
+        let received: Vec<_> = receive(device.channel(), &buffer).collect();
+        assert_eq!(received[0].channel, 44);
+    }
+
+    #[test]
+    fn stop_runs_the_disable_section_last() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        let mut device = open(&mut chip, &image, &table).unwrap();
+        device.stop();
+        assert_eq!(chip.writes().pop().unwrap(), (0x0005, vec![0]));
+    }
+
+    #[derive(Default)]
+    struct Capture {
+        messages: Vec<Vec<u8>>,
+    }
+
+    impl Sink for Capture {
+        fn stack(&mut self, message: &Message<'_>) {
+            let mut bytes = [0u8; MAX_BYTES];
+            let length = message.encode(&mut bytes);
+            self.messages.push(bytes[..length].to_vec());
+        }
+
+        fn frame(&mut self, _kind: FrameKind, _channel: u8, _rssi: i8, _data: &[u8]) {}
+
+        fn ethernet(&mut self, _frame: &[u8]) {}
+
+        fn carrier(&mut self, _up: bool) {}
+    }
+
+    #[test]
+    fn a_full_scan_probes_only_where_transmitting_is_allowed_and_ends_with_scan_done() {
+        let (image, table) = (standard_image(), tables(true));
+        let mut chip = chip();
+        let mut device = open(&mut chip, &image, &table).unwrap();
+        let mut session = Session::new(device.address, device.plan, Cipher::Software);
+        let mut sink = Capture::default();
+        session.command(
+            &mut device,
+            &mut sink,
+            &Message::Scan(Scan {
+                channel: 0,
+                dwell_ms: 10,
+            }),
+            0,
+        );
+        let mut probes = Vec::new();
+        let mut now = 0;
+        while session.deadline().is_some() {
+            while let Some((_, unit)) = device.queue.start() {
+                let rate = u32::from_le_bytes(unit[16..20].try_into().unwrap()) & 0x7F;
+                probes.push((device.channel(), rate));
+                device.queue.finish();
+            }
+            now += 10;
+            session.tick(&mut device, &mut sink, now);
+        }
+        while let Some((_, unit)) = device.queue.start() {
+            let rate = u32::from_le_bytes(unit[16..20].try_into().unwrap()) & 0x7F;
+            probes.push((device.channel(), rate));
+            device.queue.finish();
+        }
+        assert!(
+            probes[..13]
+                .iter()
+                .all(|(channel, rate)| *channel <= 13 && *rate == 0)
+        );
+        assert!(
+            probes[13..]
+                .iter()
+                .all(|(channel, rate)| *channel > 35 && *rate == 4)
+        );
+        assert!(
+            !probes
+                .iter()
+                .any(|(channel, _)| (52..=144).contains(channel))
+        );
+        assert_eq!(sink.messages.last().unwrap(), &[3]);
+    }
+}

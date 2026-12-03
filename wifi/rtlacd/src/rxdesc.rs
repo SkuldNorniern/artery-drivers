@@ -78,3 +78,29 @@ impl<'a> Iterator for Packets<'a> {
         Some(packet)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::packets;
+    use crate::rig::rx_packet;
+
+    #[test]
+    fn a_receive_buffer_yields_every_aggregated_packet_in_order() {
+        let mut buffer = rx_packet(&[1; 100], &[], 0x7F, 0);
+        buffer.extend(rx_packet(&[2; 20], &[], 0x0C, 1 << 14));
+        let all: Vec<_> = packets(&buffer).collect();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].data, &[2; 20][..]);
+        assert!(all[1].crc_error);
+    }
+
+    #[test]
+    fn a_truncated_or_zero_length_packet_ends_the_walk() {
+        let buffer = rx_packet(&[1; 100], &[], 0x04, 0);
+        assert_eq!(packets(&buffer[..40]).count(), 0);
+        let mut zero = buffer.clone();
+        zero[0] = 0;
+        zero[1] = 0;
+        assert_eq!(packets(&zero).count(), 0);
+    }
+}

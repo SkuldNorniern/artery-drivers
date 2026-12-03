@@ -201,3 +201,174 @@ pub fn download<B: Pipes>(
     }
     apply(registers, tables, Kind::FirmwareStart)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::fake::{Chip, Event};
+    use crate::firmware::{CHUNK_BYTES, Error, Image, download};
+    use crate::rig::{container, image, payload, standard_image, tables, write};
+    use rtlusb::bus::Registers;
+    use rtlusb::tables::{Kind, Tables};
+    use usbgrant::descriptor::Endpoint;
+
+    const ENDPOINT: Endpoint = Endpoint {
+        address: 0x02,
+        max_packet: 512,
+    };
+
+    fn run(chip: Chip, bytes: &[u8]) -> (Registers<Chip>, Result<(), Error>) {
+        let table = tables(true);
+        let tables = Tables::parse(&table).unwrap();
+        let image = Image::parse(bytes).unwrap();
+        let mut registers = Registers::new(chip);
+        let result = download(&mut registers, &tables, &image, ENDPOINT);
+        (registers, result)
+    }
+
+    #[test]
+    fn an_image_lists_each_section_with_its_load_address_and_the_image_version() {
+        let bytes = standard_image();
+        let parsed = Image::parse(&bytes).unwrap();
+        assert_eq!(parsed.version, 0x0123);
+        let sections: Vec<_> = parsed
+            .sections()
+            .map(|s| (s.address, s.data.len()))
+            .collect();
+        assert_eq!(sections, [(0x0020_0000, 5000), (0x0030_0000, 100)]);
+    }
+
+    #[test]
+    fn a_malformed_image_is_refused_by_magic_version_count_length_and_trailing_bytes() {
+        let good = standard_image();
+        let mut magic = good.clone();
+        magic[0] = b'X';
+        assert_eq!(Image::parse(&magic), Err(Error::Magic));
+        let mut version = good.clone();
+        version[4] = 2;
+        assert_eq!(Image::parse(&version), Err(Error::Version));
+        assert_eq!(Image::parse(&good[..6]), Err(Error::Short));
+        let mut none = good.clone();
+        none[5] = 0;
+        assert_eq!(Image::parse(&none), Err(Error::Layout));
+        let mut many = good.clone();
+        many[5] = 5;
+        assert_eq!(Image::parse(&many), Err(Error::Layout));
+        assert_eq!(Image::parse(&good[..good.len() - 1]), Err(Error::Layout));
+        let mut trailing = good.clone();
+        trailing.push(0);
+        assert_eq!(Image::parse(&trailing), Err(Error::Layout));
+        assert_eq!(
+            Image::parse(&image(&[(0x0020_0002, payload(8, 0))])),
+            Err(Error::Layout)
+        );
+        assert_eq!(
+            Image::parse(&image(&[(0x0020_0000, vec![])])),
+            Err(Error::Layout)
+        );
+    }
+
+    #[test]
+    fn every_section_reaches_its_load_address_in_chunks_on_the_out_endpoint() {
+        let bytes = standard_image();
+        let (registers, result) = run(Chip::new(), &bytes);
+        result.unwrap();
+        let chip = &registers.bus;
+        let mut dmem: Vec<u8> = Vec::new();
+        for index in 0..5000usize.div_ceil(CHUNK_BYTES) {
+            dmem.extend(&chip.memory[&(0x0020_0000 + (index * CHUNK_BYTES) as u32)]);
+        }
+        assert_eq!(dmem, payload(5000, 1));
+        assert_eq!(chip.memory[&0x0030_0000], payload(100, 9));
+        assert_eq!(chip.bulks().len(), 4);
+        assert!(chip.bulks().iter().all(|(endpoint, _)| *endpoint == 0x02));
+    }
+
+    #[test]
+    fn the_prepare_table_runs_before_the_first_packet_and_the_start_table_after_the_last_copy() {
+        let bytes = standard_image();
+        let (registers, result) = run(Chip::new(), &bytes);
+        result.unwrap();
+        let events = &registers.bus.events;
+        let position =
+            |predicate: &dyn Fn(&Event) -> bool| events.iter().position(predicate).unwrap();
+        let prepare = position(&|event| {
+            matches!(
+                event,
+                Event::Write {
+                    address: 0x0080,
+                    ..
+                }
+            )
+        });
+        let first_bulk = position(&|event| matches!(event, Event::Bulk { .. }));
+        let start = position(&|event| {
+            matches!(
+                event,
+                Event::Write {
+                    address: 0x0081,
+                    ..
+                }
+            )
+        });
+        let last_copy = events
+            .iter()
+            .rposition(|event| {
+                matches!(
+                    event,
+                    Event::Write {
+                        address: 0x1208,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(prepare < first_bulk);
+        assert!(last_copy < start);
+    }
+
+    #[test]
+    fn a_checksum_flagged_by_the_chip_fails_the_download_before_start() {
+        let bytes = standard_image();
+        let mut chip = Chip::new();
+        chip.corrupt_checksum = true;
+        let (registers, result) = run(chip, &bytes);
+        assert_eq!(result, Err(Error::Checksum));
+        assert!(
+            !registers
+                .bus
+                .writes()
+                .iter()
+                .any(|(address, _)| *address == 0x0081)
+        );
+    }
+
+    #[test]
+    fn a_chunk_the_chip_never_stores_fails_before_any_copy() {
+        let bytes = standard_image();
+        let mut chip = Chip::new();
+        chip.drop_pages = true;
+        let (registers, result) = run(chip, &bytes);
+        assert_eq!(result, Err(Error::PageNotValid));
+        assert!(
+            !registers
+                .bus
+                .writes()
+                .iter()
+                .any(|(address, _)| *address == 0x1208)
+        );
+    }
+
+    #[test]
+    fn tables_without_firmware_sections_are_refused_before_any_register_write() {
+        let table = container(&[(Kind::Enable, vec![write(5, 1, 1)])]);
+        let tables = Tables::parse(&table).unwrap();
+        let bytes = standard_image();
+        let image = Image::parse(&bytes).unwrap();
+        let mut registers = Registers::new(Chip::new());
+        assert_eq!(
+            download(&mut registers, &tables, &image, ENDPOINT),
+            Err(Error::MissingSection(Kind::FirmwarePrepare))
+        );
+        assert!(registers.bus.events.is_empty());
+    }
+}

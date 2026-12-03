@@ -50,3 +50,35 @@ impl Descriptor {
         out[CHECKSUM_AT..CHECKSUM_AT + 2].copy_from_slice(&sum.to_le_bytes());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{BYTES, Descriptor, QUEUE_MANAGEMENT, checksum};
+
+    fn encoded() -> [u8; BYTES] {
+        let mut out = [0u8; BYTES];
+        Descriptor {
+            length: 0x123,
+            broadcast: true,
+            queue: QUEUE_MANAGEMENT,
+            rate: 0x6B,
+            sequence: 0xABC,
+        }
+        .encode(&mut out);
+        out
+    }
+
+    #[test]
+    fn transmit_checksum_is_the_halfword_xor_of_the_first_32_bytes_and_ignores_the_rest() {
+        let bytes = encoded();
+        let all = bytes[..32]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .fold(0u16, |sum, pair| sum ^ u16::from_le_bytes(*pair));
+        assert_eq!(all, 0);
+        let mut tail = bytes;
+        tail[40] ^= 0xFF;
+        assert_eq!(checksum(&tail), checksum(&bytes));
+    }
+}
