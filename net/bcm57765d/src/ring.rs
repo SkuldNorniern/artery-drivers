@@ -149,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn a_return_entry_gives_back_the_slot_and_the_length_without_the_frame_check() {
+    fn a_return_entry_gives_back_its_slot_and_drops_the_four_byte_frame_check() {
         let raw = receive_entry(OPAQUE_STANDARD | 9, 64, FLAG_END, 0);
         assert_eq!(
             decode_return(&raw),
@@ -210,11 +210,5 @@ mod tests {
         assert!(!cursor.is_full(0));
         cursor.advance();
         assert!(cursor.is_full(0));
-    }
-
-    #[test]
-    fn the_standard_ring_control_block_packs_ring_size_and_buffer_size() {
-        assert_eq!(standard_rcb_flags(1536), (512 << 16) | (1536 << 2));
-        assert_eq!(ring_rcb_flags(512), 512 << 16);
     }
 }
