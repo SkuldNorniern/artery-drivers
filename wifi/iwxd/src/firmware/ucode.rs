@@ -251,3 +251,111 @@ impl<'a> Ucode<'a> {
         Ok(Image { lmac, umac, paging })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synthetic::{self, container, section, tlv, word};
+
+    #[test]
+    fn capability_index_beyond_the_table_is_absent() {
+        let bytes = synthetic::ucode();
+        let ucode = Ucode::parse(&bytes).unwrap();
+        assert!(!ucode.has_capa(10_000));
+    }
+
+    #[test]
+    fn runtime_sections_are_grouped_by_the_cpu_and_paging_separators() {
+        let bytes = synthetic::ucode();
+        let ucode = Ucode::parse(&bytes).unwrap();
+        let image = ucode.image().unwrap();
+        assert_eq!(image.lmac.len(), 2);
+        assert_eq!(image.lmac[0].data.len(), 300);
+        assert_eq!(image.lmac[1].offset, 0x200);
+        assert_eq!(image.umac.len(), 1);
+        assert_eq!(image.umac[0].data.len(), 4096);
+        assert_eq!(image.paging.len(), 1);
+        assert_eq!(image.paging[0].data, &[4u8; 64]);
+    }
+
+    #[test]
+    fn image_without_separators_keeps_every_section_in_lmac() {
+        let bytes = container(&[
+            section(19, 0x100, &[1; 8]),
+            section(19, 0x200, &[2; 8]),
+            tlv(52, b"iml"),
+        ]);
+        let ucode = Ucode::parse(&bytes).unwrap();
+        let image = ucode.image().unwrap();
+        assert_eq!(image.lmac.len(), 2);
+        assert!(image.umac.is_empty() && image.paging.is_empty());
+    }
+
+    #[test]
+    fn command_version_resolves_by_command_and_group_and_misses_otherwise() {
+        let bytes = synthetic::ucode();
+        let ucode = Ucode::parse(&bytes).unwrap();
+        assert_eq!(ucode.cmd_version(0x4, 0x0), Some((3, 1)));
+        assert_eq!(ucode.cmd_version(0xfe, 0xc), Some((2, 0)));
+        assert_eq!(ucode.cmd_version(0x4, 0xc), None);
+    }
+
+    #[test]
+    fn unknown_tlv_kinds_are_skipped_not_refused() {
+        let mut bytes = synthetic::ucode();
+        bytes.extend(tlv(0x0fff_0000, b"later-api"));
+        assert!(Ucode::parse(&bytes).is_ok());
+    }
+
+    #[test]
+    fn bad_magic_word_refuses_the_container() {
+        let mut bytes = synthetic::ucode();
+        bytes[4] ^= 1;
+        assert_eq!(Ucode::parse(&bytes).unwrap_err(), Error::BadMagic);
+        let mut legacy = synthetic::ucode();
+        legacy[0] = 1;
+        assert_eq!(Ucode::parse(&legacy).unwrap_err(), Error::BadMagic);
+    }
+
+    #[test]
+    fn tlv_running_past_the_end_is_refused_as_truncated() {
+        let bytes = synthetic::ucode();
+        let cut = &bytes[..bytes.len() - 3];
+        assert_eq!(Ucode::parse(cut).unwrap_err(), Error::Truncated);
+        assert_eq!(Ucode::parse(&bytes[..40]).unwrap_err(), Error::Truncated);
+    }
+
+    #[test]
+    fn fixed_size_tlv_of_the_wrong_length_is_refused() {
+        let bytes = container(&[section(19, 0, &[0; 4]), tlv(52, b"iml"), tlv(29, &[0; 4])]);
+        assert_eq!(Ucode::parse(&bytes).unwrap_err(), Error::BadLength(29));
+    }
+
+    #[test]
+    fn cpu_count_outside_one_or_two_is_refused() {
+        let bytes = container(&[tlv(27, &word(3))]);
+        assert_eq!(Ucode::parse(&bytes).unwrap_err(), Error::BadValue(27));
+    }
+
+    #[test]
+    fn container_without_sections_or_without_loader_is_refused() {
+        let none = container(&[tlv(52, b"iml")]);
+        assert_eq!(Ucode::parse(&none).unwrap_err(), Error::NoSections);
+        let no_loader = container(&[section(19, 0, &[0; 4])]);
+        assert_eq!(Ucode::parse(&no_loader).unwrap_err(), Error::NoLoader);
+    }
+
+    #[test]
+    fn more_sections_than_the_device_table_holds_is_refused() {
+        let many: Vec<_> = (0..200).map(|_| section(19, 1, &[0; 4])).collect();
+        let bytes = container(&many);
+        assert_eq!(Ucode::parse(&bytes).unwrap_err(), Error::TooManySections);
+        let sixty_five: Vec<_> = (0..65)
+            .map(|_| section(19, 1, &[0; 4]))
+            .chain([tlv(52, b"iml")])
+            .collect();
+        let bytes = container(&sixty_five);
+        let ucode = Ucode::parse(&bytes).unwrap();
+        assert_eq!(ucode.image().unwrap_err(), Error::TooManySections);
+    }
+}

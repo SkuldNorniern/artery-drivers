@@ -13,6 +13,3 @@ pub enum Error {
     NoLoader,
     NoMatch,
 }
-
-#[cfg(test)]
-mod tests;

@@ -55,3 +55,20 @@ impl<'a> Iterator for Tlvs<'a> {
         Some(Ok(Tlv { kind, data }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synthetic::tlv;
+
+    #[test]
+    fn tlv_walker_skips_four_byte_padding_and_accepts_a_missing_final_pad() {
+        let mut bytes = tlv(1, &[1, 2, 3]);
+        bytes.extend(tlv(2, &[9, 9, 9, 9, 9]));
+        bytes.truncate(bytes.len() - 3);
+        let all: Vec<_> = Tlvs::new(&bytes).collect::<Result<_, _>>().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].data, &[1, 2, 3]);
+        assert_eq!(all[1].data, &[9, 9, 9, 9, 9]);
+    }
+}

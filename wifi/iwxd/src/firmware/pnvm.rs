@@ -96,3 +96,55 @@ impl<'a> Pnvm<'a> {
         self.chunks().iter().map(|chunk| chunk.len()).sum()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synthetic::{self, MAC_TYPE, RF_ID, SKU, TARGET};
+
+    #[test]
+    fn pnvm_chunks_keep_file_order_and_bytes_sums_them() {
+        let bytes = synthetic::pnvm();
+        let pnvm = Pnvm::parse(&bytes, TARGET).unwrap();
+        assert_eq!(pnvm.chunks().len(), 2);
+        assert_eq!(pnvm.chunks()[0], &[0xa5u8; 96][..]);
+        assert_eq!(pnvm.chunks()[1], &[0x5au8; 40][..]);
+        assert_eq!(pnvm.bytes(), 96 + 40);
+    }
+
+    #[test]
+    fn pnvm_refuses_a_target_with_another_sku_or_rf_id() {
+        let bytes = synthetic::pnvm();
+        let other_sku = Target {
+            sku: [1, 2, 3],
+            ..TARGET
+        };
+        assert_eq!(Pnvm::parse(&bytes, other_sku).unwrap_err(), Error::NoMatch);
+        let other_rf = Target {
+            rf_id: TARGET.rf_id + 1,
+            ..TARGET
+        };
+        assert_eq!(Pnvm::parse(&bytes, other_rf).unwrap_err(), Error::NoMatch);
+    }
+
+    #[test]
+    fn pnvm_keeps_searching_past_a_sku_match_with_other_hardware() {
+        let mut bytes = synthetic::pnvm_sku(SKU);
+        for entry in synthetic::pnvm_section(1, 0x999, 0x999, &[&[1; 4]]) {
+            bytes.extend(entry);
+        }
+        bytes.extend(synthetic::pnvm_sku(SKU));
+        for entry in synthetic::pnvm_section(2, MAC_TYPE, RF_ID, &[&[7; 4]]) {
+            bytes.extend(entry);
+        }
+        let pnvm = Pnvm::parse(&bytes, TARGET).unwrap();
+        assert_eq!(pnvm.version, 2);
+    }
+
+    #[test]
+    fn truncated_matching_pnvm_section_is_reported_as_truncated() {
+        let mut bytes = synthetic::pnvm();
+        bytes.truncate(bytes.len() - 5);
+        assert_eq!(Pnvm::parse(&bytes, TARGET).unwrap_err(), Error::Truncated);
+    }
+}
