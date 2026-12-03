@@ -173,3 +173,16 @@ pub fn build(eeprom: &Eeprom, frequency: u16, overlap: u16, gains: usize) -> Res
     }
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Error;
+    use crate::fixtures::parsed_eeprom;
+
+    #[test]
+    fn pdadc_table_is_refused_without_calibration_piers() {
+        let eeprom = parsed_eeprom(|_| {});
+        assert!(matches!(build(&eeprom, 2412, 0, 1), Err(Error::Eeprom)));
+    }
+}

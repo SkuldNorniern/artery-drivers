@@ -388,3 +388,107 @@ pub fn read<T: Transport>(wmi: &mut Wmi<T>) -> Result<Eeprom, Error> {
     }
     Eeprom::parse(&words)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+    use crate::fixtures::{EEPROM_VERSION, connected, eeprom_image, parsed_eeprom, words};
+
+    fn install(device: &Device, bytes: &[u8; BYTES], magic: u16, swap: bool) {
+        let mut state = device.state();
+        state.registers.insert(WINDOW, u32::from(magic));
+        for (index, word) in words(bytes).into_iter().enumerate() {
+            let word = if swap { word.swap_bytes() } else { word };
+            state
+                .registers
+                .insert(WINDOW + 4 * (START_WORD + index as u32), u32::from(word));
+        }
+    }
+
+    #[test]
+    fn parsed_image_exposes_the_revision_tx_mask_and_gain_kind_it_was_built_with() {
+        let eeprom = parsed_eeprom(|bytes| {
+            bytes[19] = 1;
+            bytes[31] = 1;
+        });
+        assert_eq!(eeprom.revision(), 0x0A);
+        assert_eq!(eeprom.tx_mask(), 1);
+        assert_eq!(eeprom.tx_gain_kind(), 1);
+    }
+
+    #[test]
+    fn checksum_that_does_not_fold_to_all_ones_is_refused() {
+        let mut bytes = eeprom_image(|_| {});
+        bytes[100] ^= 1;
+        assert_eq!(Eeprom::parse(&words(&bytes)), Err(Error::Eeprom));
+    }
+
+    #[test]
+    fn major_version_other_than_the_supported_one_is_refused() {
+        let bytes = eeprom_image(|bytes| bytes[4..6].copy_from_slice(&0xD00Au16.to_le_bytes()));
+        assert_eq!(Eeprom::parse(&words(&bytes)), Err(Error::Eeprom));
+    }
+
+    #[test]
+    fn minor_version_below_the_backward_compatible_one_is_refused() {
+        let bytes = eeprom_image(|bytes| bytes[4..6].copy_from_slice(&0xE000u16.to_le_bytes()));
+        assert_eq!(Eeprom::parse(&words(&bytes)), Err(Error::Eeprom));
+    }
+
+    #[test]
+    fn word_list_shorter_than_the_header_is_refused_without_panicking() {
+        assert_eq!(Eeprom::parse(&[0; 10]), Err(Error::Malformed));
+    }
+
+    #[test]
+    fn big_endian_flag_makes_multibyte_fields_read_big_endian() {
+        let bytes = eeprom_image(|bytes| {
+            bytes[7] = 1;
+            bytes[0..2].copy_from_slice(&(BYTES as u16).to_be_bytes());
+            bytes[4..6].copy_from_slice(&EEPROM_VERSION.to_be_bytes());
+            bytes[8..10].copy_from_slice(&0x1234u16.to_be_bytes());
+            bytes[52..56].copy_from_slice(&0x0102_0304u32.to_be_bytes());
+        });
+        let eeprom = Eeprom::parse(&words(&bytes)).expect("valid image");
+        assert_eq!(eeprom.revision(), 0x0A);
+        assert_eq!(eeprom.regulatory_domain(), 0x1234);
+        assert_eq!(eeprom.modal.chain_control, 0x0102_0304);
+    }
+
+    #[test]
+    fn eeprom_read_goes_through_the_register_window_and_returns_the_stored_image() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let bytes = eeprom_image(|bytes| bytes[31] = 1);
+        install(&device, &bytes, MAGIC, false);
+        let eeprom = read(&mut wmi).expect("eeprom");
+        assert_eq!(eeprom.tx_gain_kind(), 1);
+    }
+
+    #[test]
+    fn eeprom_stored_with_byte_swapped_words_is_read_back_in_order() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let bytes = eeprom_image(|bytes| bytes[31] = 1);
+        install(&device, &bytes, MAGIC.swap_bytes(), true);
+        let eeprom = read(&mut wmi).expect("eeprom");
+        assert_eq!(eeprom.tx_gain_kind(), 1);
+    }
+
+    #[test]
+    fn eeprom_without_the_magic_word_is_refused() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        install(&device, &eeprom_image(|_| {}), 0x1234, false);
+        assert_eq!(read(&mut wmi).map(|_| ()), Err(Error::Eeprom));
+    }
+
+    #[test]
+    fn eeprom_read_times_out_instead_of_spinning_on_a_busy_window() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        device.state().registers.insert(WINDOW, 0x1_0000);
+        assert_eq!(read(&mut wmi).map(|_| ()), Err(Error::Timeout(STATUS)));
+    }
+}

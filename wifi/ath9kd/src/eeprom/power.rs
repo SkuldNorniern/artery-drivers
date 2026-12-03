@@ -266,3 +266,30 @@ pub fn apply<T: Transport>(
         },
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eeprom::BYTES;
+    use crate::fixtures::parsed_eeprom;
+
+    fn with_targets(bytes: &mut [u8; BYTES]) {
+        for (base, stride) in [(183usize, 5usize), (198, 5), (213, 9)] {
+            for (index, (bin, power)) in [(112u8, 30u8), (172, 40), (0xFF, 0)].iter().enumerate() {
+                let at = base + index * stride;
+                bytes[at] = *bin;
+                bytes[at + 1..at + stride].fill(*power);
+            }
+        }
+    }
+
+    #[test]
+    fn regulatory_limit_less_antenna_gain_caps_every_rate_and_never_goes_below_zero() {
+        let eeprom = parsed_eeprom(|bytes| {
+            with_targets(bytes);
+            bytes[52 + 8] = 4;
+        });
+        assert_eq!(rates(&eeprom, 2412, 20).ofdm, [16; 4]);
+        assert_eq!(rates(&eeprom, 2412, 2).ofdm, [0; 4]);
+    }
+}

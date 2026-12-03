@@ -1,5 +1,5 @@
 use crate::bringup::start;
-use crate::eeprom::BYTES;
+use crate::eeprom::{BYTES, Eeprom};
 use crate::fake::Device;
 use crate::radio::Radio;
 use crate::tx::Endpoints;
@@ -47,6 +47,10 @@ pub fn eeprom_image(edit: impl FnOnce(&mut [u8; BYTES])) -> [u8; BYTES] {
     edit(&mut bytes);
     seal(&mut bytes);
     bytes
+}
+
+pub fn parsed_eeprom(edit: impl FnOnce(&mut [u8; BYTES])) -> Eeprom {
+    Eeprom::parse(&words(&eeprom_image(edit))).expect("valid image")
 }
 
 pub fn seal(bytes: &mut [u8; BYTES]) {
