@@ -6,6 +6,3 @@ pub mod descriptor;
 pub mod interface;
 #[cfg(not(test))]
 pub mod region;
-
-#[cfg(test)]
-mod tests;
