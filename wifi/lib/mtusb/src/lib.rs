@@ -5,4 +5,4 @@ pub mod mcu;
 pub mod vendor;
 
 #[cfg(test)]
-mod tests;
+mod fake;
