@@ -1,4 +1,3 @@
-mod calib;
 mod chip;
 mod gain;
 mod keys;

@@ -89,3 +89,62 @@ impl Calibration {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{Device, Op};
+    use crate::fixtures::{connected, settled_device};
+
+    #[test]
+    fn calibration_runs_leakage_then_pa_then_noise_floor_then_iq() {
+        let device = settled_device();
+        let mut wmi = connected(&device);
+        device.state().trace.clear();
+        Calibration::init(&mut wmi, 0).expect("calibration");
+        let state = device.state();
+        let first = |op: Op| state.trace.iter().position(|seen| *seen == op).expect("op");
+        let leakage = first(Op::Rmw(LEAKAGE_CONTROL, 2, 0));
+        let pa = first(Op::Write(0x7868, 0xCA03_58A0));
+        let load = first(Op::Rmw(0x9864, 0x114, 0x1FF));
+        let iq = first(Op::Write(0x99F0, 0));
+        assert!(leakage < pa && pa < load && load < iq);
+    }
+
+    #[test]
+    fn leakage_calibration_reports_the_agc_register_when_it_never_completes() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        assert_eq!(
+            Calibration::init(&mut wmi, 0).map(|_| ()),
+            Err(Error::Timeout(AGC))
+        );
+    }
+
+    #[test]
+    fn periodic_calibration_waits_for_its_interval_and_runs_the_long_cycle_every_thirty_seconds() {
+        let device = settled_device();
+        let mut wmi = connected(&device);
+        let mut calibration = Calibration::init(&mut wmi, 0).expect("init");
+        let before = device.state().sent.len();
+        calibration.tick(&mut wmi, 500).expect("too early");
+        assert_eq!(device.state().sent.len(), before);
+        device.state().trace.clear();
+        calibration.tick(&mut wmi, 1_000).expect("short");
+        let short = device.state().sent.len();
+        assert!(short > before);
+        assert!(
+            !device
+                .state()
+                .trace
+                .iter()
+                .any(|op| matches!(op, Op::Write(0x7868, _)))
+        );
+        device.state().trace.clear();
+        calibration.tick(&mut wmi, 30_500).expect("long");
+        let state = device.state();
+        assert!(state.trace.contains(&Op::Write(0x7868, 0xCA03_58A0)));
+        assert!(state.trace.contains(&Op::Write(0x99F0, 0)));
+        assert!(calibration.deadline() > 30_500);
+    }
+}

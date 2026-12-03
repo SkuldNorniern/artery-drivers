@@ -68,6 +68,16 @@ pub fn words(bytes: &[u8; BYTES]) -> Vec<u16> {
         .collect()
 }
 
+pub fn settled_device() -> Device {
+    let device = Device::new();
+    {
+        let mut state = device.state();
+        state.clears.insert(0x9860, (0x3, 0));
+        state.clears.insert(0x9920, (0x1_0000, 0));
+    }
+    device
+}
+
 pub fn ready_device() -> Device {
     let device = Device::new();
     let bytes = eeprom_image(|bytes| {

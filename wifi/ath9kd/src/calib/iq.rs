@@ -94,3 +94,63 @@ impl Default for Iq {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+    use crate::fixtures::connected;
+
+    const TIMING: u32 = 0x9920;
+
+    #[test]
+    fn iq_coefficients_follow_the_measured_power_and_correlation_sign() {
+        assert_eq!(coefficients(0x1_0000, 0x8000, 0x1000), Some((54, 15)));
+        assert_eq!(coefficients(0x1_0000, 0x8000, 0xFFFF_F000), Some((10, 15)));
+        assert_eq!(coefficients(0x4000, 0x8000, 0x1000), Some((43, -16)));
+    }
+
+    #[test]
+    fn iq_coefficients_are_withheld_for_degenerate_measurements() {
+        assert_eq!(coefficients(0x1000, 0, 5), None);
+        assert_eq!(coefficients(0, 0x40, 5), None);
+        assert_eq!(coefficients(0x100, 0x20, 5), None);
+    }
+
+    #[test]
+    fn iq_correction_is_programmed_only_once_the_hardware_finishes() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        {
+            let mut state = device.state();
+            state.registers.insert(0x9C10, 0x1_0000);
+            state.registers.insert(0x9C14, 0x8000);
+            state.registers.insert(0x9C18, 0x1000);
+        }
+        let mut calibration = Iq::new();
+        calibration.start(&mut wmi, 0).expect("start");
+        assert_eq!(device.state().registers[&TIMING] & 0x1_F000, 0x1_A000);
+        calibration.step(&mut wmi, 10).expect("still running");
+        assert!(calibration.pending());
+        device.state().registers.insert(TIMING, 0xA000);
+        calibration.step(&mut wmi, 20).expect("finished");
+        assert!(!calibration.pending());
+        let timing = device.state().registers[&TIMING];
+        assert_eq!(timing & 0x7E0, 54 << 5);
+        assert_eq!(timing & 0x1F, 15);
+        assert_eq!(timing & 0x800, 0x800);
+    }
+
+    #[test]
+    fn iq_calibration_that_never_finishes_is_abandoned_after_thirty_seconds() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let mut calibration = Iq::new();
+        calibration.start(&mut wmi, 100).expect("start");
+        calibration.step(&mut wmi, 20_000).expect("waiting");
+        assert!(calibration.pending());
+        calibration.step(&mut wmi, 31_000).expect("abandoned");
+        assert!(!calibration.pending());
+        assert_eq!(device.state().registers[&TIMING] & 0x1_0000, 0);
+    }
+}
