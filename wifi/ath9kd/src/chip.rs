@@ -47,3 +47,58 @@ pub fn identify<T: Transport>(wmi: &mut Wmi<T>) -> Result<Chip, Error> {
     }
     Ok(chip)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Error;
+    use crate::fake::Device;
+    use crate::fixtures::connected;
+
+    #[test]
+    fn revision_register_decodes_to_the_chip_version_and_revision() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        device.state().registers.insert(0x4020, 0x0014_01FF);
+        assert_eq!(
+            identify(&mut wmi),
+            Ok(Chip {
+                version: 0x140,
+                revision: 1
+            })
+        );
+    }
+
+    #[test]
+    fn revision_nibbles_decode_to_the_version_and_revision() {
+        assert_eq!(
+            decode(0x0000_00C2),
+            Chip {
+                version: 0xC,
+                revision: 2
+            }
+        );
+    }
+
+    #[test]
+    fn chip_that_is_not_an_ar9271_is_refused_with_its_version() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        device.state().registers.insert(0x4020, 0x0000_00C2);
+        assert_eq!(
+            identify(&mut wmi),
+            Err(Error::Chip {
+                version: 0xC,
+                revision: 2
+            })
+        );
+    }
+
+    #[test]
+    fn unreadable_revision_register_is_refused_as_malformed() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        device.state().registers.insert(0x4020, u32::MAX);
+        assert_eq!(identify(&mut wmi), Err(Error::Malformed));
+    }
+}
