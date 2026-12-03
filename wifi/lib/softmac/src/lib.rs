@@ -10,7 +10,6 @@ pub mod cipher;
 pub mod link;
 #[cfg(not(test))]
 pub mod ports;
-pub mod session;
-
 #[cfg(test)]
-mod tests;
+mod rig;
+pub mod session;

@@ -153,3 +153,107 @@ pub fn eapol_frame(
     target[ETHERNET_HEADER..].copy_from_slice(eapol);
     from_ethernet(out, Direction::ToAccessPoint, bssid, target, sequence).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ieee80211::header::Header;
+
+    #[test]
+    fn per_ieee_802_11_the_2_4_ghz_sweep_covers_channels_1_to_13_and_refuses_others() {
+        let all: Vec<_> = Sweep::new(
+            &Scan {
+                channel: 0,
+                dwell_ms: 120,
+            },
+            BAND_2GHZ,
+        )
+        .unwrap()
+        .collect();
+        assert_eq!(all.len(), 13);
+        assert_eq!(all[0], (1, 120, true));
+        assert_eq!(all[12], (13, 120, true));
+        let one: Vec<_> = Sweep::new(
+            &Scan {
+                channel: 6,
+                dwell_ms: 50,
+            },
+            BAND_2GHZ,
+        )
+        .unwrap()
+        .collect();
+        assert_eq!(one, [(6, 50, true)]);
+        assert!(matches!(
+            Sweep::new(
+                &Scan {
+                    channel: 36,
+                    dwell_ms: 50
+                },
+                BAND_2GHZ
+            ),
+            Err(Refusal::NoChannel)
+        ));
+    }
+
+    #[test]
+    fn per_ieee_802_11h_dfs_channels_scan_passively_and_other_5_ghz_channels_actively() {
+        let all: Vec<_> = Sweep::new(
+            &Scan {
+                channel: 0,
+                dwell_ms: 30,
+            },
+            BAND_DUAL,
+        )
+        .unwrap()
+        .collect();
+        assert!(all.contains(&(36, 30, true)));
+        assert!(all.contains(&(100, 30, false)));
+        assert!(all.contains(&(165, 30, true)));
+        let one = Sweep::new(
+            &Scan {
+                channel: 52,
+                dwell_ms: 30,
+            },
+            BAND_DUAL,
+        )
+        .unwrap()
+        .collect::<Vec<_>>();
+        assert_eq!(one, [(52, 30, false)]);
+    }
+
+    #[test]
+    fn per_ieee_802_11_an_eapol_frame_is_addressed_to_the_bssid_from_the_station() {
+        let bssid = [2, 0, 0, 0, 0, 3];
+        let station = [2, 0, 0, 0, 0, 4];
+        let mut air = [0u8; 200];
+        let length = eapol_frame(&mut air, bssid, station, 7, &[1, 2, 3, 4]).unwrap();
+        let (header, _) = Header::parse(&air[..length]).unwrap();
+        assert_eq!(header.address1, bssid);
+        assert_eq!(header.address2, station);
+        assert_eq!(header.sequence, 7);
+    }
+
+    #[test]
+    fn a_narrowed_plan_sweeps_only_channels_inside_its_range_and_an_empty_range_sweeps_nothing() {
+        let scan = Scan {
+            channel: 0,
+            dwell_ms: 10,
+        };
+        let numbers = |plan| -> Vec<u8> {
+            Sweep::new(&scan, plan)
+                .unwrap()
+                .map(|(number, _, _)| number)
+                .collect()
+        };
+        assert_eq!(numbers(BAND_2GHZ.between(3, 7)), [3, 4, 5, 6, 7]);
+        for (first, last) in [(1, 11), (5, 5), (12, 13)] {
+            assert!(
+                numbers(BAND_2GHZ.between(first, last))
+                    .iter()
+                    .all(|number| (first..=last).contains(number))
+            );
+        }
+        assert!(numbers(BAND_2GHZ.between(14, 14)).is_empty());
+        assert!(numbers(BAND_2GHZ.between(14, 1)).is_empty());
+    }
+}
