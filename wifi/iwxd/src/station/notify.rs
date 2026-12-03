@@ -200,3 +200,83 @@ pub fn rx_mpdu(packet: &mut [u8]) -> Option<Mpdu> {
         decrypted,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synthetic::{GOOD, data_frame, nvm_response, packet};
+
+    #[test]
+    fn short_firmware_status_response_is_refused_as_malformed() {
+        assert_eq!(status(&[1, 0]), Err(Malformed::Response(2)));
+    }
+
+    #[test]
+    fn short_nvm_response_is_refused_with_its_length() {
+        assert_eq!(
+            nvm_info(&nvm_response()[..400]),
+            Err(Malformed::NvmInfo(400))
+        );
+    }
+
+    #[test]
+    fn short_regulatory_response_is_refused_with_its_length() {
+        assert_eq!(mcc_response(&[0u8; 24]), Err(Malformed::Mcc(24)));
+    }
+
+    #[test]
+    fn received_frame_reports_its_channel_and_the_stronger_chain_as_signal() {
+        let frame = data_frame(false, b"payload");
+        let mut bytes = packet(GOOD, 0, &frame);
+        let mpdu = rx_mpdu(&mut bytes).unwrap();
+        assert_eq!(&bytes[mpdu.start..mpdu.end], frame.as_slice());
+        assert_eq!((mpdu.channel, mpdu.rssi, mpdu.decrypted), (6, -44, false));
+    }
+
+    #[test]
+    fn frame_with_bad_crc_or_short_packet_is_dropped() {
+        let frame = data_frame(false, b"payload");
+        assert!(rx_mpdu(&mut packet(rx_mpdu::STATUS_CRC_OK, 0, &frame)).is_none());
+        assert!(rx_mpdu(&mut [0u8; 10]).is_none());
+        let mut truncated = packet(GOOD, 0, &frame);
+        truncated.truncate(truncated.len() - 3);
+        assert!(rx_mpdu(&mut truncated).is_none());
+    }
+
+    #[test]
+    fn header_padding_is_removed_from_a_received_frame() {
+        let frame = data_frame(false, b"payload");
+        let mut padded = frame[..24].to_vec();
+        padded.extend_from_slice(&[0xee, 0xee]);
+        padded.extend_from_slice(&frame[24..]);
+        let mut bytes = packet(GOOD, rx_mpdu::FLAGS2_PAD, &padded);
+        let mpdu = rx_mpdu(&mut bytes).unwrap();
+        assert_eq!(&bytes[mpdu.start..mpdu.end], frame.as_slice());
+    }
+
+    #[test]
+    fn ccmp_frame_decrypted_by_firmware_loses_its_header_mic_and_protected_bit() {
+        let mut body = vec![1, 0, 0, 0x20, 0, 0, 0, 0];
+        body.extend_from_slice(b"payload");
+        body.extend_from_slice(&[0xaa; 8]);
+        let sealed = data_frame(true, &body);
+        let status = GOOD
+            | rx_mpdu::STATUS_ENCRYPTION_CCMP
+            | rx_mpdu::STATUS_DECRYPTED
+            | rx_mpdu::STATUS_MIC_OK;
+        let mut bytes = packet(status, 0, &sealed);
+        let mpdu = rx_mpdu(&mut bytes).unwrap();
+        assert!(mpdu.decrypted);
+        assert_eq!(
+            &bytes[mpdu.start..mpdu.end],
+            data_frame(false, b"payload").as_slice()
+        );
+    }
+
+    #[test]
+    fn protected_frame_without_a_good_mic_is_dropped() {
+        let sealed = data_frame(true, &[0u8; 24]);
+        let status = GOOD | rx_mpdu::STATUS_ENCRYPTION_CCMP | rx_mpdu::STATUS_DECRYPTED;
+        assert!(rx_mpdu(&mut packet(status, 0, &sealed)).is_none());
+    }
+}

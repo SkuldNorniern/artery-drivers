@@ -647,3 +647,440 @@ impl Radio {
         step(hw, b"tx", sent)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{Fake, Frame, Options};
+    use crate::firmware::ucode::Ucode;
+    use crate::pcie::boot::start;
+    use crate::pcie::device::Device;
+    use crate::pcie::dma::Arena;
+    use crate::station::layout::{CONTEXT_ADD, CONTEXT_MODIFY, missed_beacons, scan_request};
+    use crate::station::queue;
+    use crate::station::receive::Event;
+    use crate::synthetic::{self, BSSID, GOOD, SELF, data_frame, nvm_response, packet};
+    use core::array::from_fn;
+    use wifiport::message::{InstallKey, KeyKind};
+
+    struct Bench {
+        fake: Fake,
+        radio: Radio,
+    }
+
+    const FIRMWARE: Firmware = Firmware {
+        ultra_high_band: false,
+        phy_context: Some(3),
+        scan_request: Some(17),
+        scd_queue: Some(3),
+        tx_notification: Some(7),
+    };
+
+    fn start_radio(firmware: Firmware) -> (Fake, Result<Radio, Error>) {
+        let mut fake = Fake::new(Options {
+            station: true,
+            nvm_info: nvm_response(),
+            ..Options::synthetic()
+        });
+        fake.set_register(
+            0x388,
+            u32::from_be_bytes([SELF[0], SELF[1], SELF[2], SELF[3]]),
+        );
+        fake.set_register(0x38c, u32::from_be_bytes([0, 0, SELF[4], SELF[5]]));
+        let mut arena = Arena::new(16 << 20);
+        let bytes = synthetic::ucode();
+        let ucode = Ucode::parse(&bytes).unwrap();
+        let running = start(&mut fake, &mut arena, &ucode).unwrap();
+        let radio = Radio::start(&mut fake, Host::new(running), &mut arena, firmware);
+        (fake, radio)
+    }
+
+    fn bench() -> Bench {
+        let (fake, radio) = start_radio(FIRMWARE);
+        Bench {
+            fake,
+            radio: radio.unwrap(),
+        }
+    }
+
+    fn run(bench: &mut Bench, mut seen: impl FnMut(Event<'_>)) {
+        bench.fake.wait_interrupt(10_000);
+        bench.radio.acknowledge(&mut bench.fake).unwrap();
+        bench.radio.poll(&mut bench.fake, &mut seen).unwrap();
+    }
+
+    fn auth_frame() -> Vec<u8> {
+        let mut frame = vec![0xb0, 0, 0, 0];
+        frame.extend_from_slice(&BSSID);
+        frame.extend_from_slice(&SELF);
+        frame.extend_from_slice(&BSSID);
+        frame.extend_from_slice(&[0, 0]);
+        frame.extend_from_slice(&[0, 0, 1, 0, 0, 0]);
+        frame
+    }
+
+    fn bind(aid: u16) -> Bind {
+        Bind {
+            bssid: BSSID,
+            aid,
+            open: false,
+        }
+    }
+
+    fn key(kind: KeyKind, index: u8) -> InstallKey {
+        InstallKey {
+            kind,
+            index,
+            address: BSSID,
+            key: from_fn(|at| 0x40 + at as u8),
+        }
+    }
+
+    fn join(bench: &mut Bench) {
+        bench.radio.tune(&mut bench.fake, 6).unwrap();
+        bench.radio.bind(&mut bench.fake, &bind(0)).unwrap();
+        bench.radio.bind(&mut bench.fake, &bind(7)).unwrap();
+    }
+
+    fn reported(bench: &Bench, step: &[u8], outcome: &[u8]) -> bool {
+        bench.fake.reports.contains(&(step, outcome))
+    }
+
+    #[test]
+    fn station_bring_up_reads_its_address_and_reports_each_step() {
+        let bench = bench();
+        assert_eq!(bench.radio.address(), SELF);
+        for name in [
+            &b"init"[..],
+            b"nvm",
+            b"hardware-address",
+            b"tx-antennas",
+            b"regulatory",
+            b"scan-config",
+        ] {
+            assert!(
+                bench.fake.reports.iter().any(|(step, _)| *step == name),
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        assert!(
+            bench.fake.violations.is_empty(),
+            "{:?}",
+            bench.fake.violations
+        );
+    }
+
+    #[test]
+    fn scan_command_of_another_version_stops_bring_up_and_names_the_version() {
+        let (fake, radio) = start_radio(Firmware {
+            scan_request: Some(14),
+            ..FIRMWARE
+        });
+        assert_eq!(radio.err(), Some(Error::Version(14)));
+        assert!(fake.details.contains(&(&b"version-scan-request"[..], 14)));
+        assert!(fake.received.is_empty());
+    }
+
+    #[test]
+    fn card_without_a_valid_address_stops_bring_up() {
+        let mut fake = Fake::new(Options {
+            station: true,
+            nvm_info: nvm_response(),
+            ..Options::synthetic()
+        });
+        let mut arena = Arena::new(16 << 20);
+        let bytes = synthetic::ucode();
+        let ucode = Ucode::parse(&bytes).unwrap();
+        let running = start(&mut fake, &mut arena, &ucode).unwrap();
+        let result = Radio::start(&mut fake, Host::new(running), &mut arena, FIRMWARE);
+        assert_eq!(result.err(), Some(Error::NoAddress));
+        assert!(
+            fake.reports
+                .contains(&(&b"hardware-address"[..], &b"no valid hardware address"[..]))
+        );
+    }
+
+    #[test]
+    fn scan_is_one_firmware_request_and_ends_in_one_done_event() {
+        let mut bench = bench();
+        let before = bench.fake.received.len();
+        bench
+            .radio
+            .start_scan(
+                &mut bench.fake,
+                &Scan {
+                    channel: 0,
+                    dwell_ms: 50,
+                },
+            )
+            .unwrap();
+        let request = &bench.fake.received[before];
+        assert_eq!(request.payload.len(), scan_request::BYTES);
+        assert!(bench.radio.deadline_us().is_some());
+        assert_eq!(
+            bench
+                .radio
+                .start_scan(
+                    &mut bench.fake,
+                    &Scan {
+                        channel: 0,
+                        dwell_ms: 50
+                    }
+                )
+                .unwrap_err(),
+            Refusal::Busy
+        );
+        let mut done = Vec::new();
+        run(&mut bench, |event| {
+            if let Event::ScanDone { completed } = event {
+                done.push(completed);
+            }
+        });
+        assert_eq!(done, vec![true]);
+        assert!(bench.radio.deadline_us().is_none());
+        assert!(reported(&bench, b"scan", b"ok"));
+    }
+
+    #[test]
+    fn scan_of_a_channel_outside_the_plan_is_refused_before_any_command() {
+        let mut bench = bench();
+        let before = bench.fake.received.len();
+        let refused = bench.radio.start_scan(
+            &mut bench.fake,
+            &Scan {
+                channel: 200,
+                dwell_ms: 50,
+            },
+        );
+        assert_eq!(refused, Err(Refusal::NoChannel));
+        assert_eq!(bench.fake.received.len(), before);
+    }
+
+    #[test]
+    fn failed_scan_completion_reports_not_completed() {
+        let mut bench = bench();
+        bench.fake.options.scan_status = 2;
+        bench
+            .radio
+            .start_scan(
+                &mut bench.fake,
+                &Scan {
+                    channel: 6,
+                    dwell_ms: 50,
+                },
+            )
+            .unwrap();
+        let mut done = Vec::new();
+        run(&mut bench, |event| {
+            if let Event::ScanDone { completed } = event {
+                done.push(completed);
+            }
+        });
+        assert_eq!(done, vec![false]);
+        assert!(reported(&bench, b"scan", b"error"));
+    }
+
+    #[test]
+    fn join_reports_every_stage_from_phy_to_association() {
+        let mut bench = bench();
+        join(&mut bench);
+        for name in [&b"phy"[..], b"mac", b"binding", b"sta", b"txq", b"assoc"] {
+            assert!(
+                bench.fake.reports.iter().any(|(step, _)| *step == name),
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        assert!(
+            bench.fake.violations.is_empty(),
+            "{:?}",
+            bench.fake.violations
+        );
+    }
+
+    #[test]
+    fn bind_before_any_channel_is_refused_as_not_tuned() {
+        let mut bench = bench();
+        assert_eq!(
+            bench.radio.bind(&mut bench.fake, &bind(0)),
+            Err(Error::NotTuned)
+        );
+    }
+
+    #[test]
+    fn second_channel_modifies_the_phy_context_instead_of_adding_it() {
+        let mut bench = bench();
+        bench.radio.tune(&mut bench.fake, 6).unwrap();
+        bench.radio.tune(&mut bench.fake, 11).unwrap();
+        let phy: Vec<_> = bench
+            .fake
+            .received
+            .iter()
+            .filter(|command| command.command == 0x08 && command.group == 1)
+            .collect();
+        assert_eq!(phy[0].payload[4..8], CONTEXT_ADD.to_le_bytes());
+        assert_eq!(phy[1].payload[4..8], CONTEXT_MODIFY.to_le_bytes());
+    }
+
+    #[test]
+    fn integrity_key_is_not_sent_while_pairwise_and_group_keys_are() {
+        let mut bench = bench();
+        join(&mut bench);
+        let before = bench.fake.received.len();
+        for key in [
+            key(KeyKind::Pairwise, 0),
+            key(KeyKind::Group, 1),
+            key(KeyKind::Integrity, 4),
+        ] {
+            bench.radio.install_key(&mut bench.fake, &key).unwrap();
+        }
+        assert_eq!(bench.fake.received.len() - before, 2);
+    }
+
+    #[test]
+    fn key_without_a_bound_station_is_refused() {
+        let mut bench = bench();
+        assert_eq!(
+            bench
+                .radio
+                .install_key(&mut bench.fake, &key(KeyKind::Pairwise, 0)),
+            Err(Error::NotBound)
+        );
+    }
+
+    #[test]
+    fn transmitted_frame_reaches_the_queue_with_its_mac_header_and_payload_intact() {
+        let mut bench = bench();
+        join(&mut bench);
+        let frame = auth_frame();
+        bench.radio.transmit(&mut bench.fake, &frame).unwrap();
+        let sent = &bench.fake.transmitted[0];
+        assert_eq!(sent.bytes[32..56], frame[..24]);
+        assert_eq!(sent.bytes[56..], frame[24..]);
+        let length = u16::from_le_bytes([sent.bytes[4], sent.bytes[5]]);
+        assert_eq!(usize::from(length), frame.len());
+        assert_eq!(usize::from(sent.byte_count), frame.len());
+        assert!(reported(&bench, b"tx", b"ok"));
+        assert!(
+            bench.fake.violations.is_empty(),
+            "{:?}",
+            bench.fake.violations
+        );
+    }
+
+    #[test]
+    fn frame_before_any_binding_is_refused_and_a_full_queue_frees_on_the_firmware_response() {
+        let mut bench = bench();
+        assert_eq!(
+            bench.radio.transmit(&mut bench.fake, &auth_frame()),
+            Err(Error::NotBound)
+        );
+        join(&mut bench);
+        let mut accepted = 0;
+        while bench.radio.transmit(&mut bench.fake, &auth_frame()).is_ok() {
+            accepted += 1;
+        }
+        assert_eq!(accepted, queue::ENTRIES - 1);
+        run(&mut bench, |_| {});
+        run(&mut bench, |_| {});
+        assert!(bench.radio.transmit(&mut bench.fake, &auth_frame()).is_ok());
+    }
+
+    #[test]
+    fn frame_the_firmware_delivers_reaches_the_station_with_its_channel_and_signal() {
+        let mut bench = bench();
+        let frame = data_frame(false, b"payload");
+        bench.fake.push_notification(Frame {
+            group: 0,
+            command: 0xc1,
+            sequence: 0x8000,
+            payload: packet(GOOD, 0, &frame),
+        });
+        let mut received = Vec::new();
+        run(&mut bench, |event| {
+            if let Event::Frame(frame) = event {
+                received.push((frame.data.to_vec(), frame.channel, frame.rssi));
+            }
+        });
+        assert_eq!(received, vec![(frame, 6, -44)]);
+        assert!(reported(&bench, b"rx", b"ok"));
+    }
+
+    #[test]
+    fn missed_beacons_below_the_threshold_are_ignored_and_at_it_the_bound_link_is_lost() {
+        let mut bench = bench();
+        join(&mut bench);
+        let notify = |count: u32| {
+            let mut payload = vec![0u8; 20];
+            payload[8..12].copy_from_slice(&count.to_le_bytes());
+            Frame {
+                group: 3,
+                command: 0xf6,
+                sequence: 0x8000,
+                payload,
+            }
+        };
+        let mut lost = 0;
+        bench
+            .fake
+            .push_notification(notify(missed_beacons::THRESHOLD - 1));
+        run(&mut bench, |event| {
+            lost += usize::from(event == Event::BeaconLoss)
+        });
+        assert_eq!(lost, 0);
+        bench
+            .fake
+            .push_notification(notify(missed_beacons::THRESHOLD));
+        run(&mut bench, |event| {
+            lost += usize::from(event == Event::BeaconLoss)
+        });
+        assert_eq!(lost, 1);
+        assert!(reported(&bench, b"link", b"beacon-loss"));
+    }
+
+    #[test]
+    fn unbinding_lets_the_station_join_again() {
+        let mut bench = bench();
+        join(&mut bench);
+        bench.radio.unbind(&mut bench.fake);
+        bench.radio.bind(&mut bench.fake, &bind(0)).unwrap();
+        assert!(bench.radio.transmit(&mut bench.fake, &auth_frame()).is_ok());
+    }
+
+    #[test]
+    fn bind_for_an_aid_that_was_never_attached_is_refused_as_not_bound() {
+        let mut bench = bench();
+        bench.radio.tune(&mut bench.fake, 6).unwrap();
+        assert_eq!(
+            bench.radio.bind(&mut bench.fake, &bind(7)),
+            Err(Error::NotBound)
+        );
+    }
+
+    #[test]
+    fn reply_matching_no_command_is_reported_and_the_receive_path_continues() {
+        let mut bench = bench();
+        bench.fake.push_notification(Frame {
+            group: 0,
+            command: 0x42,
+            sequence: 5,
+            payload: vec![],
+        });
+        let frame = data_frame(false, b"payload");
+        bench.fake.push_notification(Frame {
+            group: 0,
+            command: 0xc1,
+            sequence: 0x8000,
+            payload: packet(GOOD, 0, &frame),
+        });
+        let mut received = 0;
+        for _ in 0..2 {
+            run(&mut bench, |event| {
+                received += usize::from(matches!(event, Event::Frame(_)))
+            });
+        }
+        assert_eq!(received, 1);
+        assert!(reported(&bench, b"rx", b"response matches no command"));
+    }
+}

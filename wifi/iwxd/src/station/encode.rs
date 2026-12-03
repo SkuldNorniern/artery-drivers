@@ -429,3 +429,43 @@ pub fn tx_head(head: &TxHead<'_>, out: &mut [u8]) -> usize {
     out[at + header..at + header + pad].fill(0);
     at + header + pad
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synthetic::SELF;
+
+    #[test]
+    fn header_that_is_not_a_word_multiple_is_zero_padded_to_the_next_word() {
+        let header = [0xaau8; 26];
+        let mut out = [0u8; 128];
+        let used = tx_head(
+            &TxHead {
+                sequence: 0,
+                length: 40,
+                header: &header,
+                protected: true,
+                rate: 0,
+            },
+            &mut out,
+        );
+        assert_eq!(used, 4 + 28 + 28);
+        assert_eq!(out[32 + 26..used], [0, 0]);
+    }
+
+    #[test]
+    fn scan_probe_is_an_ieee_80211_probe_request_sourced_from_the_station() {
+        let channels = [Channel {
+            number: 1,
+            band_24g: true,
+        }];
+        let request = scan_request(&ScanRequest {
+            address: SELF,
+            channels: &channels,
+        });
+        assert_eq!(request[scan_request::CHANNELS_COUNT], 1);
+        let probe = scan_request::PROBE_BUFFER;
+        assert_eq!(request[probe], 0x40);
+        assert_eq!(request[probe + 10..probe + 16], SELF);
+    }
+}

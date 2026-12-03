@@ -1,5 +1,6 @@
 use crate::firmware::pnvm::Target;
 use crate::firmware::ucode::{CPU_SEPARATOR, MAGIC, PAGING_SEPARATOR};
+use crate::station::layout::{nvm_info, rx_mpdu};
 use std::vec::Vec;
 
 pub const MAC_TYPE: u16 = 0x042;
@@ -120,4 +121,40 @@ pub fn expected_sections() -> Vec<Vec<u8>> {
 
 pub fn pnvm_chunks() -> Vec<Vec<u8>> {
     vec![vec![0xa5; 96], vec![0x5a; 40]]
+}
+
+pub const BSSID: [u8; 6] = [2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee];
+pub const SELF: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
+pub const GOOD: u32 = rx_mpdu::STATUS_CRC_OK | rx_mpdu::STATUS_OVERRUN_OK;
+
+pub fn nvm_response() -> Vec<u8> {
+    let mut response = vec![0u8; nvm_info::BYTES];
+    response[nvm_info::MAC_SKU_FLAGS..nvm_info::MAC_SKU_FLAGS + 4]
+        .copy_from_slice(&3u32.to_le_bytes());
+    response[nvm_info::TX_CHAINS..nvm_info::TX_CHAINS + 4].copy_from_slice(&3u32.to_le_bytes());
+    response[nvm_info::RX_CHAINS..nvm_info::RX_CHAINS + 4].copy_from_slice(&3u32.to_le_bytes());
+    response[nvm_info::LAR_ENABLED] = 1;
+    response
+}
+
+pub fn packet(status: u32, flags2: u8, frame: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0u8; rx_mpdu::DESCRIPTOR_BYTES];
+    bytes[..2].copy_from_slice(&(frame.len() as u16).to_le_bytes());
+    bytes[rx_mpdu::FLAGS2] = flags2;
+    bytes[rx_mpdu::STATUS..rx_mpdu::STATUS + 4].copy_from_slice(&status.to_le_bytes());
+    bytes[rx_mpdu::ENERGY_A] = 50;
+    bytes[rx_mpdu::ENERGY_B] = 44;
+    bytes[rx_mpdu::CHANNEL] = 6;
+    bytes.extend_from_slice(frame);
+    bytes
+}
+
+pub fn data_frame(protected: bool, body: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x08, if protected { 0x42 } else { 0x02 }, 0, 0];
+    frame.extend_from_slice(&SELF);
+    frame.extend_from_slice(&BSSID);
+    frame.extend_from_slice(&BSSID);
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(body);
+    frame
 }
