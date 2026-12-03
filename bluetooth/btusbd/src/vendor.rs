@@ -142,3 +142,34 @@ impl IntelIdentity {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tlv_image_type_bootloader_and_operational_select_their_image() {
+        let tlv = |image_type| {
+            IntelIdentity::Tlv(TlvVersion {
+                cnvi_top: 0,
+                cnvr_top: 0,
+                image_type: Some(image_type),
+            })
+        };
+        assert_eq!(tlv(IMAGE_TYPE_BOOTLOADER).image(), Some(Image::Bootloader));
+        assert_eq!(
+            tlv(IMAGE_TYPE_OPERATIONAL).image(),
+            Some(Image::Operational)
+        );
+    }
+
+    #[test]
+    fn tlv_image_type_outside_the_known_set_selects_no_image() {
+        let identity = IntelIdentity::Tlv(TlvVersion {
+            cnvi_top: 0,
+            cnvr_top: 0,
+            image_type: Some(0x05),
+        });
+        assert_eq!(identity.image(), None);
+    }
+}

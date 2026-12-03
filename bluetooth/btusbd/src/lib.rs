@@ -14,12 +14,4 @@ pub mod transport;
 pub mod vendor;
 
 #[cfg(test)]
-mod bridge_tests;
-#[cfg(test)]
-mod broadcom_tests;
-#[cfg(test)]
-mod intel_tests;
-#[cfg(test)]
-mod patch_tests;
-#[cfg(test)]
-mod tests;
+mod test_support;
