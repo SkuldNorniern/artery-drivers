@@ -91,3 +91,70 @@ pub fn bring_up<B: Control>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+
+    #[derive(Default)]
+    struct Board {
+        device: Device,
+        writes: Vec<u16>,
+        pauses: Vec<u32>,
+    }
+
+    impl Control for Board {
+        fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
+            if setup[0] == 0x40 {
+                self.writes.push(u16::from_le_bytes([setup[2], setup[3]]));
+            }
+            self.device.control(setup, data)
+        }
+
+        fn set_alternate(&mut self, _: u8, _: u8) -> Result<(), Fault> {
+            Ok(())
+        }
+
+        fn pause(&mut self, microseconds: u32) {
+            self.pauses.push(microseconds / 1000);
+        }
+    }
+
+    #[test]
+    fn bring_up_enables_rf_before_the_baseband_tables_load() {
+        let mut board = Board::default();
+        bring_up(
+            &mut Registers::new(&mut board),
+            &Context::default(),
+            1,
+            0x20,
+        )
+        .expect("bring up");
+        let radio = board
+            .writes
+            .iter()
+            .position(|&address| address == 0x001F)
+            .expect("rf control");
+        let baseband_write = board
+            .writes
+            .iter()
+            .position(|&address| address == 0x0800)
+            .expect("bb");
+        assert!(radio < baseband_write);
+    }
+
+    #[test]
+    fn sleep_entries_round_up_to_whole_milliseconds() {
+        let mut board = Board::default();
+        let table = [Entry::Sleep(50_000), Entry::Sleep(55)];
+        apply(
+            &mut Registers::new(&mut board),
+            &table,
+            &Context::default(),
+            0,
+        )
+        .expect("apply");
+        assert_eq!(board.pauses, vec![50, 1]);
+    }
+}

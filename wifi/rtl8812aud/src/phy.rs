@@ -102,3 +102,82 @@ pub fn for_each_active<E>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::MAC;
+
+    fn collect(table: &[Entry], context: &Context) -> Vec<Entry> {
+        let mut out = Vec::new();
+        for_each_active::<()>(table, context, |entry| {
+            out.push(*entry);
+            Ok(())
+        })
+        .expect("collect");
+        out
+    }
+
+    const BRANCH: [Entry; 7] = [
+        Entry::If(Predicate {
+            cut: 0,
+            intf: 0,
+            pkg: 0,
+            rfe: 1,
+            glna: 3,
+            gpa: 0,
+            alna: 0,
+            apa: 0,
+        }),
+        Entry::Check,
+        Entry::Write(0x800, 1),
+        Entry::Else,
+        Entry::Write(0x800, 3),
+        Entry::Endif,
+        Entry::Write(0x900, 9),
+    ];
+
+    #[test]
+    fn conditional_branch_applies_only_to_the_context_it_names() {
+        let matching = Context {
+            rfe: 1,
+            glna: 3,
+            ..Context::default()
+        };
+        assert_eq!(
+            collect(&BRANCH, &matching),
+            vec![Entry::Write(0x800, 1), Entry::Write(0x900, 9)]
+        );
+        let other = Context {
+            rfe: 1,
+            glna: 2,
+            ..Context::default()
+        };
+        assert_eq!(
+            collect(&BRANCH, &other),
+            vec![Entry::Write(0x800, 3), Entry::Write(0x900, 9)]
+        );
+    }
+
+    #[test]
+    fn usb_and_pci_interfaces_select_opposite_mac_branches() {
+        let usb = collect(
+            MAC,
+            &Context {
+                intf: INTERFACE_USB,
+                ..Context::default()
+            },
+        );
+        assert!(usb.contains(&Entry::Write8(0x011, 0x66)));
+        assert!(!usb.contains(&Entry::Write8(0x011, 0x5A)));
+        let pci = collect(
+            MAC,
+            &Context {
+                intf: 1,
+                ..Context::default()
+            },
+        );
+        assert!(pci.contains(&Entry::Write8(0x011, 0x5A)));
+        assert!(!pci.contains(&Entry::Write8(0x011, 0x66)));
+    }
+}

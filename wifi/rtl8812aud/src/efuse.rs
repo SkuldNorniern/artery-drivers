@@ -161,3 +161,58 @@ impl Logical {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+
+    struct Eeprom {
+        device: Device,
+        bytes: Vec<u8>,
+    }
+
+    impl Control for Eeprom {
+        fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
+            let address = u16::from_le_bytes([setup[2], setup[3]]);
+            if setup[0] == 0x40 && address == 0x0030 && data.len() == 4 {
+                let word = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                let index = ((word >> 8) & 0x3FF) as usize;
+                let byte = u32::from(self.bytes[index]);
+                let value = (word & !0xFF) | byte | (1 << 31);
+                self.device.registers.insert(0x0030, value as u8);
+                self.device.registers.insert(0x0031, (value >> 8) as u8);
+                self.device.registers.insert(0x0032, (value >> 16) as u8);
+                self.device.registers.insert(0x0033, (value >> 24) as u8);
+                return Ok(4);
+            }
+            self.device.control(setup, data)
+        }
+
+        fn set_alternate(&mut self, _: u8, _: u8) -> Result<(), Fault> {
+            Ok(())
+        }
+
+        fn pause(&mut self, _: u32) {}
+    }
+
+    #[test]
+    fn read_physical_returns_every_byte_of_the_map() {
+        let bytes: Vec<u8> = (0..PHYSICAL_BYTES)
+            .map(|index| (index % 251) as u8)
+            .collect();
+        let mut board = Eeprom {
+            device: Device::default(),
+            bytes: bytes.clone(),
+        };
+        let mut out = [0u8; PHYSICAL_BYTES];
+        read_physical(&mut Registers::new(&mut board), &mut out).expect("read");
+        assert_eq!(out.as_slice(), bytes.as_slice());
+    }
+
+    #[test]
+    fn decode_refuses_a_block_past_the_logical_map() {
+        let physical = [0xF0, 0x11, 0x22];
+        assert_eq!(decode(&physical), Err(Error::Map));
+    }
+}

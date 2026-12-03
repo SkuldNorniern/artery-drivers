@@ -196,3 +196,90 @@ pub fn card_enable<B: Control>(registers: &mut Registers<B>) -> Result<(), Error
     registers.write(CR, &MAC_TRX_ENABLE.to_le_bytes())?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+
+    const CARD_STATUS_POLL: u16 = 0x0006;
+    const CARD_STATUS: u16 = 0x0005;
+    const PCI_ONLY: u16 = 0x0301;
+
+    #[derive(Default)]
+    struct Board {
+        device: Device,
+        writes: Vec<u16>,
+        powers_up: bool,
+    }
+
+    impl Control for Board {
+        fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
+            let address = u16::from_le_bytes([setup[2], setup[3]]);
+            let count = self.device.control(setup, data)?;
+            if setup[0] == 0x40 {
+                self.writes.push(address);
+                if address == CARD_STATUS && data[0] & 0x03 != 0 {
+                    let stored = self
+                        .device
+                        .registers
+                        .get(&CARD_STATUS)
+                        .copied()
+                        .unwrap_or(0);
+                    self.device
+                        .registers
+                        .insert(CARD_STATUS, stored & !(data[0] & 0x03));
+                }
+            }
+            if setup[0] == 0xC0 && address == CARD_STATUS_POLL && self.powers_up {
+                data[0] |= 0x02;
+            }
+            Ok(count)
+        }
+
+        fn set_alternate(&mut self, _: u8, _: u8) -> Result<(), Fault> {
+            Ok(())
+        }
+
+        fn pause(&mut self, _: u32) {}
+    }
+
+    #[test]
+    fn usb_card_enable_skips_pci_only_steps() {
+        let mut board = Board {
+            powers_up: true,
+            ..Board::default()
+        };
+        card_enable(&mut Registers::new(&mut board)).expect("card enable");
+        assert!(!board.writes.contains(&PCI_ONLY));
+    }
+
+    #[test]
+    fn card_enable_fails_when_power_up_is_never_reported() {
+        let mut board = Board::default();
+        assert_eq!(
+            card_enable(&mut Registers::new(&mut board)),
+            Err(Error::Poll)
+        );
+    }
+
+    #[test]
+    fn prepare_resets_a_card_left_running_firmware() {
+        let mut board = Board {
+            powers_up: true,
+            ..Board::default()
+        };
+        board.device.registers.insert(MCUFW_CTRL, RAM_DL_SEL);
+        prepare(&mut Registers::new(&mut board)).expect("prepare");
+        assert!(board.writes.contains(&MCUFW_CTRL));
+        assert!(board.writes.contains(&RF_CTRL));
+    }
+
+    #[test]
+    fn prepare_skips_the_mcu_reset_without_running_firmware() {
+        let mut board = Board::default();
+        prepare(&mut Registers::new(&mut board)).expect("prepare");
+        assert!(!board.writes.contains(&MCUFW_CTRL));
+        assert!(board.writes.contains(&RF_CTRL));
+    }
+}

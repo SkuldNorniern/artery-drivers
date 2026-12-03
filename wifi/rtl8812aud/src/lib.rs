@@ -16,20 +16,4 @@ pub mod probe;
 pub mod tables;
 
 #[cfg(test)]
-mod baseband_tests;
-#[cfg(test)]
-mod efuse_tests;
-#[cfg(test)]
 mod fake;
-#[cfg(test)]
-mod firmware_tests;
-#[cfg(test)]
-mod h2c_tests;
-#[cfg(test)]
-mod mac_tests;
-#[cfg(test)]
-mod phy_tests;
-#[cfg(test)]
-mod power_tests;
-#[cfg(test)]
-mod tests;

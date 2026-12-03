@@ -75,3 +75,46 @@ pub fn drop_data_on_full<B: Control>(registers: &mut Registers<B>) -> Result<(),
     registers.put(TXDMA_OFFSET_CHK, 4, value | DROP_DATA_EN)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+
+    #[derive(Default)]
+    struct Board {
+        device: Device,
+        links: Vec<(u32, u32)>,
+    }
+
+    impl Control for Board {
+        fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
+            let address = u16::from_le_bytes([setup[2], setup[3]]);
+            if setup[0] == 0x40 && address == LLT_INIT {
+                let word = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                self.links.push(((word >> 8) & 0xFF, word & 0xFF));
+                let stored = (word & !LLT_BUSY).to_le_bytes();
+                for (offset, byte) in stored.into_iter().enumerate() {
+                    self.device.registers.insert(address + offset as u16, byte);
+                }
+                return Ok(4);
+            }
+            self.device.control(setup, data)
+        }
+
+        fn set_alternate(&mut self, _: u8, _: u8) -> Result<(), Fault> {
+            Ok(())
+        }
+
+        fn pause(&mut self, _: u32) {}
+    }
+
+    #[test]
+    fn link_table_init_addresses_every_page_exactly_once() {
+        let mut board = Board::default();
+        link_table_init(&mut Registers::new(&mut board), 247).expect("llt");
+        let mut pages: Vec<u32> = board.links.iter().map(|&(page, _)| page).collect();
+        pages.sort_unstable();
+        assert_eq!(pages, (0..256).collect::<Vec<u32>>());
+    }
+}

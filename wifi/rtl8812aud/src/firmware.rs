@@ -150,3 +150,154 @@ pub fn header_version(image: &[u8]) -> Option<(u16, u8)> {
     let version = u16::from_le_bytes([header[VERSION_OFFSET], header[VERSION_OFFSET + 1]]);
     Some((version, header[VERSION_OFFSET + 2]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+    use std::collections::BTreeMap;
+
+    struct Board {
+        device: Device,
+        writes: Vec<(u16, Vec<u8>)>,
+        enters: bool,
+        reports: bool,
+        boots: bool,
+    }
+
+    impl Default for Board {
+        fn default() -> Self {
+            Self {
+                device: Device::default(),
+                writes: Vec::new(),
+                enters: true,
+                reports: true,
+                boots: true,
+            }
+        }
+    }
+
+    impl Control for Board {
+        fn control(&mut self, setup: [u8; 8], data: &mut [u8]) -> Result<usize, Fault> {
+            let address = u16::from_le_bytes([setup[2], setup[3]]);
+            let count = self.device.control(setup, data)?;
+            if setup[0] == 0xC0 && address == MCUFW_CTRL {
+                if !self.enters {
+                    data[0] &= !0x01;
+                }
+                if !self.reports {
+                    data[0] &= !0x04;
+                }
+            }
+            if setup[0] == 0x40 {
+                self.writes.push((address, data.to_vec()));
+                if address == MCUFW_CTRL && self.boots && data[0] & 0x02 != 0 {
+                    let stored = self.device.registers.get(&MCUFW_CTRL).copied().unwrap_or(0);
+                    self.device.registers.insert(MCUFW_CTRL, stored | 0xC0);
+                }
+            }
+            Ok(count)
+        }
+
+        fn set_alternate(&mut self, _: u8, _: u8) -> Result<(), Fault> {
+            Ok(())
+        }
+
+        fn pause(&mut self, _: u32) {}
+    }
+
+    fn image(body: usize) -> Vec<u8> {
+        let mut out = vec![0u8; HEADER_BYTES];
+        out.extend((0..body).map(|index| (index * 7 % 251) as u8));
+        out
+    }
+
+    fn pages_written(board: &Board) -> BTreeMap<(usize, usize), u8> {
+        let mut page = 0usize;
+        let mut bytes = BTreeMap::new();
+        for (address, data) in &board.writes {
+            if *address == MCUFW_CTRL && data.len() == 4 {
+                let value = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                page = ((value >> 16) & 0b111) as usize;
+            } else if *address >= FIRMWARE_START {
+                let offset = usize::from(*address - FIRMWARE_START);
+                for (index, byte) in data.iter().enumerate() {
+                    bytes.insert((page, offset + index), *byte);
+                }
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn download_refuses_an_empty_body_before_touching_the_bus() {
+        let mut board = Board::default();
+        let refused = download(&mut Registers::new(&mut board), &[0u8; HEADER_BYTES]);
+        assert_eq!(refused, Err(Error::Image));
+        assert!(board.writes.is_empty());
+    }
+
+    #[test]
+    fn download_writes_every_body_byte_to_its_page_offset() {
+        let body = 2 * PAGE_BYTES + 100;
+        let bytes = image(body);
+        let mut board = Board::default();
+        download(&mut Registers::new(&mut board), &bytes).expect("download");
+        let written = pages_written(&board);
+        for (index, expected) in bytes[HEADER_BYTES..].iter().enumerate() {
+            let key = (index / PAGE_BYTES, index % PAGE_BYTES);
+            assert_eq!(written.get(&key), Some(expected), "byte {index}");
+        }
+        assert_eq!(written.len(), body);
+    }
+
+    #[test]
+    fn download_refuses_a_body_past_the_device_page_limit() {
+        let mut board = Board::default();
+        let refused = download(&mut Registers::new(&mut board), &image(8 * PAGE_BYTES + 1));
+        assert_eq!(refused, Err(Error::Image));
+        assert!(board.writes.is_empty());
+    }
+
+    #[test]
+    fn download_fails_when_the_cpu_never_enters_download_mode() {
+        let mut board = Board {
+            enters: false,
+            ..Board::default()
+        };
+        assert_eq!(
+            download(&mut Registers::new(&mut board), &image(64)),
+            Err(Error::Enable)
+        );
+    }
+
+    #[test]
+    fn download_fails_when_the_checksum_is_never_reported() {
+        let mut board = Board {
+            reports: false,
+            ..Board::default()
+        };
+        assert_eq!(
+            download(&mut Registers::new(&mut board), &image(64)),
+            Err(Error::Checksum)
+        );
+    }
+
+    #[test]
+    fn download_fails_validation_when_the_firmware_does_not_boot() {
+        let mut board = Board {
+            boots: false,
+            ..Board::default()
+        };
+        assert_eq!(
+            download(&mut Registers::new(&mut board), &image(64)),
+            Err(Error::Validate)
+        );
+    }
+
+    #[test]
+    fn header_version_refuses_a_truncated_header() {
+        let header = [0u8; HEADER_BYTES];
+        assert_eq!(header_version(&header[..8]), None);
+    }
+}

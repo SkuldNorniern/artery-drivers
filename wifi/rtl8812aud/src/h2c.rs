@@ -57,3 +57,53 @@ impl Mailbox {
 pub fn media_status(connected: bool, mac_id: u8) -> Packet {
     [CMD_MEDIA_STATUS, u8::from(connected), mac_id, 0, 0, 0, 0, 0]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+
+    #[test]
+    fn send_writes_the_box_extension_before_the_box() {
+        let mut device = Device::default();
+        let mut mailbox = Mailbox::default();
+        mailbox
+            .send(&mut Registers::new(&mut device), &media_status(true, 0))
+            .expect("send");
+        let write_to = |low: u8| {
+            device
+                .setups
+                .iter()
+                .position(|setup| setup[1] == 0x05 && setup[2] == low)
+        };
+        let extension = write_to(0xF0).expect("extension write");
+        let boxed = write_to(0xD0).expect("box write");
+        assert!(extension < boxed);
+    }
+
+    #[test]
+    fn mailbox_rotates_to_the_next_box_for_each_command() {
+        let mut device = Device::default();
+        let mut mailbox = Mailbox::default();
+        mailbox
+            .send(&mut Registers::new(&mut device), &media_status(true, 0))
+            .expect("first");
+        mailbox
+            .send(&mut Registers::new(&mut device), &media_status(false, 3))
+            .expect("second");
+        assert_eq!(device.registers.get(&0x01D4).copied(), Some(0x01));
+        assert_eq!(device.registers.get(&0x01D6).copied(), Some(3));
+    }
+
+    #[test]
+    fn send_refuses_a_box_the_firmware_has_not_freed_without_writing_it() {
+        let mut device = Device::default();
+        device.registers.insert(STATUS, 0x01);
+        let mut mailbox = Mailbox::default();
+        assert_eq!(
+            mailbox.send(&mut Registers::new(&mut device), &media_status(true, 0)),
+            Err(Error::Busy)
+        );
+        assert!(device.setups.iter().all(|setup| setup[2] != 0xD0));
+    }
+}
