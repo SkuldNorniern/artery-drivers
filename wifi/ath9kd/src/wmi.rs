@@ -127,3 +127,102 @@ impl<T: Transport> Wmi<T> {
         Err(Error::NoReply)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+    use crate::fixtures::connected;
+    use crate::regs::{WRITES_PER_COMMAND, Write};
+    use std::vec::Vec;
+
+    #[test]
+    fn command_ignores_events_and_replies_with_another_sequence_number() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        device.state().noise = true;
+        let mut reply = [0u8; 4];
+        let count = wmi
+            .command(Command::GetFwVersion, &[], &mut reply)
+            .expect("reply after the noise");
+        assert_eq!(count, 4);
+        assert_eq!(reply, [0, 1, 0, 4]);
+    }
+
+    #[test]
+    fn command_gives_up_after_a_bounded_number_of_unrelated_frames() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        device.state().chatter = true;
+        let mut reply = [0u8; 4];
+        let result = wmi.command(Command::GetFwVersion, &[], &mut reply);
+        assert!(matches!(result, Err(Error::NoReply)));
+    }
+
+    #[test]
+    fn successive_commands_carry_consecutive_sequence_numbers() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let before = device.state().sent.len();
+        let mut reply = [0u8; 4];
+        wmi.command(Command::GetFwVersion, &[], &mut reply)
+            .expect("first");
+        wmi.command(Command::GetFwVersion, &[], &mut reply)
+            .expect("second");
+        let state = device.state();
+        let sequence = |frame: &Vec<u8>| u16::from_be_bytes([frame[10], frame[11]]);
+        assert_eq!(
+            sequence(&state.sent[before + 1]),
+            sequence(&state.sent[before]).wrapping_add(1)
+        );
+    }
+
+    #[test]
+    fn register_writes_are_split_into_commands_of_at_most_writes_per_command() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let writes: Vec<Write> = (0..70)
+            .map(|i| Write {
+                address: 0x9800 + 4 * i,
+                value: i,
+            })
+            .collect();
+        let before = device.state().sent.len();
+        wmi.write(writes.iter().copied()).expect("writes");
+        let state = device.state();
+        let sent = &state.sent[before..];
+        assert_eq!(sent.len(), 70usize.div_ceil(WRITES_PER_COMMAND));
+        assert!(
+            sent.iter()
+                .all(|frame| frame.len() - 12 <= WRITES_PER_COMMAND * 8)
+        );
+        drop(state);
+        assert_eq!(wmi.read(0x9800 + 4 * 69), Ok(69));
+    }
+
+    #[test]
+    fn register_read_returns_the_last_value_written_to_that_address() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        wmi.write([Write {
+            address: 0x7000,
+            value: 0xDEAD_BEEF,
+        }])
+        .expect("write");
+        assert_eq!(wmi.read(0x7000), Ok(0xDEAD_BEEF));
+        assert_eq!(wmi.read(0x7004), Ok(0));
+    }
+
+    #[test]
+    fn read_modify_write_clears_masked_bits_before_setting_new_ones() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        wmi.write([Write {
+            address: 0x1000,
+            value: 0xF0,
+        }])
+        .expect("write");
+        wmi.read_modify_write(0x1000, 0x1, 0xF0).expect("rmw");
+        assert_eq!(wmi.read(0x1000), Ok(0x1));
+    }
+}

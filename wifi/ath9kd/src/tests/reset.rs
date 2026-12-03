@@ -1,6 +1,6 @@
-use super::connected;
 use crate::error::Error;
 use crate::fake::{Device, Op};
+use crate::fixtures::connected;
 use crate::reset;
 
 fn awake() -> Device {

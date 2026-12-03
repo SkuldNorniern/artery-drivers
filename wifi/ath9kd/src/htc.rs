@@ -187,3 +187,34 @@ impl<T: Transport> Htc<T> {
         self.send(CONTROL_ENDPOINT, &[msg_hi, msg_lo])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoded_frame_decodes_back_to_its_endpoint_and_payload() {
+        let mut out = [0u8; 16];
+        let total = encode(3, &[1, 2, 3], &mut out).expect("encode");
+        let frame = decode(&out[..total]).expect("decode");
+        assert_eq!((frame.endpoint, frame.payload), (3, &[1, 2, 3][..]));
+    }
+
+    #[test]
+    fn trailer_on_the_control_endpoint_is_refused_as_malformed() {
+        let frame = [0, 2, 0, 0, 0, 0, 0, 0];
+        assert!(matches!(decode(&frame), Err(Error::Malformed)));
+    }
+
+    #[test]
+    fn frame_claiming_more_payload_than_it_holds_is_malformed() {
+        let frame = [0, 0, 0, 9, 0, 0, 0, 0, 1, 2];
+        assert!(matches!(decode(&frame), Err(Error::Malformed)));
+    }
+
+    #[test]
+    fn payload_larger_than_the_output_buffer_is_refused() {
+        let mut out = [0u8; 8];
+        assert!(matches!(encode(0, &[0; 4], &mut out), Err(Error::TooLong)));
+    }
+}

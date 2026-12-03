@@ -1,7 +1,7 @@
-use super::connected;
 use crate::eeprom::{self, BYTES, Eeprom, board, pdadc, power};
 use crate::error::Error;
 use crate::fake::Device;
+use crate::fixtures::connected;
 use std::vec::Vec;
 
 pub const VERSION: u16 = 0xE00A;

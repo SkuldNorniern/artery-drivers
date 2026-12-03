@@ -1,5 +1,5 @@
-use super::connected;
 use crate::fake::{Device, Op};
+use crate::fixtures::connected;
 use crate::ini::{self, ChannelMode, TxGain};
 
 const TWO_GHZ: ChannelMode = ChannelMode {

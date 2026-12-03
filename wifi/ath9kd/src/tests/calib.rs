@@ -1,9 +1,9 @@
-use super::connected;
 use crate::calib::iq::{self, Iq};
 use crate::calib::pa::{self, Skip};
 use crate::calib::{Calibration, noise};
 use crate::error::Error;
 use crate::fake::{Device, Op};
+use crate::fixtures::connected;
 
 const AGC: u32 = 0x9860;
 const TIMING: u32 = 0x9920;

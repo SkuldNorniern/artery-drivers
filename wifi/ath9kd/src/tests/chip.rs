@@ -1,7 +1,7 @@
-use super::connected;
 use crate::chip::{self, Chip};
 use crate::error::Error;
 use crate::fake::Device;
+use crate::fixtures::connected;
 
 #[test]
 fn ar9271_revision_register_decodes_to_chip_version_and_revision() {

@@ -1,9 +1,9 @@
-use super::connected;
 use super::eeprom::{image, words};
 use crate::channel::{self, Channel};
 use crate::chip::Chip;
 use crate::error::Error;
 use crate::fake::{Device, Op};
+use crate::fixtures::connected;
 use crate::keys::Slot;
 use crate::radio::Radio;
 use crate::tx::{Endpoints, Key};

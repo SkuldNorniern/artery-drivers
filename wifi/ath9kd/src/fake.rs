@@ -110,7 +110,7 @@ impl State {
                 let (major, minor) = self.version;
                 let mut body = major.to_be_bytes().to_vec();
                 body.extend_from_slice(&minor.to_be_bytes());
-                self.wmi_reply(command, sequence.wrapping_sub(1), &body);
+                self.wmi_reply(command, sequence.wrapping_sub(1), &[0xFF; 4]);
                 self.wmi_reply(command, sequence, &body);
             }
             20 => {

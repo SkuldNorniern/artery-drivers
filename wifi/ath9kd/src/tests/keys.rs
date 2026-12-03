@@ -1,6 +1,6 @@
-use super::connected;
 use crate::error::Error;
 use crate::fake::Device;
+use crate::fixtures::connected;
 use crate::keys::{KeyCache, Slot};
 
 const KEY: [u8; 16] = [

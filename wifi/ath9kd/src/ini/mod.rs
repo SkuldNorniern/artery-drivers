@@ -98,3 +98,19 @@ pub fn load_ani<T: Transport>(wmi: &mut Wmi<T>, column: usize) -> Result<(), Err
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+    use crate::fixtures::connected;
+
+    #[test]
+    fn ani_cck_detect_write_changes_only_the_weak_signal_bits() {
+        let device = Device::new();
+        device.state().registers.insert(CCK_DETECT, 0xFFFF_FFC0);
+        let mut wmi = connected(&device);
+        load_ani(&mut wmi, 1).expect("ani values");
+        assert_eq!(wmi.read(CCK_DETECT), Ok(0xFFFF_FFC8));
+    }
+}

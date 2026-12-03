@@ -31,4 +31,6 @@ pub mod hardware;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
+mod fixtures;
+#[cfg(test)]
 mod tests;
