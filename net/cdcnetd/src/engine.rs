@@ -477,3 +477,310 @@ impl Engine {
         self.sent.push(sending.slot);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use crate::fixtures::{function, limits};
+    use std::{vec, vec::Vec};
+
+    const LAYOUT: Layout = Layout {
+        receive_slots: 4,
+        transmit_slots: 4,
+        slot_bytes: 2048,
+    };
+
+    struct Rig {
+        pool: Vec<u8>,
+        scratch: Vec<u8>,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            Self {
+                pool: vec![0; LAYOUT.bytes() as usize],
+                scratch: vec![0; 8192],
+            }
+        }
+
+        fn memory(&mut self) -> Memory<'_> {
+            Memory {
+                pool: &mut self.pool,
+                scratch: &mut self.scratch,
+            }
+        }
+    }
+
+    fn region(request: Request) -> (Lane, u8, Buffer, usize, usize) {
+        match request.transfer {
+            Transfer::Region {
+                buffer,
+                offset,
+                length,
+            } => (request.lane, request.endpoint, buffer, offset, length),
+            Transfer::Interrupt { .. } => panic!("not a region transfer"),
+        }
+    }
+
+    fn started(kind: Kind) -> (Engine, Rig) {
+        let limits = (kind == Kind::Ncm).then(limits);
+        let mut engine = Engine::new(function(kind), LAYOUT, limits, 4096);
+        let mut rig = Rig::new();
+        let first = engine.next_request(&mut rig.memory()).unwrap();
+        assert_eq!(first.lane, Lane::Notify);
+        (engine, rig)
+    }
+
+    #[test]
+    fn a_received_frame_is_reported_from_the_slot_the_device_was_given() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        let request = engine.next_request(&mut rig.memory()).unwrap();
+        assert_eq!(
+            region(request),
+            (Lane::Receive, 0x82, Buffer::Pool, 0, 2048)
+        );
+        engine.finished(Lane::Receive, Outcome::Moved(98), &mut rig.memory());
+        let mut frames = [Frame {
+            slot: SlotRef {
+                slot: 0,
+                generation: 0,
+            },
+            length: 0,
+        }; 4];
+        assert_eq!(engine.reap_received(&mut rig.memory(), &mut frames), 1);
+        assert_eq!((frames[0].slot.slot, frames[0].length), (0, 98));
+    }
+
+    #[test]
+    fn a_receive_slot_is_reused_only_after_it_is_returned() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        for expected in 0..4 {
+            let request = engine.next_request(&mut rig.memory()).unwrap();
+            assert_eq!(region(request).3, expected * 2048);
+            engine.finished(Lane::Receive, Outcome::Moved(60), &mut rig.memory());
+        }
+        assert!(engine.next_request(&mut rig.memory()).is_none());
+        assert!(engine.repost(SlotRef {
+            slot: 2,
+            generation: 9
+        }));
+        let request = engine.next_request(&mut rig.memory()).unwrap();
+        assert_eq!(region(request).3, 2 * 2048);
+        engine.finished(Lane::Receive, Outcome::Moved(60), &mut rig.memory());
+        let mut frames = [Frame {
+            slot: SlotRef {
+                slot: 0,
+                generation: 0,
+            },
+            length: 0,
+        }; 8];
+        let count = engine.reap_received(&mut rig.memory(), &mut frames);
+        assert_eq!(frames[count - 1].slot.generation, 9);
+    }
+
+    #[test]
+    fn a_failed_receive_keeps_its_slot_for_the_next_receive() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        let request = engine.next_request(&mut rig.memory()).unwrap();
+        assert_eq!(region(request).3, 0);
+        engine.finished(Lane::Receive, Outcome::Failed, &mut rig.memory());
+        let again = engine.next_request(&mut rig.memory()).unwrap();
+        assert_eq!(region(again).3, 0);
+    }
+
+    fn next_transmit(engine: &mut Engine, rig: &mut Rig) -> Request {
+        for _ in 0..8 {
+            let request = engine.next_request(&mut rig.memory()).unwrap();
+            if request.lane == Lane::Transmit {
+                return request;
+            }
+        }
+        panic!("no transmit request");
+    }
+
+    fn transmit_frame(engine: &mut Engine, slot: u32, length: u16) {
+        assert!(engine.transmit(Frame {
+            slot: SlotRef {
+                slot,
+                generation: 3
+            },
+            length
+        }));
+    }
+
+    #[test]
+    fn a_transmit_reads_its_frame_in_place_from_the_pool_slot() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        transmit_frame(&mut engine, 5, 100);
+        let request = next_transmit(&mut engine, &mut rig);
+        assert_eq!(
+            region(request),
+            (Lane::Transmit, 0x03, Buffer::Pool, 5 * 2048, 100)
+        );
+        engine.finished(Lane::Transmit, Outcome::Moved(100), &mut rig.memory());
+        let mut done = [SlotRef {
+            slot: 0,
+            generation: 0,
+        }; 4];
+        assert_eq!(engine.reap_transmitted(&mut done), 1);
+        assert_eq!((done[0].slot, done[0].generation), (5, 3));
+    }
+
+    #[test]
+    fn a_frame_that_fills_its_last_packet_is_ended_by_a_zero_length_transfer() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        transmit_frame(&mut engine, 4, 1024);
+        let first = next_transmit(&mut engine, &mut rig);
+        assert_eq!(region(first).4, 1024);
+        engine.finished(Lane::Transmit, Outcome::Moved(1024), &mut rig.memory());
+        let second = next_transmit(&mut engine, &mut rig);
+        assert_eq!(region(second).4, 0);
+        engine.finished(Lane::Transmit, Outcome::Moved(0), &mut rig.memory());
+        let mut done = [SlotRef {
+            slot: 0,
+            generation: 0,
+        }; 4];
+        assert_eq!(engine.reap_transmitted(&mut done), 1);
+    }
+
+    #[test]
+    fn a_failed_send_still_returns_the_slot_to_its_owner() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        transmit_frame(&mut engine, 6, 64);
+        let _ = next_transmit(&mut engine, &mut rig);
+        engine.finished(Lane::Transmit, Outcome::Failed, &mut rig.memory());
+        let mut done = [SlotRef {
+            slot: 0,
+            generation: 0,
+        }; 4];
+        assert_eq!(engine.reap_transmitted(&mut done), 1);
+        assert_eq!(done[0].slot, 6);
+    }
+
+    #[test]
+    fn a_frame_naming_a_receive_slot_or_an_oversized_or_empty_length_is_refused() {
+        let (mut engine, _rig) = started(Kind::Ecm);
+        let slot = |slot| SlotRef {
+            slot,
+            generation: 1,
+        };
+        assert!(!engine.transmit(Frame {
+            slot: slot(1),
+            length: 60
+        }));
+        assert!(!engine.transmit(Frame {
+            slot: slot(5),
+            length: 4096
+        }));
+        assert!(!engine.transmit(Frame {
+            slot: slot(5),
+            length: 0
+        }));
+    }
+
+    #[test]
+    fn a_network_connection_notification_moves_link_state_and_is_reported_once() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        assert!(engine.link_up());
+        let down = [0xA1, 0x00, 0, 0, 0, 0, 0, 0];
+        engine.finished(
+            Lane::Notify,
+            Outcome::Notification(&down),
+            &mut rig.memory(),
+        );
+        assert!(!engine.link_up());
+        assert_eq!(engine.link_changed(), Some(false));
+        assert_eq!(engine.link_changed(), None);
+        let up = [0xA1, 0x00, 1, 0, 0, 0, 0, 0];
+        engine.finished(Lane::Notify, Outcome::Notification(&up), &mut rig.memory());
+        assert_eq!(engine.link_changed(), Some(true));
+    }
+
+    #[test]
+    fn a_connection_speed_change_sets_megabits_from_the_downstream_rate() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        let mut speed = [0u8; 16];
+        speed[0] = 0xA1;
+        speed[1] = 0x2A;
+        speed[8..12].copy_from_slice(&1_000_000_000u32.to_le_bytes());
+        engine.finished(
+            Lane::Notify,
+            Outcome::Notification(&speed),
+            &mut rig.memory(),
+        );
+        assert_eq!(engine.megabits(), 1000);
+    }
+
+    #[test]
+    fn the_notification_endpoint_is_read_again_after_each_notification() {
+        let (mut engine, mut rig) = started(Kind::Ecm);
+        engine.finished(
+            Lane::Notify,
+            Outcome::Notification(&[0xA1, 0x00, 1, 0, 0, 0, 0, 0]),
+            &mut rig.memory(),
+        );
+        let mut lanes = Vec::new();
+        while let Some(request) = engine.next_request(&mut rig.memory()) {
+            lanes.push(request.lane);
+            if request.lane == Lane::Receive {
+                break;
+            }
+        }
+        assert_eq!(lanes, vec![Lane::Notify, Lane::Receive]);
+    }
+
+    #[test]
+    fn an_ncm_block_is_unpacked_into_one_receive_slot_per_datagram() {
+        let (mut engine, mut rig) = started(Kind::Ncm);
+        let request = engine.next_request(&mut rig.memory()).unwrap();
+        assert_eq!(
+            region(request),
+            (Lane::Receive, 0x82, Buffer::Scratch, 0, 4096)
+        );
+        let first: Vec<u8> = (0..70).collect();
+        let second: Vec<u8> = (100..160).collect();
+        let mut block = vec![0u8; 256];
+        block[..4].copy_from_slice(b"NCMH");
+        block[4..6].copy_from_slice(&12u16.to_le_bytes());
+        block[8..10].copy_from_slice(&200u16.to_le_bytes());
+        block[10..12].copy_from_slice(&160u16.to_le_bytes());
+        block[16..16 + 70].copy_from_slice(&first);
+        block[88..88 + 60].copy_from_slice(&second);
+        block[160..164].copy_from_slice(b"NCM0");
+        block[164..166].copy_from_slice(&24u16.to_le_bytes());
+        for (at, (offset, length)) in [(168, (16u16, 70u16)), (172, (88, 60))] {
+            block[at..at + 2].copy_from_slice(&offset.to_le_bytes());
+            block[at + 2..at + 4].copy_from_slice(&length.to_le_bytes());
+        }
+        rig.scratch[..200].copy_from_slice(&block[..200]);
+        engine.finished(Lane::Receive, Outcome::Moved(200), &mut rig.memory());
+        let mut frames = [Frame {
+            slot: SlotRef {
+                slot: 0,
+                generation: 0,
+            },
+            length: 0,
+        }; 4];
+        assert_eq!(engine.reap_received(&mut rig.memory(), &mut frames), 2);
+        assert_eq!((frames[0].slot.slot, frames[0].length), (0, 70));
+        assert_eq!((frames[1].slot.slot, frames[1].length), (1, 60));
+        assert_eq!(&rig.pool[..70], first.as_slice());
+        assert_eq!(&rig.pool[2048..2048 + 60], second.as_slice());
+    }
+
+    #[test]
+    fn an_ncm_send_wraps_the_pool_frame_in_a_block_in_the_scratch_area() {
+        let (mut engine, mut rig) = started(Kind::Ncm);
+        let datagram: Vec<u8> = (0..90).collect();
+        rig.pool[4 * 2048..4 * 2048 + 90].copy_from_slice(&datagram);
+        transmit_frame(&mut engine, 4, 90);
+        let request = next_transmit(&mut engine, &mut rig);
+        let (_, endpoint, buffer, offset, length) = region(request);
+        assert_eq!((endpoint, buffer, offset), (0x03, Buffer::Scratch, 4096));
+        let block = &rig.scratch[offset..offset + length];
+        let ntb = Ntb::parse(block).unwrap();
+        let (at, size) = ntb.datagram(block, 0).unwrap();
+        assert_eq!(&block[at..at + size], datagram.as_slice());
+    }
+}

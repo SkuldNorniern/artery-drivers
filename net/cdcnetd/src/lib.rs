@@ -6,4 +6,4 @@ pub mod engine;
 pub mod ncm;
 
 #[cfg(test)]
-mod tests;
+mod fixtures;

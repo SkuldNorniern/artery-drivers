@@ -137,3 +137,47 @@ impl Ntb {
         (offset != 0 && size != 0).then_some((offset, size))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use crate::fixtures::limits;
+    use std::vec::Vec;
+
+    #[test]
+    fn an_ntb_built_for_the_device_parses_back_to_the_datagram() {
+        let datagram: Vec<u8> = (0..60).collect();
+        let mut block = [0u8; 256];
+        let built = build(&mut block, 7, &datagram, &limits()).unwrap();
+        let ntb = Ntb::parse(&block[..built]).unwrap();
+        let (offset, length) = ntb.datagram(&block, 0).unwrap();
+        assert_eq!(&block[offset..offset + length], datagram.as_slice());
+        assert_eq!(ntb.datagram(&block, 1), None);
+    }
+
+    #[test]
+    fn an_ntb_with_the_wrong_signature_is_refused() {
+        let mut block = [0u8; 256];
+        let built = build(&mut block, 1, &[1; 60], &limits()).unwrap();
+        block[0] = b'X';
+        assert_eq!(Ntb::parse(&block[..built]), Err(Error::Signature));
+    }
+
+    #[test]
+    fn an_ntb_naming_a_datagram_past_its_block_is_refused() {
+        let mut block = [0u8; 256];
+        let built = build(&mut block, 1, &[1; 60], &limits()).unwrap();
+        let table = usize::from(u16::from_le_bytes([block[10], block[11]]));
+        block[table + 10..table + 12].copy_from_slice(&500u16.to_le_bytes());
+        assert_eq!(Ntb::parse(&block[..built]), Err(Error::Table));
+    }
+
+    #[test]
+    fn an_ntb_larger_than_the_device_accepts_is_not_built() {
+        let mut block = [0u8; 256];
+        let mut small = limits();
+        small.out_max = 64;
+        assert_eq!(build(&mut block, 1, &[1; 60], &small), None);
+    }
+}

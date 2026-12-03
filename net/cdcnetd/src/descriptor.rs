@@ -176,3 +176,56 @@ fn digit(low: u8, high: u8) -> Option<u8> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{MAC, configuration, function, mac_string};
+
+    #[test]
+    fn an_ecm_configuration_yields_its_control_and_data_interfaces() {
+        let found = parse(&configuration(0x06, 1)).unwrap();
+        assert_eq!(found, function(Kind::Ecm));
+    }
+
+    #[test]
+    fn a_cdc_subclass_0x0d_is_read_as_ncm() {
+        let found = parse(&configuration(0x0D, 1)).unwrap();
+        assert_eq!(found.kind, Kind::Ncm);
+    }
+
+    #[test]
+    fn a_configuration_without_an_ethernet_functional_descriptor_is_refused() {
+        let mut bytes = configuration(0x06, 1);
+        bytes.drain(9 + 9 + 5 + 5..9 + 9 + 5 + 5 + 13);
+        let total = bytes.len() as u16;
+        bytes[2..4].copy_from_slice(&total.to_le_bytes());
+        assert_eq!(parse(&bytes), Err(Error::NoEthernetDescriptor));
+    }
+
+    #[test]
+    fn a_union_naming_another_data_interface_is_refused() {
+        let mut bytes = configuration(0x06, 1);
+        bytes[9 + 9 + 5 + 4] = 7;
+        assert_eq!(parse(&bytes), Err(Error::NoDataEndpoints));
+    }
+
+    #[test]
+    fn a_descriptor_that_runs_past_the_buffer_is_malformed() {
+        let mut bytes = configuration(0x06, 1);
+        bytes.truncate(bytes.len() - 3);
+        assert_eq!(parse(&bytes), Err(Error::Malformed));
+    }
+
+    #[test]
+    fn a_mac_string_in_utf16_hex_is_read_back() {
+        assert_eq!(mac_from_string(&mac_string()), Some(MAC));
+    }
+
+    #[test]
+    fn a_mac_string_with_a_non_hex_digit_is_refused() {
+        let mut bytes = mac_string();
+        bytes[2] = b'z';
+        assert_eq!(mac_from_string(&bytes), None);
+    }
+}
