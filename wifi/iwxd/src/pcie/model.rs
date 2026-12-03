@@ -56,3 +56,30 @@ pub fn identify(hw: &mut impl Device, table: &'static [Model]) -> Result<&'stati
         .find(|row| row.vendor == vendor && row.device == device)
         .ok_or(Error::UnknownDevice(word))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{Fake, Options};
+
+    const OTHER_CARD: Model = Model {
+        vendor: 0x1234,
+        device: 0x5678,
+        ..AX210
+    };
+
+    #[test]
+    fn card_is_driven_by_the_model_row_whose_pci_id_it_reports() {
+        let mut fake = Fake::new(Options::synthetic());
+        assert_eq!(identify(&mut fake, &[OTHER_CARD, AX210]).unwrap(), &AX210);
+    }
+
+    #[test]
+    fn pci_id_with_no_model_row_is_refused_by_its_id() {
+        let mut fake = Fake::new(Options::synthetic());
+        assert_eq!(
+            identify(&mut fake, &[OTHER_CARD]).unwrap_err(),
+            Error::UnknownDevice(0x2725_8086)
+        );
+    }
+}

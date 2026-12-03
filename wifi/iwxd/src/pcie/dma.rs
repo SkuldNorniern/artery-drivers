@@ -147,3 +147,22 @@ fn carve(cursor: &mut Cursor, bytes: u32, align: u32) -> Option<Span> {
         device: cursor.chunk.device + u64::from(offset),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{Fake, Options};
+
+    #[test]
+    fn span_that_would_cross_four_gibibytes_is_not_handed_out() {
+        let mut fake = Fake::new(Options {
+            first_base: 0xffff_f000,
+            ..Options::synthetic()
+        });
+        let mut arena = Arena::new(16 << 20);
+        assert_eq!(
+            arena.alloc(&mut fake, 8192, 4096).unwrap_err(),
+            Error::CrossesBoundary
+        );
+    }
+}
