@@ -47,16 +47,6 @@ impl Chip {
         }
     }
 
-    pub fn writes(&self) -> Vec<(u16, Vec<u8>)> {
-        self.events
-            .iter()
-            .filter_map(|event| match event {
-                Event::Write { address, bytes } => Some((*address, bytes.clone())),
-                Event::Pause(_) => None,
-            })
-            .collect()
-    }
-
     fn page(&self) -> usize {
         usize::from(self.registers[usize::from(MCUFWDL_PAGE)] & 7)
     }

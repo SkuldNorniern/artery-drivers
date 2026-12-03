@@ -214,3 +214,239 @@ impl<B: Control> Air for Device<B> {
         self.send(frame)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Chip;
+    use crate::firmware::Image;
+    use crate::rig::{container, firmware_bytes, full_tables, rx_packet, write};
+    use ieee80211::header::{Header, SUBTYPE_PROBE_REQUEST, TYPE_MANAGEMENT};
+    use rtlusb::tables::{Kind, Tables};
+    use softmac::cipher::Cipher;
+    use softmac::link::BAND_2GHZ;
+    use softmac::session::{Session, Sink};
+    use wifiport::message::{FrameKind, MAX_BYTES, Message, Scan};
+    use wifisim::access_point::{AccessPoint, Secrets};
+    use wland::supplicant::Akm;
+
+    const ADDRESS: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+
+    #[derive(Default)]
+    struct Capture {
+        frames: Vec<(FrameKind, u8, i8, Vec<u8>)>,
+        messages: Vec<Vec<u8>>,
+    }
+
+    impl Sink for Capture {
+        fn stack(&mut self, message: &Message<'_>) {
+            let mut bytes = [0u8; MAX_BYTES];
+            let length = message.encode(&mut bytes);
+            self.messages.push(bytes[..length].to_vec());
+        }
+
+        fn frame(&mut self, kind: FrameKind, channel: u8, rssi: i8, data: &[u8]) {
+            self.frames.push((kind, channel, rssi, data.to_vec()));
+        }
+
+        fn ethernet(&mut self, _frame: &[u8]) {}
+
+        fn carrier(&mut self, _up: bool) {}
+    }
+
+    fn chip() -> Chip {
+        let mut chip = Chip::new();
+        let mut physical = vec![0x4F, 0x30 | 0x07, 0xEE, ADDRESS[0]];
+        physical.extend([
+            0x6F,
+            0x30 | 0x08,
+            ADDRESS[1],
+            ADDRESS[2],
+            ADDRESS[3],
+            ADDRESS[4],
+        ]);
+        physical.extend([ADDRESS[5], 0xEE, 0xFF]);
+        chip.efuse.fill(0xFF);
+        chip.efuse[..physical.len()].copy_from_slice(&physical);
+        chip.expected_firmware = firmware_bytes(5000)[firmware::HEADER_BYTES..].to_vec();
+        chip
+    }
+
+    fn open(chip: &mut Chip) -> Result<Device<&mut Chip>, Error> {
+        let firmware = firmware_bytes(5000);
+        let tables = full_tables();
+        open_with(chip, &firmware, &tables)
+    }
+
+    fn open_with<'a>(
+        chip: &'a mut Chip,
+        firmware: &[u8],
+        tables: &[u8],
+    ) -> Result<Device<&'a mut Chip>, Error> {
+        let images = Images {
+            firmware: Image::parse(firmware).map_err(Error::Firmware)?,
+            tables: Tables::parse(tables).unwrap(),
+        };
+        Device::open(chip, &images)
+    }
+
+    #[test]
+    fn station_address_is_read_from_the_efuse() {
+        let mut chip = chip();
+        let device = open(&mut chip).unwrap();
+        assert_eq!(device.address, ADDRESS);
+    }
+
+    #[test]
+    fn missing_required_table_section_refuses_bring_up_before_any_register_access() {
+        let mut chip = chip();
+        let tables = container(&[(Kind::Enable, vec![write(5, 1, 1)]), (Kind::Mac, vec![])]);
+        let result = open_with(&mut chip, &firmware_bytes(5000), &tables);
+        assert!(matches!(result, Err(Error::Missing(Kind::Baseband))));
+        assert!(chip.events.is_empty());
+    }
+
+    #[test]
+    fn blank_efuse_refuses_bring_up_with_no_station_address() {
+        let mut chip = chip();
+        chip.efuse.fill(0xFF);
+        assert!(matches!(open(&mut chip), Err(Error::NoAddress)));
+    }
+
+    #[test]
+    fn rejected_firmware_checksum_fails_bring_up_with_the_firmware_error() {
+        let mut chip = chip();
+        chip.expected_firmware = vec![1; 10];
+        assert!(matches!(
+            open(&mut chip),
+            Err(Error::Firmware(firmware::Error::Checksum))
+        ));
+    }
+
+    #[test]
+    fn configuration_without_bulk_endpoints_refuses_bring_up_before_any_register_write() {
+        let mut chip = chip();
+        chip.configuration.truncate(18);
+        chip.configuration[2] = 18;
+        assert!(matches!(open(&mut chip), Err(Error::Endpoints(_))));
+        assert!(chip.events.is_empty());
+    }
+
+    #[test]
+    fn channels_outside_one_to_fourteen_are_refused_and_keep_the_current_channel() {
+        let mut chip = chip();
+        let mut device = open(&mut chip).unwrap();
+        assert!(device.tune(1));
+        assert!(!device.tune(0));
+        assert!(!device.tune(15));
+        assert!(!device.tune(36));
+        assert_eq!(device.channel(), 1);
+    }
+
+    #[test]
+    fn radio_table_without_the_channel_register_refuses_every_channel() {
+        let mut chip = chip();
+        let tables = container(&[
+            (Kind::Enable, vec![]),
+            (Kind::Mac, vec![]),
+            (Kind::Baseband, vec![]),
+            (Kind::Agc, vec![]),
+            (Kind::Radio, vec![]),
+        ]);
+        let mut device = open_with(&mut chip, &firmware_bytes(5000), &tables).unwrap();
+        assert!(!device.tune(6));
+    }
+
+    #[test]
+    fn management_frames_use_the_first_bulk_out_endpoint_and_data_the_second() {
+        let mut chip = chip();
+        let mut device = open(&mut chip).unwrap();
+        assert!(device.tune(6));
+        let mut management = vec![0u8; 40];
+        management[0] = 0x40;
+        management[4] = 0xFF;
+        assert!(device.transmit(&management));
+        let mut data = vec![0u8; 100];
+        data[0] = 0x08;
+        data[4] = 0x02;
+        assert!(device.transmit(&data));
+        let (endpoint, _) = device.queue.start().unwrap();
+        assert_eq!(endpoint, 0x02);
+        device.queue.finish();
+        let (endpoint, _) = device.queue.start().unwrap();
+        assert_eq!(endpoint, 0x03);
+    }
+
+    #[test]
+    fn frame_shorter_than_an_802_11_header_is_not_queued() {
+        let mut chip = chip();
+        let mut device = open(&mut chip).unwrap();
+        assert!(!device.transmit(&[0x08; 10]));
+        assert!(device.queue.start().is_none());
+    }
+
+    #[test]
+    fn received_packets_carry_the_tuned_channel() {
+        let mut chip = chip();
+        let mut device = open(&mut chip).unwrap();
+        assert!(device.tune(11));
+        let mut buffer = rx_packet(&[1; 30], &[], 0, 0x04, 0);
+        buffer.extend(rx_packet(&[2; 30], &[], 0, 0x04, 0));
+        let received: Vec<_> = receive(device.channel(), &buffer).collect();
+        assert_eq!(received.len(), 2);
+        assert!(received.iter().all(|packet| packet.channel == 11));
+    }
+
+    #[test]
+    fn scan_probes_on_the_management_endpoint_and_lists_a_received_beacon() {
+        let mut chip = chip();
+        let mut device = open(&mut chip).unwrap();
+        let mut session = Session::new(device.address, BAND_2GHZ, Cipher::Software);
+        let mut sink = Capture::default();
+        session.command(
+            &mut device,
+            &mut sink,
+            &Message::Scan(Scan {
+                channel: 6,
+                dwell_ms: 40,
+            }),
+            0,
+        );
+        assert_eq!(device.channel(), 6);
+        let (endpoint, unit) = device.queue.start().unwrap();
+        assert_eq!(endpoint, 0x02);
+        let (header, _) = Header::parse(&unit[32..]).unwrap();
+        assert_eq!(
+            (header.kind, header.subtype),
+            (TYPE_MANAGEMENT, SUBTYPE_PROBE_REQUEST)
+        );
+        device.queue.finish();
+
+        let mut point = AccessPoint::new(
+            [2, 0, 0, 0, 0, 1],
+            b"simnet",
+            6,
+            b"correct horse",
+            Akm::Psk,
+            -42,
+            Secrets {
+                anonce: [1; 32],
+                gtk: [2; 16],
+                sae: [3; 96],
+            },
+        );
+        let beacon = point.beacon();
+        let buffer = rx_packet(&beacon, &[0x28, 0, 0, 0, 0, 0, 0, 0], 0, 0x04, 1 << 26);
+        let received: Vec<_> = receive(device.channel(), &buffer).collect();
+        for packet in &received {
+            session.receive(&mut sink, packet);
+        }
+        assert_eq!(sink.frames.len(), 1);
+        let (kind, channel, _, data) = &sink.frames[0];
+        assert_eq!((*kind, *channel), (FrameKind::Management, 6));
+        assert_eq!(data, &beacon);
+
+        session.tick(&mut device, &mut sink, 40);
+        assert_eq!(sink.messages.last().unwrap(), &[3]);
+    }
+}

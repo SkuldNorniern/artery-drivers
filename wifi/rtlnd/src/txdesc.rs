@@ -50,3 +50,31 @@ impl Descriptor {
         out[CHECKSUM_AT..CHECKSUM_AT + 2].copy_from_slice(&sum.to_le_bytes());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn txdesc_checksum_excludes_its_own_field_and_xors_to_zero() {
+        let descriptor = Descriptor {
+            length: 0x123,
+            broadcast: true,
+            queue: QUEUE_MANAGEMENT,
+            rate: 0x08,
+            sequence: 0xABC,
+        };
+        let mut bytes = [0u8; BYTES];
+        descriptor.encode(&mut bytes);
+        let all = bytes.as_chunks::<2>().0.iter().fold(0u16, |sum, pair| {
+            sum ^ u16::from_le_bytes([pair[0], pair[1]])
+        });
+        assert_eq!(all, 0);
+        let mut blank = bytes;
+        blank[CHECKSUM_AT..CHECKSUM_AT + 2].fill(0);
+        assert_eq!(
+            checksum(&blank),
+            u16::from_le_bytes([bytes[CHECKSUM_AT], bytes[CHECKSUM_AT + 1]])
+        );
+    }
+}

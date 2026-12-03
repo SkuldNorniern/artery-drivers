@@ -63,7 +63,6 @@ pub fn firmware_bytes(payload: usize) -> Vec<u8> {
     bytes
 }
 
-pub const RX_CRC_ERROR: u32 = 1 << 14;
 pub const RX_PHY_STATUS: u32 = 1 << 26;
 
 pub fn rx_packet(payload: &[u8], info: &[u8], shift: u32, rate: u32, flags: u32) -> Vec<u8> {

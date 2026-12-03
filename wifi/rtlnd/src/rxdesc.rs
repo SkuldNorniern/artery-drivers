@@ -101,3 +101,57 @@ impl<'a> Iterator for Packets<'a> {
         Some(packet)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rig::{RX_PHY_STATUS, rx_packet};
+
+    #[test]
+    fn rx_walk_yields_the_payload_of_a_single_packet() {
+        let buffer = rx_packet(&[1, 2, 3, 4, 5], &[], 0, 0x04, 0);
+        let all: Vec<_> = packets(&buffer).collect();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].data, &[1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn rx_walk_finds_each_packet_after_the_128_byte_padding_of_the_previous_one() {
+        let mut buffer = rx_packet(&[1; 100], &[], 0, 0x04, 0);
+        buffer.extend(rx_packet(&[2; 20], &[], 0, 0x04, 0));
+        buffer.extend(rx_packet(&[3; 300], &[], 0, 0x04, 0));
+        let all: Vec<_> = packets(&buffer).collect();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].data, &[1; 100][..]);
+        assert_eq!(all[1].data, &[2; 20][..]);
+        assert_eq!(all[2].data, &[3; 300][..]);
+    }
+
+    #[test]
+    fn rx_walk_ends_at_a_truncated_or_zero_length_packet() {
+        let buffer = rx_packet(&[1; 100], &[], 0, 0x04, 0);
+        assert_eq!(packets(&buffer[..BYTES + 50]).count(), 0);
+        assert_eq!(packets(&buffer[..10]).count(), 0);
+        let mut zero = buffer.clone();
+        zero[0] = 0;
+        zero[1] = 0;
+        assert_eq!(packets(&zero).count(), 0);
+        let mut two = buffer.clone();
+        two.extend(vec![0u8; 128]);
+        assert_eq!(packets(&two).count(), 1);
+    }
+
+    #[test]
+    fn rssi_floors_at_minus_110_without_a_phy_report_and_clamps_at_zero() {
+        let none = rx_packet(&[1; 10], &[], 0, 0x04, 0);
+        assert_eq!(packets(&none).next().unwrap().rssi, -110);
+        let loud = rx_packet(
+            &[1; 10],
+            &[0x3F, 0, 0, 0, 0, 0, 0, 0],
+            0,
+            0x0C,
+            RX_PHY_STATUS,
+        );
+        assert_eq!(packets(&loud).next().unwrap().rssi, 0);
+    }
+}
