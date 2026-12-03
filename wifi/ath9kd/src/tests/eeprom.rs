@@ -1,43 +1,10 @@
 use crate::eeprom::{self, BYTES, Eeprom, board, pdadc, power};
 use crate::error::Error;
 use crate::fake::Device;
-use crate::fixtures::connected;
-use std::vec::Vec;
-
-pub const VERSION: u16 = 0xE00A;
-
-pub fn image(edit: impl FnOnce(&mut [u8; BYTES])) -> [u8; BYTES] {
-    let mut bytes = [0u8; BYTES];
-    bytes[0..2].copy_from_slice(&(BYTES as u16).to_le_bytes());
-    bytes[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    bytes[18] = 1;
-    bytes[19] = 1;
-    bytes[120..123].copy_from_slice(&[0xFF; 3]);
-    bytes[183] = 0xFF;
-    bytes[198] = 0xFF;
-    bytes[213] = 0xFF;
-    edit(&mut bytes);
-    seal(&mut bytes);
-    bytes
-}
-
-pub fn seal(bytes: &mut [u8; BYTES]) {
-    bytes[2..4].fill(0);
-    let sum = words(bytes).iter().fold(0u16, |sum, word| sum ^ word);
-    bytes[2..4].copy_from_slice(&(sum ^ 0xFFFF).to_le_bytes());
-}
-
-pub fn words(bytes: &[u8; BYTES]) -> Vec<u16> {
-    bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_le_bytes(*pair))
-        .collect()
-}
+use crate::fixtures::{EEPROM_VERSION, connected, eeprom_image, words};
 
 pub fn parsed(edit: impl FnOnce(&mut [u8; BYTES])) -> Eeprom {
-    Eeprom::parse(&words(&image(edit))).expect("valid image")
+    Eeprom::parse(&words(&eeprom_image(edit))).expect("valid image")
 }
 
 fn install(device: &Device, bytes: &[u8; BYTES], magic: u16, swap: bool) {
@@ -64,20 +31,20 @@ fn valid_image_exposes_the_header_fields() {
 
 #[test]
 fn checksum_that_does_not_fold_to_all_ones_is_refused() {
-    let mut bytes = image(|_| {});
+    let mut bytes = eeprom_image(|_| {});
     bytes[100] ^= 1;
     assert_eq!(Eeprom::parse(&words(&bytes)), Err(Error::Eeprom));
 }
 
 #[test]
 fn wrong_major_version_is_refused() {
-    let bytes = image(|bytes| bytes[4..6].copy_from_slice(&0xD00Au16.to_le_bytes()));
+    let bytes = eeprom_image(|bytes| bytes[4..6].copy_from_slice(&0xD00Au16.to_le_bytes()));
     assert_eq!(Eeprom::parse(&words(&bytes)), Err(Error::Eeprom));
 }
 
 #[test]
 fn minor_version_below_the_backward_compatible_one_is_refused() {
-    let bytes = image(|bytes| bytes[4..6].copy_from_slice(&0xE000u16.to_le_bytes()));
+    let bytes = eeprom_image(|bytes| bytes[4..6].copy_from_slice(&0xE000u16.to_le_bytes()));
     assert_eq!(Eeprom::parse(&words(&bytes)), Err(Error::Eeprom));
 }
 
@@ -88,10 +55,10 @@ fn short_word_list_is_refused() {
 
 #[test]
 fn big_endian_flag_makes_multibyte_fields_read_big_endian() {
-    let bytes = image(|bytes| {
+    let bytes = eeprom_image(|bytes| {
         bytes[7] = 1;
         bytes[0..2].copy_from_slice(&(BYTES as u16).to_be_bytes());
-        bytes[4..6].copy_from_slice(&VERSION.to_be_bytes());
+        bytes[4..6].copy_from_slice(&EEPROM_VERSION.to_be_bytes());
         bytes[8..10].copy_from_slice(&0x1234u16.to_be_bytes());
         bytes[52..56].copy_from_slice(&0x0102_0304u32.to_be_bytes());
     });
@@ -152,7 +119,7 @@ fn modal_version_zero_repeats_the_first_bias_everywhere() {
 fn eeprom_is_read_through_the_register_window_in_batches_of_eight() {
     let device = Device::new();
     let mut wmi = connected(&device);
-    let bytes = image(|bytes| bytes[31] = 1);
+    let bytes = eeprom_image(|bytes| bytes[31] = 1);
     install(&device, &bytes, 0xA55A, false);
     let before = device.state().sent.len();
     let eeprom = eeprom::read(&mut wmi).expect("eeprom");
@@ -165,7 +132,7 @@ fn eeprom_is_read_through_the_register_window_in_batches_of_eight() {
 fn eeprom_stored_with_swapped_words_is_read_back_in_order() {
     let device = Device::new();
     let mut wmi = connected(&device);
-    let bytes = image(|bytes| bytes[31] = 1);
+    let bytes = eeprom_image(|bytes| bytes[31] = 1);
     install(&device, &bytes, 0x5AA5, true);
     let eeprom = eeprom::read(&mut wmi).expect("eeprom");
     assert_eq!(eeprom.tx_gain_kind(), 1);
@@ -175,7 +142,7 @@ fn eeprom_stored_with_swapped_words_is_read_back_in_order() {
 fn eeprom_without_the_magic_word_is_refused() {
     let device = Device::new();
     let mut wmi = connected(&device);
-    install(&device, &image(|_| {}), 0x1234, false);
+    install(&device, &eeprom_image(|_| {}), 0x1234, false);
     assert_eq!(eeprom::read(&mut wmi).map(|_| ()), Err(Error::Eeprom));
 }
 

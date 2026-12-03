@@ -1,9 +1,7 @@
 mod calib;
 mod chip;
-mod driver;
 mod eeprom;
 mod gain;
 mod keys;
-mod radio;
 mod reset;
 mod station;

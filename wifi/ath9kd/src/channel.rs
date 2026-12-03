@@ -83,3 +83,19 @@ pub fn synthesizer<T: Transport>(wmi: &mut Wmi<T>, channel: Channel) -> Result<(
     let select = frequency * 0x1_0000 / 15;
     wmi.put(SYNTH_CONTROL, held | 1 << 29 | 1 << 28 | select)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_gigahertz_channels_map_to_ieee_802_11_frequencies_and_reject_other_numbers() {
+        let frequency = |number| Channel::new(number).expect("channel").frequency();
+        assert_eq!(frequency(1), 2412);
+        assert_eq!(frequency(6), 2437);
+        assert_eq!(frequency(13), 2472);
+        assert_eq!(frequency(14), 2484);
+        assert!(Channel::new(0).is_none());
+        assert!(Channel::new(15).is_none());
+    }
+}
