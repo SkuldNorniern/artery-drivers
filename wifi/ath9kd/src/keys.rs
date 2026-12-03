@@ -133,3 +133,121 @@ impl Default for KeyCache {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::Device;
+    use crate::fixtures::connected;
+
+    const KEY: [u8; 16] = [
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
+        0x0F,
+    ];
+    const PEER: [u8; 6] = [0x02, 0, 0, 0, 0, 7];
+
+    #[test]
+    fn pairwise_key_bytes_read_back_from_the_five_cache_words_in_order() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let mut cache = KeyCache::new();
+        let index = cache
+            .install(&mut wmi, Slot::Pairwise, &KEY, PEER)
+            .expect("install");
+        let state = device.state();
+        let base = 0x8800 + 32 * index as u32;
+        let words = [0, 4, 8, 12, 16].map(|offset| state.registers[&(base + offset)]);
+        let read_back: Vec<u8> = words
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .enumerate()
+            .filter(|(at, _)| !matches!(at, 6 | 7 | 14 | 15))
+            .map(|(_, byte)| byte)
+            .collect();
+        assert_eq!(read_back, KEY);
+    }
+
+    #[test]
+    fn group_key_takes_its_key_id_as_the_slot_and_does_not_count_as_pairwise() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let mut cache = KeyCache::new();
+        let index = cache
+            .install(&mut wmi, Slot::Group(2), &KEY, [0x01, 0, 0x5E, 0, 0, 1])
+            .expect("install");
+        assert_eq!(index, 2);
+        assert!(!cache.has_pairwise());
+    }
+
+    #[test]
+    fn group_key_id_outside_the_four_wep_slots_is_refused() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let mut cache = KeyCache::new();
+        assert_eq!(
+            cache.install(&mut wmi, Slot::Group(4), &KEY, PEER),
+            Err(Error::Malformed)
+        );
+    }
+
+    #[test]
+    fn removing_a_pairwise_key_frees_its_slot_for_the_next_install() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let mut cache = KeyCache::new();
+        let first = cache
+            .install(&mut wmi, Slot::Pairwise, &KEY, PEER)
+            .expect("first");
+        let second = cache
+            .install(&mut wmi, Slot::Pairwise, &KEY, PEER)
+            .expect("second");
+        assert_eq!((first, second), (4, 5));
+        cache.remove(&mut wmi, first).expect("remove");
+        let again = cache
+            .install(&mut wmi, Slot::Pairwise, &KEY, PEER)
+            .expect("again");
+        assert_eq!(again, 4);
+    }
+
+    #[test]
+    fn removing_a_key_clears_its_words_and_marks_the_entry_clear() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let mut cache = KeyCache::new();
+        let index = cache
+            .install(&mut wmi, Slot::Pairwise, &KEY, PEER)
+            .expect("install");
+        cache.remove(&mut wmi, index).expect("remove");
+        let state = device.state();
+        let base = 0x8800 + 32 * index as u32;
+        assert_eq!(state.registers[&base], 0);
+        assert_eq!(state.registers[&(base + 28)], 0);
+        assert_eq!(state.registers[&(base + 20)], 7);
+        assert!(!cache.has_pairwise());
+    }
+
+    #[test]
+    fn clear_removes_every_installed_key() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let mut cache = KeyCache::new();
+        cache
+            .install(&mut wmi, Slot::Pairwise, &KEY, PEER)
+            .expect("pairwise");
+        cache
+            .install(&mut wmi, Slot::Group(1), &KEY, PEER)
+            .expect("group");
+        cache.clear(&mut wmi).expect("clear");
+        let state = device.state();
+        assert_eq!(state.registers[&(0x8800 + 32 * 4 + 20)], 7);
+        assert_eq!(state.registers[&(0x8800 + 32 + 20)], 7);
+    }
+
+    #[test]
+    fn removing_a_slot_past_the_table_is_refused() {
+        let device = Device::new();
+        let mut wmi = connected(&device);
+        let mut cache = KeyCache::new();
+        assert_eq!(cache.remove(&mut wmi, 64), Err(Error::Malformed));
+    }
+}
