@@ -92,7 +92,7 @@ mod tests {
     const STATION: Station = Station { node: 1, vif: 0 };
 
     #[test]
-    fn management_frame_is_sent_on_the_management_endpoint_after_its_header() {
+    fn management_frame_is_sent_on_management_endpoint_after_its_header() {
         let mut out = [0u8; 256];
         let frame = management_frame(30);
         let total = build(&frame, STATION, ENDPOINTS, Key::Clear, 9, &mut out).expect("build");

@@ -74,7 +74,7 @@ mod tests {
     const AGC: u32 = 0x9860;
 
     #[test]
-    fn noise_floor_load_restores_the_ceiling_after_writing_the_value() {
+    fn noise_floor_load_restores_ceiling_after_writing_value() {
         let device = settled_device();
         let mut wmi = connected(&device);
         device.state().trace.clear();
@@ -86,7 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn noise_floor_load_restarts_a_measurement_that_was_running() {
+    fn noise_floor_load_restarts_measurement_that_was_running() {
         let device = Device::new();
         let mut wmi = connected(&device);
         device.state().registers.insert(AGC, 0x8002 | 0x2_0000);
@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn noise_floor_start_updates_or_freezes_the_baseband_value() {
+    fn noise_floor_start_updates_or_freezes_baseband_value() {
         let device = Device::new();
         let mut wmi = connected(&device);
         start(&mut wmi, true).expect("update");

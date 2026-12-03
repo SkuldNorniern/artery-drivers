@@ -124,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn only_channels_the_chip_can_tune_are_accepted() {
+    fn only_channels_chip_can_tune_are_accepted() {
         let device = ready_device();
         let mut driver = Driver::new(opened(&device));
         assert!(driver.tune(6));
@@ -133,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn installing_a_pairwise_key_fills_the_hardware_cache_and_removal_clears_it() {
+    fn installing_pairwise_key_fills_hardware_cache_and_removal_clears_it() {
         let device = ready_device();
         let mut driver = Driver::new(opened(&device));
         assert_eq!(driver.install_key(&pairwise()), Ok(()));
@@ -154,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn protected_frame_goes_out_under_the_pairwise_slot_and_clear_frame_without_a_key() {
+    fn protected_frame_goes_out_under_pairwise_slot_and_clear_frame_without_key() {
         let device = ready_device();
         let mut driver = Driver::new(opened(&device));
         driver
@@ -176,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn unbinding_drops_the_keys_so_later_protected_frames_go_out_in_the_clear() {
+    fn unbinding_drops_keys_so_later_protected_frames_go_out_in_clear() {
         let device = ready_device();
         let mut driver = Driver::new(opened(&device));
         driver
@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn reception_carries_its_decryption_flag_into_the_session() {
+    fn reception_carries_its_decryption_flag_into_session() {
         let frame = data_frame(false);
         let reception = Reception {
             channel: 6,

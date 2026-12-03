@@ -56,7 +56,7 @@ mod tests {
     use crate::fixtures::connected;
 
     #[test]
-    fn revision_register_decodes_to_the_chip_version_and_revision() {
+    fn revision_register_decodes_to_chip_version_and_revision() {
         let device = Device::new();
         let mut wmi = connected(&device);
         device.state().registers.insert(0x4020, 0x0014_01FF);
@@ -70,7 +70,7 @@ mod tests {
     }
 
     #[test]
-    fn revision_nibbles_decode_to_the_version_and_revision() {
+    fn revision_nibbles_decode_to_version_and_revision() {
         assert_eq!(
             decode(0x0000_00C2),
             Chip {
@@ -81,7 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn chip_that_is_not_an_ar9271_is_refused_with_its_version() {
+    fn chip_that_is_not_ar9271_is_refused_with_its_version() {
         let device = Device::new();
         let mut wmi = connected(&device);
         device.state().registers.insert(0x4020, 0x0000_00C2);

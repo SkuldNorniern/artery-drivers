@@ -110,7 +110,7 @@ mod tests {
     }
 
     #[test]
-    fn vif_create_names_the_station_address() {
+    fn vif_create_names_station_address() {
         let device = Device::new();
         let mut wmi = connected(&device);
         create_vif(&mut wmi, ADDRESS).expect("vif");
@@ -147,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_the_access_point_node_names_the_same_node_index() {
+    fn removing_access_point_node_names_same_node_index() {
         let device = Device::new();
         let mut wmi = connected(&device);
         remove_access_point(&mut wmi, BSSID).expect("remove");

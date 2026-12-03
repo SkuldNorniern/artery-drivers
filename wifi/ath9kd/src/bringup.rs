@@ -98,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn firmware_larger_than_the_load_window_is_refused_before_any_transfer() {
+    fn firmware_larger_than_load_window_is_refused_before_any_transfer() {
         let device = Device::new();
         let result = start(device.clone(), &firmware_image(0x402001));
         assert!(matches!(result, Err(Error::FirmwareTooLarge)));
@@ -106,7 +106,7 @@ mod tests {
     }
 
     #[test]
-    fn wmi_commands_use_the_endpoint_the_target_assigns_on_connect() {
+    fn wmi_commands_use_endpoint_target_assigns_on_connect() {
         let device = Device::new();
         device.state().set_wmi_endpoint(5);
         let (_, version, _) = start(device.clone(), &firmware_image(64)).expect("bring-up");
@@ -116,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn connect_refusal_reported_by_the_target_is_surfaced_as_a_refusal() {
+    fn connect_refusal_reported_by_target_is_surfaced_as_refusal() {
         let device = Device::new();
         device.state().connect_status = 1;
         let result = start(device, &firmware_image(64));
@@ -124,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn connect_endpoint_outside_the_target_range_is_refused() {
+    fn connect_endpoint_outside_target_range_is_refused() {
         for endpoint in [0u8, 22] {
             let device = Device::new();
             device.state().connect_endpoint = endpoint;
@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn data_services_connect_before_the_pipe_credits_are_configured() {
+    fn data_services_connect_before_pipe_credits_are_configured() {
         let device = Device::new();
         let (_, _, endpoints) = start(device.clone(), &firmware_image(64)).expect("bring-up");
         let state = device.state();

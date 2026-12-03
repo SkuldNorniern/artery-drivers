@@ -147,7 +147,7 @@ mod tests {
     const PEER: [u8; 6] = [0x02, 0, 0, 0, 0, 7];
 
     #[test]
-    fn pairwise_key_bytes_read_back_from_the_five_cache_words_in_order() {
+    fn pairwise_key_bytes_read_back_from_five_cache_words_in_order() {
         let device = Device::new();
         let mut wmi = connected(&device);
         let mut cache = KeyCache::new();
@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn group_key_takes_its_key_id_as_the_slot_and_does_not_count_as_pairwise() {
+    fn group_key_takes_its_key_id_as_slot_and_does_not_count_as_pairwise() {
         let device = Device::new();
         let mut wmi = connected(&device);
         let mut cache = KeyCache::new();
@@ -180,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn group_key_id_outside_the_four_wep_slots_is_refused() {
+    fn group_key_id_outside_four_wep_slots_is_refused() {
         let device = Device::new();
         let mut wmi = connected(&device);
         let mut cache = KeyCache::new();
@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_pairwise_key_frees_its_slot_for_the_next_install() {
+    fn removing_pairwise_key_frees_its_slot_for_next_install() {
         let device = Device::new();
         let mut wmi = connected(&device);
         let mut cache = KeyCache::new();
@@ -210,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_key_clears_its_words_and_marks_the_entry_clear() {
+    fn removing_key_clears_its_words_and_marks_entry_clear() {
         let device = Device::new();
         let mut wmi = connected(&device);
         let mut cache = KeyCache::new();
@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_slot_past_the_table_is_refused() {
+    fn removing_slot_past_table_is_refused() {
         let device = Device::new();
         let mut wmi = connected(&device);
         let mut cache = KeyCache::new();

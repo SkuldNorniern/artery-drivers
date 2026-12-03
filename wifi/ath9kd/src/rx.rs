@@ -140,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn length_field_that_disagrees_with_the_payload_is_malformed() {
+    fn length_field_that_disagrees_with_payload_is_malformed() {
         let mut payload = status(0, 0xFF, &management_frame(40));
         payload[9] = 39;
         let mut buffer = [0u8; 256];
@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn phy_errors_and_frames_shorter_than_an_ieee_802_11_ack_are_dropped() {
+    fn phy_errors_and_frames_shorter_than_ieee_802_11_ack_are_dropped() {
         let mut buffer = [0u8; 256];
         assert_eq!(
             parse(&status(0x02, 0xFF, &management_frame(40)), &mut buffer),
@@ -165,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn crc_error_is_reported_on_the_status_instead_of_hiding_the_frame() {
+    fn crc_error_is_reported_on_status_instead_of_hiding_frame() {
         let mut buffer = [0u8; 256];
         let (info, _) = parse(&status(0x01, 0xFF, &management_frame(30)), &mut buffer)
             .expect("parse")
@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn alignment_padding_after_the_qos_header_is_removed() {
+    fn alignment_padding_after_qos_header_is_removed() {
         let plain = qos_data_frame(&[9; 20], false);
         let mut buffer = [0u8; 256];
         let (_, frame) = parse(
@@ -201,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn decrypt_failure_keeps_the_frame_sealed_and_sets_the_key_error() {
+    fn decrypt_failure_keeps_frame_sealed_and_sets_key_error() {
         let sealed = qos_data_frame(&[1; 40], true);
         let mut buffer = [0u8; 256];
         let (info, frame) = parse(
@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn htc_frames_from_endpoints_outside_the_list_are_ignored() {
+    fn htc_frames_from_endpoints_outside_list_are_ignored() {
         let payload = status(0, 0xFF, &management_frame(40));
         let mut with_trailer = payload.clone();
         with_trailer.extend_from_slice(&[1, 2, 3, 4]);

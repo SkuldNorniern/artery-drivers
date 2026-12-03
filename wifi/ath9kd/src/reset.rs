@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn power_on_reports_the_rtc_register_that_never_wakes() {
+    fn power_on_reports_rtc_register_that_never_wakes() {
         let device = Device::new();
         let mut wmi = connected(&device);
         assert_eq!(power_on(&mut wmi), Err(Error::Timeout(0x7044)));
@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn chip_reset_is_warm_when_the_mac_was_idle() {
+    fn chip_reset_is_warm_when_mac_was_idle() {
         let device = awake();
         let mut wmi = connected(&device);
         device.state().trace.clear();
@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn first_chip_reset_holds_the_radio_in_reset_and_gates_the_mac_last() {
+    fn first_chip_reset_holds_radio_in_reset_and_gates_mac_last() {
         let device = awake();
         let mut wmi = connected(&device);
         device.state().trace.clear();
@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn later_chip_resets_leave_the_radio_reset_control_alone() {
+    fn later_chip_resets_leave_radio_reset_control_alone() {
         let device = awake();
         let mut wmi = connected(&device);
         device.state().trace.clear();
@@ -219,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn wake_runs_the_power_on_sequence_when_the_rtc_reports_shutdown() {
+    fn wake_runs_power_on_sequence_when_rtc_reports_shutdown() {
         let device = Device::new();
         let mut wmi = connected(&device);
         device.state().registers.insert(0x7044, 1);
@@ -228,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn baseband_activation_enables_the_baseband_after_the_synthesizer_delay() {
+    fn baseband_activation_enables_baseband_after_synthesizer_delay() {
         let device = awake();
         let mut wmi = connected(&device);
         device.state().registers.insert(0x9914, 0x4_03E8);

@@ -111,7 +111,7 @@ mod tests {
     };
 
     #[test]
-    fn ani_cck_detect_write_changes_only_the_weak_signal_bits() {
+    fn ani_cck_detect_write_changes_only_weak_signal_bits() {
         let device = Device::new();
         device.state().registers.insert(CCK_DETECT, 0xFFFF_FFC0);
         let mut wmi = connected(&device);
@@ -120,19 +120,19 @@ mod tests {
     }
 
     #[test]
-    fn eeprom_tx_gain_type_one_selects_the_high_power_table() {
+    fn eeprom_tx_gain_type_one_selects_high_power_table() {
         assert_eq!(TxGain::from_eeprom(1), TxGain::High);
     }
 
     #[test]
-    fn every_other_eeprom_tx_gain_type_selects_the_normal_table() {
+    fn every_other_eeprom_tx_gain_type_selects_normal_table() {
         for kind in [0, 2, 3, 0xFF] {
             assert_eq!(TxGain::from_eeprom(kind), TxGain::Normal);
         }
     }
 
     #[test]
-    fn tx_gain_table_rows_reach_the_chip_in_the_column_for_the_channel_mode() {
+    fn tx_gain_table_rows_reach_chip_in_column_for_channel_mode() {
         for gain in [TxGain::Normal, TxGain::High] {
             let device = Device::new();
             let mut wmi = connected(&device);
@@ -144,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn tx_gain_rows_are_written_after_the_mode_rows_and_before_the_common_rows() {
+    fn tx_gain_rows_are_written_after_mode_rows_and_before_common_rows() {
         let device = Device::new();
         let mut wmi = connected(&device);
         device.state().trace.clear();

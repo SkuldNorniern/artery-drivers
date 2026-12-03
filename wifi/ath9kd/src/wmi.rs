@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn command_gives_up_after_a_bounded_number_of_unrelated_frames() {
+    fn command_gives_up_after_bounded_number_of_unrelated_frames() {
         let device = Device::new();
         let mut wmi = connected(&device);
         device.state().chatter = true;
@@ -201,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn register_read_returns_the_last_value_written_to_that_address() {
+    fn register_read_returns_last_value_written_to_that_address() {
         let device = Device::new();
         let mut wmi = connected(&device);
         wmi.write([Write {

@@ -112,7 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn leakage_calibration_reports_the_agc_register_when_it_never_completes() {
+    fn leakage_calibration_reports_agc_register_when_it_never_completes() {
         let device = Device::new();
         let mut wmi = connected(&device);
         assert_eq!(
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn periodic_calibration_waits_for_its_interval_and_runs_the_long_cycle_every_thirty_seconds() {
+    fn periodic_calibration_waits_for_its_interval_and_runs_long_cycle_every_thirty_seconds() {
         let device = settled_device();
         let mut wmi = connected(&device);
         let mut calibration = Calibration::init(&mut wmi, 0).expect("init");

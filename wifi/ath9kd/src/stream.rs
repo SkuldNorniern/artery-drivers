@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn transmit_packet_larger_than_the_output_buffer_is_refused() {
+    fn transmit_packet_larger_than_output_buffer_is_refused() {
         let mut out = [0u8; 4];
         assert_eq!(frame(&[0; 8], &mut out), Err(Error::TooLong));
     }
@@ -152,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn any_split_of_the_stream_yields_the_same_packets() {
+    fn any_split_of_stream_yields_same_packets() {
         let bytes = stream_of(&[&[7; 13], &[8; 4], &[9; 30]]);
         for cut in 0..=bytes.len() {
             let mut deframer = Deframer::new();
@@ -165,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn wrong_tag_drops_the_transfer_and_the_next_transfer_resynchronises() {
+    fn wrong_tag_drops_transfer_and_next_transfer_resynchronises() {
         let mut bytes = stream_of(&[&[1; 4]]);
         bytes[2] ^= 0xFF;
         bytes.extend_from_slice(&stream_of(&[&[2; 4]]));
@@ -179,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn packet_larger_than_the_buffer_is_skipped_without_losing_sync() {
+    fn packet_larger_than_buffer_is_skipped_without_losing_sync() {
         let big = vec![0xAA; 5000];
         let bytes = stream_of(&[&big, &[4; 4]]);
         let mut deframer = Deframer::new();

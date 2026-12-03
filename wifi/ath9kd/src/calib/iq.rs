@@ -104,7 +104,7 @@ mod tests {
     const TIMING: u32 = 0x9920;
 
     #[test]
-    fn iq_coefficients_follow_the_measured_power_and_correlation_sign() {
+    fn iq_coefficients_follow_measured_power_and_correlation_sign() {
         assert_eq!(coefficients(0x1_0000, 0x8000, 0x1000), Some((54, 15)));
         assert_eq!(coefficients(0x1_0000, 0x8000, 0xFFFF_F000), Some((10, 15)));
         assert_eq!(coefficients(0x4000, 0x8000, 0x1000), Some((43, -16)));
@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn iq_correction_is_programmed_only_once_the_hardware_finishes() {
+    fn iq_correction_is_programmed_only_once_hardware_finishes() {
         let device = Device::new();
         let mut wmi = connected(&device);
         {

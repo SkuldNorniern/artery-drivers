@@ -350,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn open_identifies_the_chip_and_takes_the_station_address_from_the_eeprom() {
+    fn open_identifies_chip_and_takes_station_address_from_eeprom() {
         let device = ready_device();
         let radio = opened(&device);
         assert_eq!(
@@ -365,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn open_refuses_a_chip_that_is_not_an_ar9271() {
+    fn open_refuses_chip_that_is_not_ar9271() {
         let device = ready_device();
         device.state().registers.insert(0x4020, 0xC2);
         let wmi = connected(&device);
@@ -398,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn tune_writes_the_station_address_little_endian_and_leaves_no_association() {
+    fn tune_writes_station_address_little_endian_and_leaves_no_association() {
         let state = tuned(1);
         let state = state.state();
         assert_eq!(state.registers[&0x8000], u32::from_le_bytes([2, 0, 0, 0]));
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_tune_gates_the_mac_through_the_power_down_control() {
+    fn only_first_tune_gates_mac_through_power_down_control() {
         let device = ready_device();
         let mut radio = opened(&device);
         radio
@@ -445,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn tune_reports_the_register_that_never_settles() {
+    fn tune_reports_register_that_never_settles() {
         let device = ready_device();
         device.state().clears.clear();
         let mut radio = opened(&device);
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn attach_creates_the_station_interface_before_its_node() {
+    fn attach_creates_station_interface_before_its_node() {
         let device = ready_device();
         let mut radio = opened(&device);
         let before = commands(&device).len();
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn bind_creates_the_access_point_node_before_rates_and_association() {
+    fn bind_creates_access_point_node_before_rates_and_association() {
         let device = ready_device();
         let mut radio = opened(&device);
         radio
@@ -493,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn unbind_clears_the_pairwise_key_slot_and_the_association() {
+    fn unbind_clears_pairwise_key_slot_and_association() {
         let device = ready_device();
         let mut radio = opened(&device);
         radio.bind([1, 2, 3, 4, 5, 6], 3, &[2]).expect("bind");
@@ -507,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn management_frames_before_binding_go_through_the_interface_node() {
+    fn management_frames_before_binding_go_through_interface_node() {
         let device = ready_device();
         let mut radio = opened(&device);
         radio
@@ -517,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn frames_to_the_bound_access_point_use_its_node() {
+    fn frames_to_bound_access_point_use_its_node() {
         let device = ready_device();
         let mut radio = opened(&device);
         let bssid = [1, 2, 3, 4, 5, 6];
@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn received_frames_are_delivered_with_the_channel_and_signal() {
+    fn received_frames_are_delivered_with_channel_and_signal() {
         let device = ready_device();
         let mut radio = opened(&device);
         radio
@@ -549,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn bulk_frames_on_the_control_and_wmi_endpoints_are_not_delivered() {
+    fn bulk_frames_on_control_and_wmi_endpoints_are_not_delivered() {
         let device = ready_device();
         let mut radio = opened(&device);
         for endpoint in [0, 2] {
@@ -583,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn a_transfer_with_a_bad_tag_is_dropped_and_later_transfers_still_arrive() {
+    fn transfer_with_bad_tag_is_dropped_and_later_transfers_still_arrive() {
         let device = ready_device();
         let mut radio = opened(&device);
         let mut bad = stream_around(9, &received_beacon());

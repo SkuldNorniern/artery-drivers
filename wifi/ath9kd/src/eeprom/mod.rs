@@ -407,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn parsed_image_exposes_the_revision_tx_mask_and_gain_kind_it_was_built_with() {
+    fn parsed_image_exposes_revision_tx_mask_and_gain_kind_it_was_built_with() {
         let eeprom = parsed_eeprom(|bytes| {
             bytes[19] = 1;
             bytes[31] = 1;
@@ -425,19 +425,19 @@ mod tests {
     }
 
     #[test]
-    fn major_version_other_than_the_supported_one_is_refused() {
+    fn major_version_other_than_supported_one_is_refused() {
         let bytes = eeprom_image(|bytes| bytes[4..6].copy_from_slice(&0xD00Au16.to_le_bytes()));
         assert_eq!(Eeprom::parse(&words(&bytes)), Err(Error::Eeprom));
     }
 
     #[test]
-    fn minor_version_below_the_backward_compatible_one_is_refused() {
+    fn minor_version_below_backward_compatible_one_is_refused() {
         let bytes = eeprom_image(|bytes| bytes[4..6].copy_from_slice(&0xE000u16.to_le_bytes()));
         assert_eq!(Eeprom::parse(&words(&bytes)), Err(Error::Eeprom));
     }
 
     #[test]
-    fn word_list_shorter_than_the_header_is_refused_without_panicking() {
+    fn word_list_shorter_than_header_is_refused_without_panicking() {
         assert_eq!(Eeprom::parse(&[0; 10]), Err(Error::Malformed));
     }
 
@@ -457,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn eeprom_read_goes_through_the_register_window_and_returns_the_stored_image() {
+    fn eeprom_read_goes_through_register_window_and_returns_stored_image() {
         let device = Device::new();
         let mut wmi = connected(&device);
         let bytes = eeprom_image(|bytes| bytes[31] = 1);
@@ -477,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn eeprom_without_the_magic_word_is_refused() {
+    fn eeprom_without_magic_word_is_refused() {
         let device = Device::new();
         let mut wmi = connected(&device);
         install(&device, &eeprom_image(|_| {}), 0x1234, false);
@@ -485,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn eeprom_read_times_out_instead_of_spinning_on_a_busy_window() {
+    fn eeprom_read_times_out_instead_of_spinning_on_busy_window() {
         let device = Device::new();
         let mut wmi = connected(&device);
         device.state().registers.insert(WINDOW, 0x1_0000);

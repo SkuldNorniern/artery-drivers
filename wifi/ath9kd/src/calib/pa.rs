@@ -160,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn pa_offset_search_sets_each_bit_from_the_comparator_output() {
+    fn pa_offset_search_sets_each_bit_from_comparator_output() {
         let search = |comparator: u32| {
             let device = Device::new();
             let mut wmi = connected(&device);
@@ -175,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn unchanged_pa_offset_grows_the_skip_interval_up_to_eight() {
+    fn unchanged_pa_offset_grows_skip_interval_up_to_eight() {
         let device = Device::new();
         let mut wmi = connected(&device);
         let mut skip = Skip::new();
