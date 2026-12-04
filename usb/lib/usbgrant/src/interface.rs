@@ -17,6 +17,7 @@ const LANES: usize = 4;
 const USB_KEY: u64 = 1;
 const MICROSECONDS_PER_MILLISECOND: u32 = 1000;
 const NANOSECONDS_PER_MICROSECOND: u64 = 1000;
+const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
 
 struct Lane {
     pipe: Pipe,
@@ -285,6 +286,21 @@ impl Control for Interface {
 }
 
 impl Pipes for Interface {
+    fn await_completion(&mut self, timeout_ms: u32) -> Result<u32, Fault> {
+        let started = monotonic_ns().unwrap_or(0);
+        let mut events = [WaitEvent::empty(); 2];
+        match self
+            .kernel
+            .wait(&self.blocking, &mut events, i64::from(timeout_ms))
+            .errno
+        {
+            0 | abi_errno::ETIMEDOUT => {}
+            _ => return Err(Fault::Disconnected),
+        }
+        let spent_ns = monotonic_ns().unwrap_or(started).saturating_sub(started);
+        Ok(u32::try_from(spent_ns / NANOSECONDS_PER_MILLISECOND).unwrap_or(u32::MAX))
+    }
+
     fn send(&mut self, pipe: Pipe, data: &[u8]) -> Result<(), Fault> {
         if pipe.transfer != TRANSFER_BULK {
             self.submit_bytes(pipe, data)?;

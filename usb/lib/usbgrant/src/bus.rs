@@ -97,15 +97,24 @@ pub trait Pipes: Control {
         })
     }
 
+    fn await_completion(&mut self, _timeout_ms: u32) -> Result<u32, Fault> {
+        self.pause(1000);
+        Ok(1)
+    }
+
     fn receive(&mut self, pipe: Pipe, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
         self.submit_in(pipe, out.len())?;
-        for _ in 0..timeout_ms {
+        let mut remaining = timeout_ms;
+        loop {
             if let Some(done) = self.collect_in(pipe, out) {
                 return done;
             }
-            self.pause(1000);
+            if remaining == 0 {
+                return Err(Fault::Timeout);
+            }
+            let spent = self.await_completion(remaining)?;
+            remaining = remaining.saturating_sub(spent.max(1));
         }
-        Err(Fault::Timeout)
     }
 }
 
