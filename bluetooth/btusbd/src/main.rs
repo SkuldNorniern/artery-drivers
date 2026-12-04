@@ -237,9 +237,10 @@ fn main() -> ! {
     let identity = identify(&mut link);
     let identity = match identity {
         Ok(identity) => identity,
-        Err(_) => {
+        Err(error) => {
             say(&mut kernel, console, |line| {
-                line.text(b"controller identification failed");
+                line.text(b"controller identification failed: ")
+                    .text(error.reason().as_bytes());
             });
             exit(&mut kernel, 1)
         }
