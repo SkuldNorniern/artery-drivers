@@ -195,6 +195,10 @@ impl Fake {
         }
     }
 
+    pub fn register(&self, offset: u32) -> u32 {
+        self.regs.get(&offset).copied().unwrap_or(0)
+    }
+
     pub fn set_register(&mut self, offset: u32, value: u32) {
         self.regs.insert(offset, value);
     }

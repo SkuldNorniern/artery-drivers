@@ -2,6 +2,7 @@ use super::boot::{self, start};
 use super::dma::{Arena, CHUNK_LIMIT, Error as DmaError};
 use super::interrupt::Mode;
 use super::model::{self, AX210, Model};
+use super::regs::{GIO_REG, GIO_REG_L0S_DISABLED};
 use super::rx::PACKET_MAX;
 use super::{Error, device::Device};
 use crate::fake::{Fake, Frame, Options};
@@ -461,6 +462,12 @@ fn a_function_refused_in_d3_comes_up_after_a_function_level_reset() {
     let running = start(&mut fake, &mut arena, &ucode);
     assert!(running.is_ok(), "{:?}", running.err());
     assert!(fake.violations.is_empty(), "{:?}", fake.violations);
+}
+
+#[test]
+fn bring_up_keeps_the_link_out_of_l0s() {
+    let (fake, _, _) = alive(Options::synthetic());
+    assert_ne!(fake.register(GIO_REG) & GIO_REG_L0S_DISABLED, 0);
 }
 
 #[test]
