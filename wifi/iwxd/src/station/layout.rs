@@ -49,7 +49,6 @@ pub const SESSION_PROTECTION_NOTIF: Id = Id::new(MAC_CONF, 0xfb);
 pub const CAPA_ULTRA_HIGH_BAND: u32 = 48;
 
 pub const PHY_CONTEXT_VERSIONS: [u8; 2] = [3, 4];
-pub const SCAN_REQUEST_VERSION: u8 = 17;
 pub const SCD_QUEUE_VERSION: u8 = 3;
 pub const TX_NOTIF_RATE_V2_AFTER: u8 = 6;
 
@@ -253,7 +252,24 @@ pub mod scd_queue {
 }
 
 pub mod scan_request {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Layout {
+        pub version: u8,
+        pub bytes: usize,
+        pub channels_max: usize,
+    }
+
     pub const BYTES: usize = 1940;
+    pub const CHANNELS_MAX: usize = 67;
+
+    pub static LAYOUTS: [Layout; 1] = [V17];
+
+    pub const V17: Layout = Layout {
+        version: 17,
+        bytes: BYTES,
+        channels_max: CHANNELS_MAX,
+    };
+
     pub const PRIORITY: usize = 4;
     pub const GENERAL: usize = 8;
     pub const GENERAL_FLAGS: usize = 8;
@@ -270,7 +286,6 @@ pub mod scan_request {
     pub const CHANNELS_COUNT: usize = 45;
     pub const CHANNELS_FIRST: usize = 48;
     pub const CHANNEL_BYTES: usize = 8;
-    pub const CHANNELS_MAX: usize = 67;
     pub const CHANNEL_FLAGS: usize = 0;
     pub const CHANNEL_NUMBER: usize = 4;
     pub const CHANNEL_ITERATIONS: usize = 6;

@@ -317,7 +317,10 @@ pub struct ScanRequest<'a> {
     pub channels: &'a [Channel],
 }
 
-pub fn scan_request(request: &ScanRequest<'_>) -> [u8; scan_request::BYTES] {
+pub fn scan_request(
+    layout: &scan_request::Layout,
+    request: &ScanRequest<'_>,
+) -> Encoded<{ scan_request::BYTES }> {
     let mut out = [0u8; scan_request::BYTES];
     let mut put = Put(&mut out);
     put.u32(scan_request::PRIORITY, scan_request::PRIORITY_EXT_6);
@@ -350,7 +353,7 @@ pub fn scan_request(request: &ScanRequest<'_>) -> [u8; scan_request::BYTES] {
     );
     put.u32(scan_request::GENERAL_PRIORITY, scan_request::PRIORITY_EXT_6);
     put.u8(scan_request::CHANNELS, scan_request::CHANNEL_ORDER);
-    let count = request.channels.len().min(scan_request::CHANNELS_MAX);
+    let count = request.channels.len().min(layout.channels_max);
     put.u8(scan_request::CHANNELS_COUNT, count as u8);
     put.u8(scan_request::OVERRIDES, scan_request::OVERRIDE_GO_FRIENDLY);
     put.u8(scan_request::OVERRIDES + 1, scan_request::OVERRIDE_SOCIAL);
@@ -394,7 +397,10 @@ pub fn scan_request(request: &ScanRequest<'_>) -> [u8; scan_request::BYTES] {
         put.u16(at, offset as u16);
         put.u16(at + 2, length as u16);
     }
-    out
+    Encoded {
+        bytes: out,
+        length: layout.bytes,
+    }
 }
 
 pub struct TxHead<'a> {
@@ -459,10 +465,14 @@ mod tests {
             number: 1,
             band_24g: true,
         }];
-        let request = scan_request(&ScanRequest {
-            address: SELF,
-            channels: &channels,
-        });
+        let request = scan_request(
+            &scan_request::V17,
+            &ScanRequest {
+                address: SELF,
+                channels: &channels,
+            },
+        );
+        let request = request.as_slice();
         assert_eq!(request[scan_request::CHANNELS_COUNT], 1);
         let probe = scan_request::PROBE_BUFFER;
         assert_eq!(request[probe], 0x40);

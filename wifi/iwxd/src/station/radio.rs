@@ -4,9 +4,9 @@ use super::layout::{
     CONTEXT_MODIFY, CONTEXT_REMOVE, DQA_ENABLE, INIT_EXTENDED_CFG, Id, LMAC_5G, LMAC_24G,
     MAC_CONTEXT, MCAST_FILTER, MCC_SOURCE_GET_CURRENT, NVM_ACCESS_COMPLETE, NVM_GET_INFO,
     PHY_CONTEXT, PHY_CONTEXT_VERSIONS, REMOVE_STA, SCAN_ABORT, SCAN_CONFIG, SCAN_REQUEST,
-    SCAN_REQUEST_VERSION, SCD_QUEUE_CONFIG, SCD_QUEUE_VERSION, SESSION_PROTECTION,
-    SOC_CONFIGURATION, STATUS_SUCCESS, TX_ANT_CONFIG, TX_COMMAND, TX_NOTIF_RATE_V2_AFTER,
-    TX_QUEUE_ID, WORLD_DOMAIN, csr, scan_request, tx_command,
+    SCD_QUEUE_CONFIG, SCD_QUEUE_VERSION, SESSION_PROTECTION, SOC_CONFIGURATION, STATUS_SUCCESS,
+    TX_ANT_CONFIG, TX_COMMAND, TX_NOTIF_RATE_V2_AFTER, TX_QUEUE_ID, WORLD_DOMAIN, csr,
+    scan_request, tx_command,
 };
 use super::notify;
 use super::queue::{self, TxQueue};
@@ -88,6 +88,7 @@ pub struct Radio {
     host: Host,
     queue: TxQueue,
     firmware: Firmware,
+    scan: &'static scan_request::Layout,
     address: Address,
     rx_chains: u32,
     band_5g: bool,
@@ -110,10 +111,12 @@ impl Radio {
     ) -> Result<Self, Error> {
         let built = TxQueue::build(hw, arena);
         let queue = step(hw, b"txq-memory", built)?;
+        let scan = Self::check_versions(&firmware, hw)?;
         let mut radio = Self {
             host,
             queue,
             firmware,
+            scan,
             address: [0; 6],
             rx_chains: 0,
             band_5g: true,
@@ -126,7 +129,6 @@ impl Radio {
             parked: Vec::new(),
             buffer: [0; PACKET_MAX],
         };
-        radio.check_versions(hw)?;
         radio.initialise(hw)?;
         Ok(radio)
     }
@@ -143,21 +145,25 @@ impl Radio {
         self.host.acknowledge(hw)
     }
 
-    fn check_versions(&self, hw: &mut impl Hardware) -> Result<(), Error> {
+    fn check_versions(
+        firmware: &Firmware,
+        hw: &mut impl Hardware,
+    ) -> Result<&'static scan_request::Layout, Error> {
+        let scan_versions = scan_request::LAYOUTS.map(|layout| layout.version);
         let rows: [(&'static [u8], Option<u8>, &[u8]); 3] = [
             (
                 b"version-phy-context",
-                self.firmware.phy_context,
+                firmware.phy_context,
                 &PHY_CONTEXT_VERSIONS,
             ),
             (
                 b"version-scan-request",
-                self.firmware.scan_request,
-                &[SCAN_REQUEST_VERSION],
+                firmware.scan_request,
+                &scan_versions,
             ),
             (
                 b"version-scd-queue",
-                self.firmware.scd_queue,
+                firmware.scd_queue,
                 &[SCD_QUEUE_VERSION],
             ),
         ];
@@ -172,7 +178,13 @@ impl Radio {
                 None => hw.report(name, b"absent"),
             }
         }
-        Ok(())
+        match firmware.scan_request {
+            Some(version) => scan_request::LAYOUTS
+                .iter()
+                .find(|layout| layout.version == version)
+                .ok_or(Error::Version(version)),
+            None => Ok(&scan_request::LAYOUTS[scan_request::LAYOUTS.len() - 1]),
+        }
     }
 
     fn command(&mut self, hw: &mut impl Hardware, id: Id, payload: &[u8]) -> Result<usize, Error> {
@@ -431,7 +443,7 @@ impl Radio {
         }; scan_request::CHANNELS_MAX];
         let mut count = 0;
         for (number, _, _) in sweep {
-            if (number >= FIRST_5GHZ_CHANNEL && !self.band_5g) || count == channels.len() {
+            if (number >= FIRST_5GHZ_CHANNEL && !self.band_5g) || count == self.scan.channels_max {
                 continue;
             }
             channels[count] = Channel {
@@ -443,11 +455,16 @@ impl Radio {
         if count == 0 {
             return Err(Refusal::NoChannel);
         }
-        let request = encode::scan_request(&ScanRequest {
-            address: self.address,
-            channels: &channels[..count],
-        });
-        let sent = self.command(hw, SCAN_REQUEST, &request).map(|_| ());
+        let request = encode::scan_request(
+            self.scan,
+            &ScanRequest {
+                address: self.address,
+                channels: &channels[..count],
+            },
+        );
+        let sent = self
+            .command(hw, SCAN_REQUEST, request.as_slice())
+            .map(|_| ());
         if step(hw, b"scan-request", sent).is_err() {
             return Err(Refusal::Busy);
         }
