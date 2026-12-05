@@ -80,14 +80,15 @@ impl Nic {
     fn attach(kernel: &mut Kernel, function: &CapabilityHandle) -> Result<Self, &'static [u8]> {
         let mut region = CapabilityHandle::empty();
         let mut base = 0u64;
-        if kernel.pci_bar_region(function, BAR, &mut region).errno != 0
-            || kernel.region_map(&region, &mut base).errno != 0
+        if kernel.pci_bar_region(function, BAR, &mut region).status != 0
+            || kernel.region_map(&region, &mut base).status != 0
         {
             return Err(b"registers did not map");
         }
         let command = kernel.pci_config_read(function, COMMAND, 2);
-        let wanted = command.result as u64 | COMMAND_MEMORY_AND_MASTER;
-        if command.errno != 0 || kernel.pci_config_write(function, COMMAND, 2, wanted).errno != 0 {
+        let wanted = command.result | COMMAND_MEMORY_AND_MASTER;
+        if command.status != 0 || kernel.pci_config_write(function, COMMAND, 2, wanted).status != 0
+        {
             return Err(b"bus mastering was refused");
         }
         let (Some(rings), Some(pool)) = (
@@ -133,16 +134,16 @@ impl Nic {
         bringup::begin_reset(&mut bar);
         bar.kernel.wait_ms(RESET_SETTLE_MS);
         let command = bar.kernel.pci_config_read(function, COMMAND, 2);
-        if command.errno != 0
+        if command.status != 0
             || bar
                 .kernel
                 .pci_config_write(
                     function,
                     COMMAND,
                     2,
-                    command.result as u64 | COMMAND_MEMORY_AND_MASTER,
+                    command.result | COMMAND_MEMORY_AND_MASTER,
                 )
-                .errno
+                .status
                 != 0
         {
             return Err(b"bus mastering was refused after reset");

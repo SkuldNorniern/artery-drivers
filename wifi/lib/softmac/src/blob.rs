@@ -16,7 +16,7 @@ const PAGE: u64 = 4096;
 
 pub fn wait_readable(kernel: &mut Kernel, channel: &CapabilityHandle, timeout_ms: i64) -> bool {
     let mut wait = CapabilityHandle::empty();
-    if kernel.wait_create(&mut wait).errno != 0 {
+    if kernel.wait_create(&mut wait).status != 0 {
         return false;
     }
     let registration = WaitRegistration {
@@ -27,8 +27,8 @@ pub fn wait_readable(kernel: &mut Kernel, channel: &CapabilityHandle, timeout_ms
         source: WAIT_SOURCE_CHANNEL_READABLE,
     };
     let mut events = [WaitEvent::empty(); 2];
-    let ready = kernel.wait_register(&registration).errno == 0
-        && kernel.wait(&wait, &mut events, timeout_ms).errno == 0;
+    let ready = kernel.wait_register(&registration).status == 0
+        && kernel.wait(&wait, &mut events, timeout_ms).status == 0;
     let _ = kernel.wait_close(&wait);
     ready
 }
@@ -43,7 +43,7 @@ pub fn open_session(kernel: &mut Kernel, connector: &CapabilityHandle) -> Option
     };
     if kernel
         .channel_send(&header, control::as_bytes(&request), &[])
-        .errno
+        .status
         != 0
         || !wait_readable(kernel, connector, WAIT_TIMEOUT_NONE)
     {
@@ -59,7 +59,7 @@ pub fn open_session(kernel: &mut Kernel, connector: &CapabilityHandle) -> Option
     let mut result = abi_channel::ChannelRecvResult::empty();
     if kernel
         .channel_recv(&header, &mut payload, &mut handles, &mut result)
-        .errno
+        .status
         != 0
     {
         return None;
@@ -100,7 +100,7 @@ pub fn fetch(
     let rights = (MMAP_RIGHT_READ | MMAP_RIGHT_WRITE) as u32;
     if kernel
         .mem_object_create(u64::from(length).next_multiple_of(PAGE), &mut object)
-        .errno
+        .status
         != 0
     {
         return Err(b"no memory for the blob");
@@ -108,7 +108,7 @@ pub fn fetch(
     let mut duplicate = CapabilityHandle::empty();
     if kernel
         .mem_object_narrow(&object, rights, &mut duplicate)
-        .errno
+        .status
         != 0
     {
         return Err(b"no memory for the blob");
@@ -122,7 +122,7 @@ pub fn fetch(
     let mut read_only = CapabilityHandle::empty();
     if kernel
         .mem_object_narrow(&object, MMAP_RIGHT_READ as u32, &mut read_only)
-        .errno
+        .status
         != 0
     {
         return Err(b"map refused");
@@ -131,7 +131,7 @@ pub fn fetch(
     let mut base = 0u64;
     if kernel
         .mem_object_map(&read_only, MMAP_RIGHT_READ as u32, &mut base)
-        .errno
+        .status
         != 0
     {
         return Err(b"map refused");

@@ -13,13 +13,13 @@ pub struct Region {
 impl Region {
     pub fn create(kernel: &mut Kernel, bytes: usize) -> Result<Self, i32> {
         let mut object = CapabilityHandle::empty();
-        let created = kernel.mem_object_create(bytes as u64, &mut object).errno;
+        let created = kernel.mem_object_create(bytes as u64, &mut object).status;
         if created != 0 {
             return Err(created);
         }
         let mut base = 0u64;
         let rights = (MMAP_RIGHT_READ | MMAP_RIGHT_WRITE) as u32;
-        let mapped = kernel.mem_object_map(&object, rights, &mut base).errno;
+        let mapped = kernel.mem_object_map(&object, rights, &mut base).status;
         if mapped != 0 || base == 0 {
             return Err(if mapped != 0 {
                 mapped

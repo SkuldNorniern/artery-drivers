@@ -149,7 +149,7 @@ struct Windows {
 
 fn find_windows(kernel: &mut Kernel, function: &CapabilityHandle) -> Option<Windows> {
     let status = kernel.pci_config_read(function, STATUS_REGISTER, 2);
-    if status.errno != 0 || status.result as u64 & CAPABILITY_LIST_BIT == 0 {
+    if status.status != 0 || status.result & CAPABILITY_LIST_BIT == 0 {
         return None;
     }
     let mut windows = Windows {
@@ -160,13 +160,13 @@ fn find_windows(kernel: &mut Kernel, function: &CapabilityHandle) -> Option<Wind
     };
     let mut at = kernel
         .pci_config_read(function, CAPABILITY_POINTER, 1)
-        .result as u64
+        .result
         & 0xFC;
     for _ in 0..48 {
         if at < 0x40 {
             break;
         }
-        let head = kernel.pci_config_read(function, at, 4).result as u64;
+        let head = kernel.pci_config_read(function, at, 4).result;
         if head & 0xFF == VENDOR_CAPABILITY {
             let kind = (head >> 24) as u8;
             let bar = kernel.pci_config_read(function, at + 4, 1).result as u8;
@@ -192,9 +192,9 @@ fn map_bar(kernel: &mut Kernel, function: &CapabilityHandle, bar: u8) -> Option<
     let mut base = 0u64;
     if kernel
         .pci_bar_region(function, u64::from(bar), &mut region)
-        .errno
+        .status
         != 0
-        || kernel.region_map(&region, &mut base).errno != 0
+        || kernel.region_map(&region, &mut base).status != 0
     {
         return None;
     }
@@ -304,10 +304,10 @@ impl Disk for Block {
     ) -> Result<(Self, BlockProviderInfo), &'static [u8]> {
         let function = function.ok_or(b"no PCI function granted".as_slice())?;
         let command = kernel.pci_config_read(function, COMMAND, 2);
-        if command.errno != 0
+        if command.status != 0
             || kernel
-                .pci_config_write(function, COMMAND, 2, command.result as u64 | COMMAND_MASTER)
-                .errno
+                .pci_config_write(function, COMMAND, 2, command.result | COMMAND_MASTER)
+                .status
                 != 0
         {
             return Err(b"bus mastering was refused");

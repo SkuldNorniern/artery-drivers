@@ -44,8 +44,8 @@ impl Ports {
         let mut object = CapabilityHandle::empty();
         let mut base = 0u64;
         let rights = (MMAP_RIGHT_READ | MMAP_RIGHT_WRITE) as u32;
-        if kernel.mem_object_create(LAYOUT.bytes(), &mut object).errno != 0
-            || kernel.mem_object_map(&object, rights, &mut base).errno != 0
+        if kernel.mem_object_create(LAYOUT.bytes(), &mut object).status != 0
+            || kernel.mem_object_map(&object, rights, &mut base).status != 0
             || base == 0
         {
             return None;

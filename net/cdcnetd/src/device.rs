@@ -72,7 +72,7 @@ impl Nic {
         let rights = (MMAP_RIGHT_READ | MMAP_RIGHT_WRITE) as u32;
         if kernel
             .mem_object_narrow(&pool.object, rights, &mut handoff)
-            .errno
+            .status
             != 0
         {
             return Err(b"the packet pool could not be shared");

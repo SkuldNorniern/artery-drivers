@@ -115,8 +115,8 @@ pub struct Nic {
 fn map_bar(kernel: &mut Kernel, function: &CapabilityHandle, bar: u64) -> Option<*mut u8> {
     let mut region = CapabilityHandle::empty();
     let mut base = 0u64;
-    if kernel.pci_bar_region(function, bar, &mut region).errno != 0
-        || kernel.region_map(&region, &mut base).errno != 0
+    if kernel.pci_bar_region(function, bar, &mut region).status != 0
+        || kernel.region_map(&region, &mut base).status != 0
     {
         return None;
     }
@@ -132,10 +132,10 @@ impl Nic {
             return Err(b"registers did not map");
         };
         let command = kernel.pci_config_read(function, COMMAND, 2);
-        if command.errno != 0
+        if command.status != 0
             || kernel
-                .pci_config_write(function, COMMAND, 2, command.result as u64 | COMMAND_MASTER)
-                .errno
+                .pci_config_write(function, COMMAND, 2, command.result | COMMAND_MASTER)
+                .status
                 != 0
         {
             return Err(b"bus mastering was refused");

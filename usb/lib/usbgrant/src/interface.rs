@@ -51,7 +51,7 @@ fn register(
         trigger: WAIT_TRIGGER_LEVEL,
         source,
     };
-    kernel.wait_register(&registration).errno
+    kernel.wait_register(&registration).status
 }
 
 impl Interface {
@@ -64,7 +64,7 @@ impl Interface {
         let mut blocking = CapabilityHandle::empty();
         let mut watcher = CapabilityHandle::empty();
         for wait in [&mut blocking, &mut watcher] {
-            let created = kernel.wait_create(wait).errno;
+            let created = kernel.wait_create(wait).status;
             if created != 0 {
                 return Err(OpenError::Wait(created));
             }
@@ -108,7 +108,7 @@ impl Interface {
     }
 
     pub fn wait_events(&mut self, events: &mut [WaitEvent], timeout_ms: i64) -> bool {
-        self.kernel.wait(&self.watcher, events, timeout_ms).errno == 0
+        self.kernel.wait(&self.watcher, events, timeout_ms).status == 0
     }
 
     pub fn region(&mut self, bytes: usize) -> Result<Region, i32> {
@@ -141,7 +141,7 @@ impl Interface {
                 &object,
                 (offset as u64, length as u64),
             )
-            .errno;
+            .status;
         self.submitted(pipe, errno)
     }
 
@@ -150,14 +150,14 @@ impl Interface {
         let errno = self
             .kernel
             .usb_submit(&self.handle, argument, data, 0)
-            .errno;
+            .status;
         self.submitted(pipe, errno)
     }
 
     pub fn collect(&mut self, pipe: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>> {
         let argument = endpoint_argument(pipe.address, pipe.transfer);
         let reply = self.kernel.usb_collect(&self.handle, argument, out);
-        match reply.errno {
+        match reply.status {
             0 => Some(Ok(reply.result as usize)),
             abi_errno::EAGAIN => None,
             errno => Some(Err(self.failed(pipe, errno))),
@@ -185,7 +185,7 @@ impl Interface {
             match self
                 .kernel
                 .usb_submit(&self.handle, argument, buffer, setup)
-                .errno
+                .status
             {
                 0 => return Ok(()),
                 abi_errno::EBADF => {
@@ -225,7 +225,7 @@ impl Interface {
             match self
                 .kernel
                 .wait(&self.blocking, &mut events, COMPLETE_TIMEOUT_MS)
-                .errno
+                .status
             {
                 0 => woken = true,
                 abi_errno::ETIMEDOUT => return Err(Fault::Timeout),
@@ -283,7 +283,7 @@ impl Control for Interface {
         let errno = self
             .kernel
             .usb_set_alternate(&self.handle, interface, alternate)
-            .errno;
+            .status;
         self.submitted(
             Pipe {
                 address: 0,
@@ -316,7 +316,7 @@ impl Pipes for Interface {
         match self
             .kernel
             .wait(&self.blocking, &mut events, i64::from(timeout_ms))
-            .errno
+            .status
         {
             0 | abi_errno::ETIMEDOUT => {}
             _ => return Err(Fault::Disconnected),

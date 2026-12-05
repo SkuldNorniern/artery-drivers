@@ -76,7 +76,7 @@ fn report(kernel: &mut Kernel, console: CapabilityHandle, probed: &Probe) {
 
 fn hold(kernel: &mut Kernel, control: &CapabilityHandle) {
     let mut wait = CapabilityHandle::empty();
-    if kernel.wait_create(&mut wait).errno != 0 {
+    if kernel.wait_create(&mut wait).status != 0 {
         return;
     }
     let registration = WaitRegistration {
@@ -86,7 +86,7 @@ fn hold(kernel: &mut Kernel, control: &CapabilityHandle) {
         trigger: WAIT_TRIGGER_LEVEL,
         source: WAIT_SOURCE_CHANNEL_READABLE,
     };
-    if kernel.wait_register(&registration).errno == 0 {
+    if kernel.wait_register(&registration).status == 0 {
         let mut events = [WaitEvent::empty(); 2];
         let _ = kernel.wait(&wait, &mut events, WAIT_TIMEOUT_NONE);
     }

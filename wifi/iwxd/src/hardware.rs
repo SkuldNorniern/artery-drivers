@@ -63,19 +63,19 @@ impl Ax210 {
     ) -> Option<Self> {
         let mut region = CapabilityHandle::empty();
         let mut base = 0u64;
-        if kernel.pci_bar_region(&function, BAR, &mut region).errno != 0 {
+        if kernel.pci_bar_region(&function, BAR, &mut region).status != 0 {
             return refused(&mut kernel, console, b"bar", b"region refused");
         }
-        if kernel.region_map(&region, &mut base).errno != 0 {
+        if kernel.region_map(&region, &mut base).status != 0 {
             return refused(&mut kernel, console, b"bar", b"map refused");
         }
         line(&mut kernel, console, b"bar", b"ok");
         let mut interrupt = CapabilityHandle::empty();
         let mut wait = CapabilityHandle::empty();
         let mut sleeper = CapabilityHandle::empty();
-        if kernel.pci_interrupt(&function, &mut interrupt).errno != 0
-            || kernel.wait_create(&mut wait).errno != 0
-            || kernel.wait_create(&mut sleeper).errno != 0
+        if kernel.pci_interrupt(&function, &mut interrupt).status != 0
+            || kernel.wait_create(&mut wait).status != 0
+            || kernel.wait_create(&mut sleeper).status != 0
         {
             return refused(&mut kernel, console, b"interrupt", b"object refused");
         }
@@ -86,7 +86,7 @@ impl Ax210 {
             trigger: WAIT_TRIGGER_LEVEL,
             source: WAIT_SOURCE_INTERRUPT,
         };
-        if kernel.wait_register(&registration).errno != 0 {
+        if kernel.wait_register(&registration).status != 0 {
             return refused(&mut kernel, console, b"interrupt", b"registration refused");
         }
         line(&mut kernel, console, b"interrupt", b"ok");
@@ -111,11 +111,11 @@ impl Ax210 {
             trigger: WAIT_TRIGGER_LEVEL,
             source,
         };
-        self.kernel.wait_register(&registration).errno == 0
+        self.kernel.wait_register(&registration).status == 0
     }
 
     pub fn wait_events(&mut self, events: &mut [WaitEvent], timeout_ms: i64) -> bool {
-        self.kernel.wait(&self.wait, events, timeout_ms).errno == 0
+        self.kernel.wait(&self.wait, events, timeout_ms).status == 0
     }
 
     fn mapping(&self, chunk: u16, offset: u32, length: usize) -> Option<*mut u8> {
@@ -209,7 +209,7 @@ impl Device for Ax210 {
         let reply =
             self.kernel
                 .pci_config_read(&self.function, u64::from(offset), u64::from(width));
-        if reply.errno == 0 {
+        if reply.status == 0 {
             reply.result as u32
         } else {
             u32::MAX
@@ -248,7 +248,7 @@ impl Device for Ax210 {
         let reply = self
             .kernel
             .wait(&self.wait, &mut events, i64::from(micros.div_ceil(1000)));
-        reply.errno == 0
+        reply.status == 0
             && events
                 .iter()
                 .any(|event| event.key == INTERRUPT_KEY && event.status == WAIT_STATUS_READY)

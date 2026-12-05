@@ -120,7 +120,7 @@ fn register(
         trigger: WAIT_TRIGGER_LEVEL,
         source,
     };
-    if kernel.wait_register(&registration).errno != 0 {
+    if kernel.wait_register(&registration).status != 0 {
         exit(kernel, EXIT_FAILED);
     }
 }
@@ -165,7 +165,7 @@ pub fn run<T: Transport>(
     mut transport: T,
 ) -> ! {
     let mut wait = CapabilityHandle::empty();
-    if kernel.wait_create(&mut wait).errno != 0 {
+    if kernel.wait_create(&mut wait).status != 0 {
         exit(kernel, EXIT_FAILED);
     }
     register(
@@ -185,7 +185,7 @@ pub fn run<T: Transport>(
     let mut host = Port::new();
     loop {
         let mut events = [WaitEvent::empty(); 4];
-        match kernel.wait(&wait, &mut events, i64::from(POLL_MS)).errno {
+        match kernel.wait(&wait, &mut events, i64::from(POLL_MS)).status {
             0 | abi_errno::ETIMEDOUT => {}
             _ => exit(kernel, EXIT_FAILED),
         }
