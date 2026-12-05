@@ -92,6 +92,7 @@ pub struct Fake {
     pub received: Vec<Received>,
     pub transmitted: Vec<Transmitted>,
     pub reports: Vec<(&'static [u8], &'static [u8])>,
+    pub registers: Vec<(&'static [u8], u32)>,
     pub details: Vec<(&'static [u8], u32)>,
     pub pnvm: Option<Vec<u8>>,
     pub verified_sections: usize,
@@ -160,6 +161,7 @@ impl Fake {
             transmitted: Vec::new(),
             queues: HashMap::new(),
             reports: Vec::new(),
+            registers: Vec::new(),
             details: Vec::new(),
             pnvm: None,
             verified_sections: 0,
@@ -376,5 +378,15 @@ impl Device for Fake {
     fn report_detail(&mut self, step: &'static [u8], outcome: &'static [u8], detail: u32) {
         self.reports.push((step, outcome));
         self.details.push((step, detail));
+    }
+
+    fn report_registers(
+        &mut self,
+        step: &'static [u8],
+        outcome: &'static [u8],
+        registers: &[(&'static [u8], u32)],
+    ) {
+        self.reports.push((step, outcome));
+        self.registers.extend_from_slice(registers);
     }
 }

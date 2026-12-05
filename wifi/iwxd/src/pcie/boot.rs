@@ -6,9 +6,10 @@ use super::nic::{self, Identity};
 use super::plan::Plan;
 use super::power;
 use super::regs::{
-    AUTO_FUNC_BOOT_ENA, CTXT_INFO_ADDR, CTXT_INFO_BOOT_CTRL, DOORBELL_PNVM, IML_DATA_ADDR,
-    IML_SIZE, INT, LTR_LONG_VAL, LTR_VALUE, MAC_SHADOW_CTRL, SHADOW_ENABLE, UCODE_DRV_GP1_CLR,
-    UREG_CPU_INIT_RUN, UREG_DOORBELL_TO_ISR6,
+    AUTO_FUNC_BOOT_ENA, CTXT_INFO_ADDR, CTXT_INFO_BOOT_CTRL, DOORBELL_PNVM, FH_INT_STATUS,
+    GP_CNTRL, IML_DATA_ADDR, IML_SIZE, INT, LTR_LONG_VAL, LTR_VALUE, MAC_SHADOW_CTRL,
+    MSIX_FH_INT_CAUSES, MSIX_HW_INT_CAUSES, SHADOW_ENABLE, UCODE_DRV_GP1_CLR, UREG_CPU_INIT_RUN,
+    UREG_DOORBELL_TO_ISR6,
 };
 use super::rx::{PACKET_MAX, Packet, Rx};
 use super::{Error, Hardware};
@@ -118,7 +119,8 @@ pub fn wait_for(
     expect: (u8, u8),
     out: &mut [u8; PACKET_MAX],
 ) -> Result<Packet, Error> {
-    let deadline = hw.now_us().ok_or(Error::Clock)? + u64::from(WAIT_US);
+    let started = hw.now_us().ok_or(Error::Clock)?;
+    let deadline = started + u64::from(WAIT_US);
     let mut restocked = false;
     loop {
         for _ in 0..RECEIVE_BURST {
@@ -131,6 +133,7 @@ pub fn wait_for(
         }
         let causes = pump(hw, interrupts, deadline)?;
         if causes.alive && !restocked {
+            timed(hw, b"alive-interrupt", started, Ok(()))?;
             rx.restock(hw);
             restocked = true;
         }
@@ -259,6 +262,16 @@ fn claim(
         &mut buffer,
     )
     .map(|packet| packet.bytes);
+    if let Err(Error::Timeout) = received {
+        let registers = [
+            (&b"int"[..], hw.read32(INT)),
+            (&b"fh-int-status"[..], hw.read32(FH_INT_STATUS)),
+            (&b"msix-fh-causes"[..], hw.read32(MSIX_FH_INT_CAUSES)),
+            (&b"msix-hw-causes"[..], hw.read32(MSIX_HW_INT_CAUSES)),
+            (&b"gp-cntrl"[..], hw.read32(GP_CNTRL)),
+        ];
+        hw.report_registers(b"alive-registers", Outcome::Timeout.bytes(), &registers);
+    }
     let alive = timed(
         hw,
         b"alive",

@@ -6,7 +6,7 @@ use artery_abi::wait::{
     WaitRegistration,
 };
 use artery_program::dma::{Dma as Mapping, dma};
-use artery_program::line::{Part, write};
+use artery_program::line::{Line, Part, write};
 use artery_program::time::monotonic_ns;
 use artery_program::{Kernel, exit};
 use core::hint::spin_loop;
@@ -148,6 +148,23 @@ impl Device for Ax210 {
                 Part::Text(b"\n"),
             ],
         );
+    }
+
+    fn report_registers(
+        &mut self,
+        step: &'static [u8],
+        outcome: &'static [u8],
+        registers: &[(&'static [u8], u32)],
+    ) {
+        let mut line = Line::new();
+        line.text(b"iwxd: step=").text(step);
+        line.text(b" outcome=").text(outcome);
+        for (name, value) in registers {
+            line.text(b" ").text(name).text(b"=0x");
+            line.hex4((value >> 16) as u16).hex4(*value as u16);
+        }
+        line.text(b"\n");
+        line.write(&mut self.kernel, self.console);
     }
 
     fn report_detail(&mut self, step: &'static [u8], outcome: &'static [u8], detail: u32) {

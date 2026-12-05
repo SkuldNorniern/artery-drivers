@@ -13,6 +13,12 @@ pub trait Device {
     fn report(&mut self, step: &'static [u8], outcome: &'static [u8]);
     fn report_timed(&mut self, step: &'static [u8], outcome: Outcome, ms: u32);
     fn report_detail(&mut self, step: &'static [u8], outcome: &'static [u8], detail: u32);
+    fn report_registers(
+        &mut self,
+        step: &'static [u8],
+        outcome: &'static [u8],
+        registers: &[(&'static [u8], u32)],
+    );
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

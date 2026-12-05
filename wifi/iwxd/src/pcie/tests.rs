@@ -2,7 +2,7 @@ use super::boot::{self, start};
 use super::dma::{Arena, CHUNK_LIMIT, Error as DmaError};
 use super::interrupt::Mode;
 use super::model::{self, AX210, Model};
-use super::regs::{GIO_REG, GIO_REG_L0S_DISABLED};
+use super::regs::{GIO_REG, GIO_REG_L0S_DISABLED, GP_INIT_DONE, GP_MAC_CLOCK_READY};
 use super::rx::PACKET_MAX;
 use super::{Error, device::Device};
 use crate::fake::{Fake, Frame, Options};
@@ -369,6 +369,7 @@ const STEPS: &[&[u8]] = &[
     b"firmware-sections-mapped",
     b"context-info-written",
     b"kick",
+    b"alive-interrupt",
     b"alive",
 ];
 
@@ -468,6 +469,31 @@ fn a_function_refused_in_d3_comes_up_after_a_function_level_reset() {
 fn bring_up_keeps_the_link_out_of_l0s() {
     let (fake, _, _) = alive(Options::synthetic());
     assert_ne!(fake.register(GIO_REG) & GIO_REG_L0S_DISABLED, 0);
+}
+
+#[test]
+fn silent_firmware_leaves_the_interrupt_registers_in_the_log() {
+    let options = Options {
+        never_alive: true,
+        ..Options::synthetic()
+    };
+    let (fake, result, _) = boot_with(options, &synthetic::ucode());
+    assert_eq!(result.unwrap_err(), Error::Timeout);
+    let names: Vec<&[u8]> = fake.registers.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        [
+            &b"int"[..],
+            b"fh-int-status",
+            b"msix-fh-causes",
+            b"msix-hw-causes",
+            b"gp-cntrl",
+        ]
+    );
+    assert_eq!(
+        fake.registers.last(),
+        Some(&(&b"gp-cntrl"[..], GP_INIT_DONE | GP_MAC_CLOCK_READY))
+    );
 }
 
 #[test]
