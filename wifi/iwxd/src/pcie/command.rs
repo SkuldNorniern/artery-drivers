@@ -143,7 +143,7 @@ impl Host {
     }
 
     pub fn idle(&mut self, hw: &mut impl Hardware, deadline_us: u64) -> Result<(), Error> {
-        pump(hw, &self.interrupts, deadline_us)
+        pump(hw, &self.interrupts, deadline_us).map(|_| ())
     }
 
     pub fn acknowledge(&mut self, hw: &mut impl Hardware) -> Result<(), Error> {

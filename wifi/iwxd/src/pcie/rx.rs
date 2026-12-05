@@ -62,7 +62,10 @@ impl Rx {
             self.post(hw, index, index as u16 + 1);
         }
         self.write = posted;
-        hw.write32(RX_FREE_WIDX_TRIGGER, posted);
+    }
+
+    pub fn restock(&self, hw: &mut impl Hardware) {
+        hw.write32(RX_FREE_WIDX_TRIGGER, self.write % self.entries());
     }
 
     fn buffer_device(&self, id: u16) -> u64 {

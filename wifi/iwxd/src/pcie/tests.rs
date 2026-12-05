@@ -464,6 +464,12 @@ fn a_function_refused_in_d3_comes_up_after_a_function_level_reset() {
 }
 
 #[test]
+fn rx_free_index_trigger_waits_for_alive_cause() {
+    let (fake, _, _) = alive(Options::synthetic());
+    assert_eq!(fake.restocks, [(true, true)]);
+}
+
+#[test]
 fn scratch_image_tables_follow_reference_offsets() {
     use super::context::{SCRATCH_BYTES, Scratch, scratch_at};
     use crate::firmware::ucode::IMAGE_ENTRIES;

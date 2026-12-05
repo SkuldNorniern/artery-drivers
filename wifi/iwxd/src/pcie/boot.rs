@@ -1,6 +1,6 @@
 use super::device::{Device, Outcome, set_bits, write64};
 use super::dma::{Arena, Span};
-use super::interrupt::{self, Interrupts};
+use super::interrupt::{self, Causes, Interrupts};
 use super::model::{self, MODELS, Model};
 use super::nic::{self, Identity};
 use super::plan::Plan;
@@ -91,16 +91,24 @@ pub fn parse_alive(payload: &[u8]) -> Result<Alive, Error> {
     })
 }
 
-pub fn pump(hw: &mut impl Hardware, interrupts: &Interrupts, deadline: u64) -> Result<(), Error> {
+pub fn pump(
+    hw: &mut impl Hardware,
+    interrupts: &Interrupts,
+    deadline: u64,
+) -> Result<Causes, Error> {
     let now = hw.now_us().ok_or(Error::Clock)?;
     if now >= deadline {
         return Err(Error::Timeout);
     }
     let slice = (deadline - now).min(u64::from(SLICE_US)) as u32;
-    if hw.wait_interrupt(slice) && interrupts.take(hw).error {
+    if !hw.wait_interrupt(slice) {
+        return Ok(Causes::default());
+    }
+    let causes = interrupts.take(hw);
+    if causes.error {
         return Err(Error::Fault);
     }
-    Ok(())
+    Ok(causes)
 }
 
 pub fn wait_for(
@@ -111,6 +119,7 @@ pub fn wait_for(
     out: &mut [u8; PACKET_MAX],
 ) -> Result<Packet, Error> {
     let deadline = hw.now_us().ok_or(Error::Clock)? + u64::from(WAIT_US);
+    let mut restocked = false;
     loop {
         for _ in 0..RECEIVE_BURST {
             let Some(packet) = rx.poll(hw, out)? else {
@@ -120,7 +129,11 @@ pub fn wait_for(
                 return Ok(packet);
             }
         }
-        pump(hw, interrupts, deadline)?;
+        let causes = pump(hw, interrupts, deadline)?;
+        if causes.alive && !restocked {
+            rx.restock(hw);
+            restocked = true;
+        }
     }
 }
 

@@ -68,7 +68,10 @@ impl Fake {
             _ => {
                 self.regs.insert(offset, value);
                 match offset {
-                    RX_FREE_WIDX_TRIGGER => self.rx.doorbell = value,
+                    RX_FREE_WIDX_TRIGGER => {
+                        self.rx.doorbell = value;
+                        self.restocks.push((self.kicked, self.alive_delivered));
+                    }
                     TX_WRPTR => self.ring_command_doorbell(value),
                     _ => {}
                 }
@@ -96,6 +99,7 @@ impl Fake {
 
     fn hardware_reset(&mut self) {
         self.resets += 1;
+        self.kicked = false;
         self.clock_ready = false;
         self.booted = false;
         self.gate_open = !self.options.needs_prepare;
@@ -138,6 +142,7 @@ impl Fake {
     }
 
     fn start_boot(&mut self) {
+        self.kicked = true;
         if self.verify_boot() {
             self.flood_step();
             if !self.options.never_alive {

@@ -128,6 +128,7 @@ impl Fake {
             self.violations.push("scratch control flags wrong");
         }
         self.rx.ring = le64(scratch, scratch_at::FREE_RBD);
+        self.rx.doorbell = self.posted_descriptors();
         let expected = self.options.sections.clone();
         let mut matched = 0;
         for table in [scratch_at::LMAC, scratch_at::UMAC, scratch_at::PAGING] {
@@ -150,6 +151,20 @@ impl Fake {
             self.violations.push("section count differs");
         }
         true
+    }
+
+    fn posted_descriptors(&mut self) -> u32 {
+        let mut count = 0;
+        while count < self.rx.size {
+            let Some(descriptor) = self.dma_read(self.rx.ring + u64::from(count) * 16, 16) else {
+                break;
+            };
+            if le16(&descriptor, 0) == 0 {
+                break;
+            }
+            count += 1;
+        }
+        count
     }
 
     pub(super) fn flood_step(&mut self) {
