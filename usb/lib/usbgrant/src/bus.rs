@@ -1,5 +1,5 @@
 use artery_abi::errno as abi_errno;
-use artery_abi::usb::{TRANSFER_BULK, TRANSFER_INTERRUPT};
+use artery_abi::usb::{TRANSFER_BULK, TRANSFER_CONTROL, TRANSFER_INTERRUPT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
@@ -46,6 +46,14 @@ pub struct Pipe {
 }
 
 impl Pipe {
+    pub const fn kind(self) -> &'static str {
+        match self.transfer {
+            TRANSFER_CONTROL => "control",
+            TRANSFER_INTERRUPT => "interrupt",
+            _ => "bulk",
+        }
+    }
+
     pub const fn bulk(address: u8) -> Self {
         Self {
             address,
@@ -58,6 +66,32 @@ impl Pipe {
             address,
             transfer: TRANSFER_INTERRUPT,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Failure {
+    pub pipe: Pipe,
+    pub errno: i32,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Failures {
+    last: Option<Failure>,
+}
+
+impl Failures {
+    pub fn record(&mut self, pipe: Pipe, errno: i32) -> Fault {
+        self.last = Some(Failure { pipe, errno });
+        if errno == abi_errno::EBADF {
+            Fault::Disconnected
+        } else {
+            Fault::Stalled
+        }
+    }
+
+    pub const fn last(&self) -> Option<Failure> {
+        self.last
     }
 }
 
@@ -136,8 +170,9 @@ pub const fn setup(request_type: u8, request: u8, value: u16, index: u16, length
 
 #[cfg(test)]
 mod tests {
-    use super::{Control, Fault, OpenError, Pipe, Pipes, registered, setup};
+    use super::{Control, Failure, Failures, Fault, OpenError, Pipe, Pipes, registered, setup};
     use artery_abi::errno as abi_errno;
+    use artery_abi::usb::TRANSFER_CONTROL;
 
     struct Late {
         ready_after: u32,
@@ -235,5 +270,58 @@ mod tests {
             setup(0xC0, 5, 0x1234, 0x0056, 0x0007),
             [0xC0, 5, 0x34, 0x12, 0x56, 0, 7, 0]
         );
+    }
+
+    #[test]
+    fn a_refused_transfer_is_remembered_with_its_endpoint_kind_and_errno() {
+        let mut failures = Failures::default();
+        assert_eq!(failures.last(), None);
+        assert_eq!(
+            failures.record(Pipe::interrupt(0x81), abi_errno::EINVAL),
+            Fault::Stalled
+        );
+        assert_eq!(
+            failures.last(),
+            Some(Failure {
+                pipe: Pipe::interrupt(0x81),
+                errno: abi_errno::EINVAL,
+            })
+        );
+        assert_eq!(Pipe::interrupt(0x81).kind(), "interrupt");
+    }
+
+    #[test]
+    fn a_later_failure_replaces_the_one_remembered_before_it() {
+        let mut failures = Failures::default();
+        failures.record(Pipe::bulk(0x82), abi_errno::EIO);
+        failures.record(Pipe::interrupt(0x81), abi_errno::EINVAL);
+        assert_eq!(
+            failures.last(),
+            Some(Failure {
+                pipe: Pipe::interrupt(0x81),
+                errno: abi_errno::EINVAL,
+            })
+        );
+    }
+
+    #[test]
+    fn a_bad_handle_failure_disconnects_and_is_remembered_as_a_control_failure() {
+        let mut failures = Failures::default();
+        let control = Pipe {
+            address: 0,
+            transfer: TRANSFER_CONTROL,
+        };
+        assert_eq!(
+            failures.record(control, abi_errno::EBADF),
+            Fault::Disconnected
+        );
+        assert_eq!(
+            failures.last(),
+            Some(Failure {
+                pipe: control,
+                errno: abi_errno::EBADF,
+            })
+        );
+        assert_eq!(control.kind(), "control");
     }
 }

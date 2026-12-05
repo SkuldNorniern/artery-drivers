@@ -1,4 +1,4 @@
-use crate::bus::{Control, Fault, OpenError, Pipe, Pipes, registered};
+use crate::bus::{Control, Failure, Failures, Fault, OpenError, Pipe, Pipes, registered};
 use crate::region::Region;
 use artery_abi::errno as abi_errno;
 use artery_abi::usb::{TRANSFER_BULK, TRANSFER_BYTES_MAX, TRANSFER_CONTROL, endpoint_argument};
@@ -34,6 +34,7 @@ pub struct Interface {
     lanes: [Option<Lane>; LANES],
     region_bytes: usize,
     gone: bool,
+    failures: Failures,
 }
 
 fn register(
@@ -86,6 +87,7 @@ impl Interface {
             lanes: [const { None }; LANES],
             region_bytes,
             gone: false,
+            failures: Failures::default(),
         })
     }
 
@@ -95,6 +97,10 @@ impl Interface {
 
     pub const fn gone(&self) -> bool {
         self.gone
+    }
+
+    pub const fn last_failure(&self) -> Option<Failure> {
+        self.failures.last()
     }
 
     pub fn watch(&mut self, subject: CapabilityHandle, key: u64, source: u32) -> bool {
@@ -136,7 +142,7 @@ impl Interface {
                 (offset as u64, length as u64),
             )
             .errno;
-        self.submitted(errno)
+        self.submitted(pipe, errno)
     }
 
     pub fn submit_bytes(&mut self, pipe: Pipe, data: &[u8]) -> Result<(), Fault> {
@@ -145,7 +151,7 @@ impl Interface {
             .kernel
             .usb_submit(&self.handle, argument, data, 0)
             .errno;
-        self.submitted(errno)
+        self.submitted(pipe, errno)
     }
 
     pub fn collect(&mut self, pipe: Pipe, out: &mut [u8]) -> Option<Result<usize, Fault>> {
@@ -154,22 +160,21 @@ impl Interface {
         match reply.errno {
             0 => Some(Ok(reply.result as usize)),
             abi_errno::EAGAIN => None,
-            abi_errno::EBADF => {
-                self.gone = true;
-                Some(Err(Fault::Disconnected))
-            }
-            _ => Some(Err(Fault::Stalled)),
+            errno => Some(Err(self.failed(pipe, errno))),
         }
     }
 
-    fn submitted(&mut self, errno: i32) -> Result<(), Fault> {
-        match errno {
-            0 => Ok(()),
-            abi_errno::EBADF => {
-                self.gone = true;
-                Err(Fault::Disconnected)
-            }
-            _ => Err(Fault::Stalled),
+    fn failed(&mut self, pipe: Pipe, errno: i32) -> Fault {
+        let fault = self.failures.record(pipe, errno);
+        self.gone |= fault == Fault::Disconnected;
+        fault
+    }
+
+    fn submitted(&mut self, pipe: Pipe, errno: i32) -> Result<(), Fault> {
+        if errno == 0 {
+            Ok(())
+        } else {
+            Err(self.failed(pipe, errno))
         }
     }
 
@@ -186,11 +191,24 @@ impl Interface {
                 abi_errno::EBADF => {
                     let _ = self.kernel.wait_ms(BIND_RETRY_MS);
                 }
-                _ => return Err(Fault::Stalled),
+                errno => {
+                    return Err(self.failed(
+                        Pipe {
+                            address: 0,
+                            transfer: TRANSFER_CONTROL,
+                        },
+                        errno,
+                    ));
+                }
             }
         }
-        self.gone = true;
-        Err(Fault::Disconnected)
+        Err(self.failed(
+            Pipe {
+                address: 0,
+                transfer: TRANSFER_CONTROL,
+            },
+            abi_errno::EBADF,
+        ))
     }
 
     fn complete(&mut self, pipe: Pipe, out: &mut [u8]) -> Result<usize, Fault> {
@@ -266,7 +284,13 @@ impl Control for Interface {
             .kernel
             .usb_set_alternate(&self.handle, interface, alternate)
             .errno;
-        self.submitted(errno)
+        self.submitted(
+            Pipe {
+                address: 0,
+                transfer: TRANSFER_CONTROL,
+            },
+            errno,
+        )
     }
 
     fn pause(&mut self, microseconds: u32) {
