@@ -358,14 +358,19 @@ pub fn scan_request(
     put.u8(scan_request::OVERRIDES, scan_request::OVERRIDE_GO_FRIENDLY);
     put.u8(scan_request::OVERRIDES + 1, scan_request::OVERRIDE_SOCIAL);
     for (slot, channel) in request.channels.iter().take(count).enumerate() {
-        let at = scan_request::CHANNELS_FIRST + slot * scan_request::CHANNEL_BYTES;
-        let band = u32::from(channel.band_24g);
-        put.u32(
-            at + scan_request::CHANNEL_FLAGS,
-            band << scan_request::CHANNEL_BAND_SHIFT,
-        );
+        let at = scan_request::CHANNELS_FIRST + slot * layout.channel_bytes;
+        let band = u8::from(channel.band_24g);
+        match layout.channel_band {
+            scan_request::ChannelBand::Flag => put.u32(
+                at + scan_request::CHANNEL_FLAGS,
+                u32::from(band) << scan_request::CHANNEL_BAND_SHIFT,
+            ),
+            scan_request::ChannelBand::Byte(offset) => put.u8(at + offset, band),
+        }
         put.u8(at + scan_request::CHANNEL_NUMBER, channel.number);
-        put.u8(at + scan_request::CHANNEL_PSD, scan_request::PSD_UNKNOWN);
+        if let Some(offset) = layout.channel_psd {
+            put.u8(at + offset, scan_request::PSD_UNKNOWN);
+        }
         put.u8(at + scan_request::CHANNEL_ITERATIONS, 1);
     }
     put.u8(scan_request::SCHEDULE_ITERATIONS, 1);
@@ -477,5 +482,68 @@ mod tests {
         let probe = scan_request::PROBE_BUFFER;
         assert_eq!(request[probe], 0x40);
         assert_eq!(request[probe + 10..probe + 16], SELF);
+    }
+
+    const BOTH_BANDS: [Channel; 2] = [
+        Channel {
+            number: 1,
+            band_24g: true,
+        },
+        Channel {
+            number: 36,
+            band_24g: false,
+        },
+    ];
+
+    fn entry(request: &[u8], slot: usize) -> &[u8] {
+        let at = scan_request::CHANNELS_FIRST + slot * scan_request::CHANNEL_BYTES;
+        &request[at..at + scan_request::CHANNEL_BYTES]
+    }
+
+    #[test]
+    fn version_15_channel_entry_carries_the_band_in_its_own_byte_and_no_psd() {
+        let request = scan_request(
+            &scan_request::V15,
+            &ScanRequest {
+                address: SELF,
+                channels: &BOTH_BANDS,
+            },
+        );
+        assert_eq!(entry(request.as_slice(), 0), [0, 0, 0, 0, 1, 1, 1, 0]);
+        assert_eq!(entry(request.as_slice(), 1), [0, 0, 0, 0, 36, 0, 1, 0]);
+    }
+
+    #[test]
+    fn version_17_channel_entry_carries_the_band_in_the_flags_word_and_a_psd_byte() {
+        let request = scan_request(
+            &scan_request::V17,
+            &ScanRequest {
+                address: SELF,
+                channels: &BOTH_BANDS,
+            },
+        );
+        assert_eq!(entry(request.as_slice(), 0), [0, 0, 0, 0x40, 1, 0x80, 1, 0]);
+        assert_eq!(entry(request.as_slice(), 1), [0, 0, 0, 0, 36, 0x80, 1, 0]);
+    }
+
+    #[test]
+    fn versions_15_and_17_differ_only_inside_channel_entries() {
+        let build = |layout| {
+            scan_request(
+                layout,
+                &ScanRequest {
+                    address: SELF,
+                    channels: &BOTH_BANDS,
+                },
+            )
+        };
+        let (old, new) = (build(&scan_request::V15), build(&scan_request::V17));
+        let end = scan_request::CHANNELS_FIRST + 2 * scan_request::CHANNEL_BYTES;
+        let (old, new) = (old.as_slice(), new.as_slice());
+        assert_eq!(
+            old[..scan_request::CHANNELS_FIRST],
+            new[..scan_request::CHANNELS_FIRST]
+        );
+        assert_eq!(old[end..], new[end..]);
     }
 }

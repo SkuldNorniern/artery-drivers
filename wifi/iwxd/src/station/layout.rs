@@ -253,21 +253,43 @@ pub mod scd_queue {
 
 pub mod scan_request {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ChannelBand {
+        Flag,
+        Byte(usize),
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Layout {
         pub version: u8,
         pub bytes: usize,
         pub channels_max: usize,
+        pub channel_bytes: usize,
+        pub channel_band: ChannelBand,
+        pub channel_psd: Option<usize>,
     }
 
     pub const BYTES: usize = 1940;
     pub const CHANNELS_MAX: usize = 67;
+    pub const CHANNEL_BAND_BYTE: usize = 5;
 
-    pub static LAYOUTS: [Layout; 1] = [V17];
+    pub static LAYOUTS: [Layout; 2] = [V15, V17];
+
+    pub const V15: Layout = Layout {
+        version: 15,
+        bytes: BYTES,
+        channels_max: CHANNELS_MAX,
+        channel_bytes: CHANNEL_BYTES,
+        channel_band: ChannelBand::Byte(CHANNEL_BAND_BYTE),
+        channel_psd: None,
+    };
 
     pub const V17: Layout = Layout {
         version: 17,
         bytes: BYTES,
         channels_max: CHANNELS_MAX,
+        channel_bytes: CHANNEL_BYTES,
+        channel_band: ChannelBand::Flag,
+        channel_psd: Some(CHANNEL_PSD),
     };
 
     pub const PRIORITY: usize = 4;

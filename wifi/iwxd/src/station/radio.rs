@@ -800,6 +800,35 @@ mod tests {
     }
 
     #[test]
+    fn scan_command_of_version_15_comes_up_and_sends_entries_without_flags() {
+        let (mut fake, radio) = start_radio(Firmware {
+            scan_request: Some(15),
+            ..FIRMWARE
+        });
+        let mut radio = radio.unwrap();
+        assert!(fake.details.contains(&(&b"version-scan-request"[..], 15)));
+        let before = fake.received.len();
+        radio
+            .start_scan(
+                &mut fake,
+                &Scan {
+                    channel: 0,
+                    dwell_ms: 50,
+                },
+            )
+            .unwrap();
+        let payload = &fake.received[before].payload[..];
+        assert_eq!(payload.len(), scan_request::BYTES);
+        let count = usize::from(payload[scan_request::CHANNELS_COUNT]);
+        assert!(count > 0);
+        for slot in 0..count {
+            let at = scan_request::CHANNELS_FIRST + slot * scan_request::CHANNEL_BYTES;
+            assert_eq!(payload[at..at + 4], [0; 4]);
+            assert!(payload[at + 5] <= 1);
+        }
+    }
+
+    #[test]
     fn card_without_a_valid_address_stops_bring_up() {
         let mut fake = Fake::new(Options {
             station: true,
