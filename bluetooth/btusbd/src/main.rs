@@ -238,9 +238,18 @@ fn main() -> ! {
     let identity = match identity {
         Ok(identity) => identity,
         Err(error) => {
+            let failure = link.into_transport().interface.last_failure();
             say(&mut kernel, console, |line| {
                 line.text(b"controller identification failed: ")
                     .text(error.reason().as_bytes());
+                if let Some(failure) = failure {
+                    line.text(b" ep=0x")
+                        .hex4(u16::from(failure.pipe.address))
+                        .text(b" kind=")
+                        .text(failure.pipe.kind().as_bytes())
+                        .text(b" errno=")
+                        .number(failure.errno as u32);
+                }
             });
             exit(&mut kernel, 1)
         }
