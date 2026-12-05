@@ -101,3 +101,73 @@ pub fn publish(drivers: &[Driver], from: &Sources<'_>) -> Result<String, String>
     }
     Ok(hex(&digest(&signed.root)))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use artery_update::client::Trust;
+    use artery_update::metadata::{Root, parse_envelope};
+    use serum_feed::verify::{Files, refresh};
+    use serum_package::manifest::Kind;
+
+    use super::{Sources, publish};
+    use crate::catalog::load;
+    use crate::scratch::{GRANTS, Scratch};
+
+    #[test]
+    fn a_published_index_lists_a_driver_for_artery_on_its_arch_and_abi_and_is_verifiable_from_its_root()
+     {
+        let scratch = Scratch::new("index");
+        scratch.driver("net", "net", GRANTS, "8086:100e");
+        let bin = scratch.0.join("bin/x86_64");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("nicd"), b"binary").unwrap();
+        let out = scratch.0.join("out");
+        let drivers = load(&scratch.0).unwrap();
+        publish(
+            &drivers,
+            &Sources {
+                binaries: &scratch.0.join("bin"),
+                archives: &out.join("archives"),
+                index: &out.join("index"),
+                url_base: "https://example.invalid/drivers",
+                abi: "artery-1",
+            },
+        )
+        .unwrap();
+        let read = |path: &str| fs::read(out.join("index").join(path)).unwrap();
+        let root = Root::parse(&parse_envelope(&read("root.json")).unwrap().signed).unwrap();
+        let names = ["drivers/artery-x86_64", "drivers/artery-aarch64"];
+        let bodies: Vec<Vec<u8>> = names
+            .iter()
+            .map(|name| read(&format!("targets/{name}.json")))
+            .collect();
+        let lists: Vec<(&str, &[u8])> = names
+            .iter()
+            .zip(&bodies)
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+            .collect();
+        let parsed = refresh(
+            &mut Trust::new(root),
+            &Files {
+                newer_roots: &[],
+                timestamp: &read("timestamp.json"),
+                snapshot: &read("snapshot.json"),
+                lists: &lists,
+            },
+            &names,
+            1_800_000_000,
+        )
+        .unwrap();
+        let entry = &parsed[0].entries[0].entry;
+        assert_eq!(
+            (entry.os.as_str(), entry.arch.as_str(), entry.abi.as_str()),
+            ("artery", "x86_64", "artery-1")
+        );
+        assert_eq!(entry.kind, Kind::Driver);
+        assert_eq!(entry.version, "0.2.0");
+        assert_eq!(entry.matches, ["pci:8086:100e"]);
+        assert!(parsed[1].entries.is_empty());
+    }
+}

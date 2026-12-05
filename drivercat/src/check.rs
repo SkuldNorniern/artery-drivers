@@ -128,3 +128,125 @@ pub fn problems(root: &Path) -> Result<Vec<String>, String> {
     }
     Ok(problems)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use super::problems;
+    use crate::catalog::CATALOG;
+    use crate::scratch::{GRANTS, Scratch};
+
+    fn repo() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+    }
+
+    #[test]
+    fn the_committed_driver_tree_has_no_problems() {
+        assert_eq!(problems(&repo()).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_consistent_driver_is_reported_clean() {
+        let scratch = Scratch::new("ok");
+        scratch.driver("net", "net", GRANTS, "8086:100e");
+        assert_eq!(scratch.problems(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_driver_in_a_folder_other_than_its_class_is_reported() {
+        let scratch = Scratch::new("class");
+        scratch.driver("net", "storage", GRANTS, "8086:100e");
+        assert!(
+            scratch
+                .problems()
+                .iter()
+                .any(|p| p.contains("sits in net/"))
+        );
+    }
+
+    #[test]
+    fn driver_outside_every_class_folder_is_reported() {
+        let scratch = Scratch::new("flat");
+        scratch.driver("", "net", GRANTS, "8086:100e");
+        assert!(
+            scratch
+                .problems()
+                .iter()
+                .any(|p| p.contains("outside a class folder"))
+        );
+    }
+
+    #[test]
+    fn grants_differing_from_the_manifest_are_reported() {
+        let scratch = Scratch::new("grants");
+        scratch.driver("net", "net", "\"console\", \"dma\"", "8086:100e");
+        assert!(scratch.problems().iter().any(|p| p.contains("grants")));
+    }
+
+    #[test]
+    fn match_id_differing_from_the_manifest_selector_is_reported() {
+        let scratch = Scratch::new("match");
+        scratch.driver("net", "net", GRANTS, "8086:100f");
+        assert!(
+            scratch
+                .problems()
+                .iter()
+                .any(|p| p.contains("pci selectors"))
+        );
+    }
+
+    #[test]
+    fn a_role_the_abi_does_not_define_is_reported() {
+        let scratch = Scratch::new("unknown-role");
+        scratch.with_role("net", "net", GRANTS, "8086:100e", "radio", "radio");
+        assert!(
+            scratch
+                .problems()
+                .iter()
+                .any(|p| p.contains("unknown role radio"))
+        );
+    }
+
+    #[test]
+    fn a_role_differing_from_the_manifest_is_reported() {
+        let scratch = Scratch::new("role-differs");
+        scratch.with_role("net", "net", GRANTS, "8086:100e", "ethernet", "wifi");
+        assert!(
+            scratch
+                .problems()
+                .iter()
+                .any(|p| p.contains("differs from manifest role"))
+        );
+    }
+
+    #[test]
+    fn a_catalogue_that_differs_from_the_rendered_one_is_reported() {
+        let scratch = Scratch::new("stale");
+        scratch.driver("net", "net", GRANTS, "8086:100e");
+        fs::write(scratch.0.join(CATALOG), "").unwrap();
+        assert!(scratch.problems().iter().any(|p| p.contains(CATALOG)));
+    }
+
+    #[test]
+    fn a_driver_folder_missing_from_workspace_members_is_reported() {
+        let scratch = Scratch::new("members");
+        scratch.driver("net", "net", GRANTS, "8086:100e");
+        fs::write(scratch.0.join("Cargo.toml"), "members = []\n").unwrap();
+        assert!(
+            scratch
+                .problems()
+                .iter()
+                .any(|p| p.contains("workspace member"))
+        );
+    }
+
+    #[test]
+    fn a_driver_folder_matched_by_a_d_suffix_member_glob_is_a_workspace_member() {
+        let scratch = Scratch::new("suffix");
+        scratch.driver("net", "net", GRANTS, "8086:100e");
+        fs::write(scratch.0.join("Cargo.toml"), "members = [\"net/*d\"]\n").unwrap();
+        assert!(scratch.problems().is_empty());
+    }
+}
