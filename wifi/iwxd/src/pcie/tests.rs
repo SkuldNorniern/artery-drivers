@@ -464,14 +464,26 @@ fn a_function_refused_in_d3_comes_up_after_a_function_level_reset() {
 }
 
 #[test]
-fn image_maps_start_after_the_reserved_words_the_firmware_skips() {
-    use super::context::{SCRATCH_BYTES, scratch_at};
+fn scratch_image_tables_follow_reference_offsets() {
+    use super::context::{SCRATCH_BYTES, Scratch, scratch_at};
     use crate::firmware::ucode::IMAGE_ENTRIES;
-    assert_eq!(scratch_at::UMAC, 128);
-    assert_eq!(scratch_at::LMAC, 128 + IMAGE_ENTRIES * 8);
-    assert_eq!(scratch_at::PAGING, 128 + 2 * IMAGE_ENTRIES * 8);
-    assert_eq!(SCRATCH_BYTES, 1664);
-    assert_eq!(SCRATCH_BYTES / 4, 416);
+    assert_eq!(scratch_at::UMAC, 124);
+    assert_eq!(scratch_at::LMAC, 124 + IMAGE_ENTRIES * 8);
+    assert_eq!(scratch_at::PAGING, 124 + 2 * IMAGE_ENTRIES * 8);
+    assert_eq!(SCRATCH_BYTES, 1660);
+    let encoded = Scratch {
+        mac_id: 0,
+        free_rbd: 0,
+        umac: &[],
+        lmac: &[],
+        paging: &[],
+    }
+    .encode();
+    let size = u16::from_le_bytes([
+        encoded[scratch_at::SIZE_DWORDS],
+        encoded[scratch_at::SIZE_DWORDS + 1],
+    ]);
+    assert_eq!(size, 415);
 }
 
 #[test]
