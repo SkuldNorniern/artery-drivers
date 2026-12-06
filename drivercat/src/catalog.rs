@@ -16,10 +16,15 @@ pub const CLASSES: [&str; 8] = [
 ];
 pub const ARCHES: [&str; 2] = ["x86_64", "aarch64"];
 pub const CATALOG: &str = "catalog.toml";
+/// Driver repositories listed in this repository's catalog, relative to its root. A repository that is
+/// not checked out contributes no drivers. Each one's drivers are checked against its own workspace.
+pub const SHARED_REPOS: [&str; 1] = ["../artery-graphics"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Driver {
     pub name: String,
+    /// The driver repository the driver lives in, empty for this one.
+    pub repo: String,
     pub folder: Option<String>,
     pub dir: PathBuf,
     pub version: String,
@@ -68,7 +73,7 @@ fn package_version(dir: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("{}: no package version", path.display()))
 }
 
-fn read(dir: &Path, folder: Option<&str>) -> Result<Driver, String> {
+fn read(dir: &Path, folder: Option<&str>, repo: &str) -> Result<Driver, String> {
     let path = dir.join("driver.toml");
     let text = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let table =
@@ -76,6 +81,7 @@ fn read(dir: &Path, folder: Option<&str>) -> Result<Driver, String> {
     let field = |key: &str| format!("{}: missing {key}", path.display());
     Ok(Driver {
         name: table.text("name").ok_or_else(|| field("name"))?.to_string(),
+        repo: repo.to_string(),
         folder: folder.map(String::from),
         dir: dir.to_path_buf(),
         version: package_version(dir)?,
@@ -86,10 +92,28 @@ fn read(dir: &Path, folder: Option<&str>) -> Result<Driver, String> {
 }
 
 pub fn load(root: &Path) -> Result<Vec<Driver>, String> {
+    let mut drivers = load_repo(root, "")?;
+    for shared in SHARED_REPOS {
+        let dir = root.join(shared);
+        if !dir.is_dir() {
+            continue;
+        }
+        let name = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| format!("{}: no repository name", dir.display()))?
+            .to_string();
+        drivers.extend(load_repo(&dir, &name)?);
+    }
+    drivers.sort_by_key(Driver::path);
+    Ok(drivers)
+}
+
+fn load_repo(root: &Path, repo: &str) -> Result<Vec<Driver>, String> {
     let mut drivers = Vec::new();
     for top in subdirs(root)? {
         if top.join("driver.toml").is_file() {
-            drivers.push(read(&top, None)?);
+            drivers.push(read(&top, None, repo)?);
             continue;
         }
         let folder = top
@@ -98,11 +122,10 @@ pub fn load(root: &Path) -> Result<Vec<Driver>, String> {
             .map(String::from);
         for dir in subdirs(&top)? {
             if dir.join("driver.toml").is_file() {
-                drivers.push(read(&dir, folder.as_deref())?);
+                drivers.push(read(&dir, folder.as_deref(), repo)?);
             }
         }
     }
-    drivers.sort_by_key(Driver::path);
     Ok(drivers)
 }
 
@@ -116,9 +139,15 @@ pub fn render(drivers: &[Driver]) -> String {
     for driver in drivers {
         let spec = &driver.spec;
         out.push_str(&format!(
-            "[[driver]]\nname = \"{}\"\npath = \"{}\"\nversion = \"{}\"\nclass = \"{}\"\nrole = \"{}\"\narch = {}\ninterface = \"{}\"\n",
+            "[[driver]]\nname = \"{}\"\npath = \"{}\"\n",
             driver.name,
             driver.path(),
+        ));
+        if !driver.repo.is_empty() {
+            out.push_str(&format!("repo = \"{}\"\n", driver.repo));
+        }
+        out.push_str(&format!(
+            "version = \"{}\"\nclass = \"{}\"\nrole = \"{}\"\narch = {}\ninterface = \"{}\"\n",
             driver.version,
             spec.class,
             spec.role,

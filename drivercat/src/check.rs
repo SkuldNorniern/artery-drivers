@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use artery_abi::driver_role::driver_role_of_name;
 
@@ -111,11 +111,21 @@ fn placement(driver: &Driver, members: &str, problems: &mut Vec<String>) {
     }
 }
 
+fn repo_root(root: &Path, repo: &str) -> PathBuf {
+    if repo.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join("..").join(repo)
+    }
+}
+
 pub fn problems(root: &Path) -> Result<Vec<String>, String> {
     let drivers = load(root)?;
-    let members = fs::read_to_string(root.join("Cargo.toml")).map_err(|error| error.to_string())?;
     let mut problems = Vec::new();
     for driver in &drivers {
+        let repo = repo_root(root, &driver.repo);
+        let members =
+            fs::read_to_string(repo.join("Cargo.toml")).map_err(|error| error.to_string())?;
         placement(driver, &members, &mut problems);
         disagreement(driver, &mut problems);
     }

@@ -12,6 +12,19 @@ grants = ["console", "usb-interface", "service-control", "service-connector"]
 firmware = []
 
 [[driver]]
+name = "virtiogpud"
+path = "display/virtiogpud"
+repo = "artery-graphics"
+version = "0.0.1"
+class = "display"
+role = "display"
+arch = ["x86_64"]
+interface = "none"
+match = ["pci:1af4:1050"]
+grants = ["console", "pci-function", "service-control"]
+firmware = []
+
+[[driver]]
 name = "bcm57765d"
 path = "net/bcm57765d"
 version = "0.0.1"
