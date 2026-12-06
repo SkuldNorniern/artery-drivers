@@ -746,6 +746,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hsi2c"
+version = "0.0.1"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1196,6 +1200,18 @@ dependencies = [
  "hybrid-array",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "sec_tsd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "hsi2c",
 ]
 
 [[package]]
