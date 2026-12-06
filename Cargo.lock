@@ -1408,6 +1408,15 @@ dependencies = [
  "artery-program",
  "artery-syscall",
  "blockport",
+ "virtiotransport",
+]
+
+[[package]]
+name = "virtiotransport"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
 ]
 
 [[package]]

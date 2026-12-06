@@ -13,40 +13,9 @@ use core::ptr::{
     addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_bytes, write_volatile,
 };
 use core::sync::atomic::{Ordering, fence};
+use virtiotransport::modern::{Error, Modern, Queue, enable_bus_master};
 
-const COMMAND: u64 = 0x04;
-const COMMAND_MASTER: u64 = 1 << 2;
-const STATUS_REGISTER: u64 = 0x06;
-const CAPABILITY_LIST_BIT: u64 = 1 << 4;
-const CAPABILITY_POINTER: u64 = 0x34;
-const VENDOR_CAPABILITY: u64 = 0x09;
-const CFG_COMMON: u8 = 1;
-const CFG_NOTIFY: u8 = 2;
-const CFG_ISR: u8 = 3;
-const CFG_DEVICE: u8 = 4;
-
-const DEVICE_FEATURE_SELECT: usize = 0;
-const DEVICE_FEATURE: usize = 4;
-const DRIVER_FEATURE_SELECT: usize = 8;
-const DRIVER_FEATURE: usize = 12;
-const DEVICE_STATUS: usize = 20;
-const QUEUE_SELECT: usize = 22;
-const MSIX_CONFIG: usize = 16;
-const QUEUE_SIZE: usize = 24;
-const QUEUE_MSIX_VECTOR: usize = 26;
-const NO_VECTOR: u16 = 0xFFFF;
-const QUEUE_ENABLE: usize = 28;
-const QUEUE_NOTIFY_OFF: usize = 30;
-const QUEUE_DESC: usize = 32;
-const QUEUE_DRIVER: usize = 40;
-const QUEUE_DEVICE: usize = 48;
-
-const STATUS_ACKNOWLEDGE: u8 = 1;
-const STATUS_DRIVER: u8 = 2;
-const STATUS_DRIVER_OK: u8 = 4;
-const STATUS_FEATURES_OK: u8 = 8;
 const FEATURE_FLUSH: u32 = 1 << 9;
-const FEATURE_VERSION_1_HIGH: u32 = 1;
 
 const QUEUE_ENTRIES: u16 = 16;
 const AVAIL_AT: usize = 256;
@@ -84,51 +53,6 @@ extern "C" fn bench_thread() -> ! {
     }
 }
 
-struct Window {
-    base: *mut u8,
-}
-
-impl Window {
-    fn read8(&self, offset: usize) -> u8 {
-        // SAFETY: the window maps a BAR range the device declared and callers stay inside it.
-        unsafe { read_volatile(self.base.add(offset)) }
-    }
-
-    fn write8(&self, offset: usize, value: u8) {
-        // SAFETY: as `read8`.
-        unsafe { write_volatile(self.base.add(offset), value) }
-    }
-
-    fn read16(&self, offset: usize) -> u16 {
-        // SAFETY: as `read8`.
-        unsafe { read_volatile(self.base.add(offset).cast::<u16>()) }
-    }
-
-    fn write16(&self, offset: usize, value: u16) {
-        // SAFETY: as `read8`.
-        unsafe { write_volatile(self.base.add(offset).cast::<u16>(), value) }
-    }
-
-    fn read32(&self, offset: usize) -> u32 {
-        // SAFETY: as `read8`.
-        unsafe { read_volatile(self.base.add(offset).cast::<u32>()) }
-    }
-
-    fn write32(&self, offset: usize, value: u32) {
-        // SAFETY: as `read8`.
-        unsafe { write_volatile(self.base.add(offset).cast::<u32>(), value) }
-    }
-
-    fn write64(&self, offset: usize, value: u64) {
-        self.write32(offset, value as u32);
-        self.write32(offset + 4, (value >> 32) as u32);
-    }
-
-    fn read64(&self, offset: usize) -> u64 {
-        u64::from(self.read32(offset)) | u64::from(self.read32(offset + 4)) << 32
-    }
-}
-
 pub struct Block {
     notify: *mut u16,
     isr: Option<*const u8>,
@@ -138,67 +62,6 @@ pub struct Block {
     used: u16,
     flush: bool,
     bench: bool,
-}
-
-struct Windows {
-    common: Option<(u8, u32)>,
-    notify: Option<(u8, u32, u32)>,
-    device: Option<(u8, u32)>,
-    isr: Option<(u8, u32)>,
-}
-
-fn find_windows(kernel: &mut Kernel, function: &CapabilityHandle) -> Option<Windows> {
-    let status = kernel.pci_config_read(function, STATUS_REGISTER, 2);
-    if status.status != 0 || status.result & CAPABILITY_LIST_BIT == 0 {
-        return None;
-    }
-    let mut windows = Windows {
-        common: None,
-        notify: None,
-        device: None,
-        isr: None,
-    };
-    let mut at = kernel
-        .pci_config_read(function, CAPABILITY_POINTER, 1)
-        .result
-        & 0xFC;
-    for _ in 0..48 {
-        if at < 0x40 {
-            break;
-        }
-        let head = kernel.pci_config_read(function, at, 4).result;
-        if head & 0xFF == VENDOR_CAPABILITY {
-            let kind = (head >> 24) as u8;
-            let bar = kernel.pci_config_read(function, at + 4, 1).result as u8;
-            let offset = kernel.pci_config_read(function, at + 8, 4).result as u32;
-            match kind {
-                CFG_COMMON => windows.common = Some((bar, offset)),
-                CFG_DEVICE => windows.device = Some((bar, offset)),
-                CFG_ISR => windows.isr = Some((bar, offset)),
-                CFG_NOTIFY => {
-                    let multiplier = kernel.pci_config_read(function, at + 16, 4).result as u32;
-                    windows.notify = Some((bar, offset, multiplier));
-                }
-                _ => {}
-            }
-        }
-        at = (head >> 8) & 0xFC;
-    }
-    Some(windows)
-}
-
-fn map_bar(kernel: &mut Kernel, function: &CapabilityHandle, bar: u8) -> Option<*mut u8> {
-    let mut region = CapabilityHandle::empty();
-    let mut base = 0u64;
-    if kernel
-        .pci_bar_region(function, u64::from(bar), &mut region)
-        .status
-        != 0
-        || kernel.region_map(&region, &mut base).status != 0
-    {
-        return None;
-    }
-    Some(base as *mut u8)
 }
 
 impl Block {
@@ -303,101 +166,33 @@ impl Disk for Block {
         function: Option<&CapabilityHandle>,
     ) -> Result<(Self, BlockProviderInfo), &'static [u8]> {
         let function = function.ok_or(b"no PCI function granted".as_slice())?;
-        let command = kernel.pci_config_read(function, COMMAND, 2);
-        if command.status != 0
-            || kernel
-                .pci_config_write(function, COMMAND, 2, command.result | COMMAND_MASTER)
-                .status
-                != 0
-        {
-            return Err(b"bus mastering was refused");
-        }
+        enable_bus_master(kernel, function).map_err(Error::reason)?;
         let Some(completions) = Completions::open(kernel, function) else {
             return Err(b"no interrupt for the device");
         };
-        let Some(windows) = find_windows(kernel, function) else {
-            return Err(b"no capability list");
-        };
-        let (Some(common), Some(notify), Some(device)) =
-            (windows.common, windows.notify, windows.device)
-        else {
-            return Err(b"the device has no modern transport");
-        };
-        let (Some(common_bar), Some(notify_bar), Some(device_bar)) = (
-            map_bar(kernel, function, common.0),
-            map_bar(kernel, function, notify.0),
-            map_bar(kernel, function, device.0),
-        ) else {
-            return Err(b"registers did not map");
-        };
-        let isr = windows.isr.and_then(|(bar, offset)| {
-            // SAFETY: the offset lies inside the BAR the capability named.
-            map_bar(kernel, function, bar)
-                .map(|base| unsafe { base.add(offset as usize) }.cast_const())
-        });
-        // SAFETY: each offset lies inside the BAR the capability named.
-        let (common, device_window, notify_base) = unsafe {
-            (
-                Window {
-                    base: common_bar.add(common.1 as usize),
-                },
-                Window {
-                    base: device_bar.add(device.1 as usize),
-                },
-                notify_bar.add(notify.1 as usize),
-            )
-        };
-        common.write8(DEVICE_STATUS, 0);
-        common.write8(DEVICE_STATUS, STATUS_ACKNOWLEDGE);
-        common.write8(DEVICE_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
-        common.write32(DEVICE_FEATURE_SELECT, 0);
-        let low = common.read32(DEVICE_FEATURE);
-        common.write32(DEVICE_FEATURE_SELECT, 1);
-        if common.read32(DEVICE_FEATURE) & FEATURE_VERSION_1_HIGH == 0 {
-            return Err(b"the device is not virtio 1");
-        }
-        let flush = low & FEATURE_FLUSH != 0;
-        common.write32(DRIVER_FEATURE_SELECT, 0);
-        common.write32(DRIVER_FEATURE, if flush { FEATURE_FLUSH } else { 0 });
-        common.write32(DRIVER_FEATURE_SELECT, 1);
-        common.write32(DRIVER_FEATURE, FEATURE_VERSION_1_HIGH);
-        common.write8(
-            DEVICE_STATUS,
-            STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK,
-        );
-        if common.read8(DEVICE_STATUS) & STATUS_FEATURES_OK == 0 {
-            return Err(b"the device refused the features");
-        }
+        let (modern, offered) =
+            Modern::open(kernel, function, FEATURE_FLUSH).map_err(Error::reason)?;
+        let flush = offered & FEATURE_FLUSH != 0;
         let Some(memory) = dma(kernel, function, DMA_BYTES) else {
             return Err(b"dma memory was refused");
         };
         // SAFETY: the allocation is `DMA_BYTES` long.
         unsafe { write_bytes(memory.virtual_base, 0, DATA_AT) };
-        common.write16(QUEUE_SELECT, 0);
-        if common.read16(QUEUE_SIZE) < QUEUE_ENTRIES {
-            return Err(b"the queue is too small");
-        }
-        common.write16(QUEUE_SIZE, QUEUE_ENTRIES);
-        common.write16(MSIX_CONFIG, NO_VECTOR);
-        common.write16(QUEUE_MSIX_VECTOR, 0);
-        common.write64(QUEUE_DESC, memory.device);
-        common.write64(QUEUE_DRIVER, memory.device + AVAIL_AT as u64);
-        common.write64(QUEUE_DEVICE, memory.device + USED_AT as u64);
-        let notify_offset = usize::from(common.read16(QUEUE_NOTIFY_OFF));
-        common.write16(QUEUE_ENABLE, 1);
-        common.write8(
-            DEVICE_STATUS,
-            STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK,
-        );
-        let capacity = device_window.read64(0);
+        let queue = Queue {
+            size: QUEUE_ENTRIES,
+            descriptors: memory.device,
+            driver: memory.device + AVAIL_AT as u64,
+            device: memory.device + USED_AT as u64,
+        };
+        let notify = modern.setup_queue(0, queue).map_err(Error::reason)?;
+        modern.driver_ok();
+        let capacity = modern.device.read64(0);
         if capacity == 0 {
             return Err(b"the disk reports no capacity");
         }
-        // SAFETY: the doorbell lies inside the notify window.
-        let notify = unsafe { notify_base.add(notify_offset * notify.2 as usize) }.cast::<u16>();
         let mut block = Self {
             notify,
-            isr,
+            isr: modern.isr,
             completions,
             memory,
             avail: 0,
