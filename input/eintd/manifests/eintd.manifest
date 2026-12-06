@@ -1,9 +1,9 @@
 role input
 required console console write
-required dt-region-1 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl
-required dt-irq-1 interrupt/dt wait dt=samsung,exynos9810-pinctrl index=6
-required dt-irq-2 interrupt/dt wait dt=samsung,exynos9810-pinctrl index=4
-required dt-irq-3 interrupt/dt wait dt=samsung,exynos9810-pinctrl index=3
-required dt-irq-4 interrupt/dt wait dt=samsung,exynos9810-pinctrl index=20
+required dt-region-1 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@14050000
+required dt-irq-1 interrupt/dt wait dt=samsung,exynos9810-pinctrl@14050000 index=6
+required dt-irq-2 interrupt/dt wait dt=samsung,exynos9810-pinctrl@14050000 index=4
+required dt-irq-3 interrupt/dt wait dt=samsung,exynos9810-pinctrl@14050000 index=3
+required dt-irq-4 interrupt/dt wait dt=samsung,exynos9810-pinctrl@14050000 index=20
 required input-source input-source write
 optional service-control channel/endpoint read,write,wait

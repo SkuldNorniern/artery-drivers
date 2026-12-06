@@ -201,11 +201,11 @@ mod tests {
     #[test]
     fn a_device_tree_selector_is_a_match_id_like_a_pci_one() {
         let needs = needs_of(
-            "role input\nrequired dt-irq-1 interrupt/dt wait dt=samsung,exynos9810-pinctrl index=6\n",
+            "role input\nrequired dt-irq-1 interrupt/dt wait dt=samsung,exynos9810-pinctrl@14050000 index=6\n",
         );
         assert_eq!(
             needs.devices,
-            BTreeSet::from([String::from("dt:samsung,exynos9810-pinctrl")])
+            BTreeSet::from([String::from("dt:samsung,exynos9810-pinctrl@14050000")])
         );
     }
 
