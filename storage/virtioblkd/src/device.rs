@@ -8,11 +8,11 @@ use artery_program::dma::{Dma, dma};
 use artery_program::{Kernel, argument, arguments, kernel, require};
 use blockport::bench;
 use blockport::driver::Disk;
-use blockport::irq::Completions;
 use core::ptr::{
     addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_bytes, write_volatile,
 };
 use core::sync::atomic::{Ordering, fence};
+use virtiotransport::irq::Completions;
 use virtiotransport::modern::{Error, Modern, Queue, enable_bus_master};
 
 const FEATURE_FLUSH: u32 = 1 << 9;

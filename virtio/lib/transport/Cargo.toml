@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 artery-abi.workspace = true
 artery-program.workspace = true
+artery-syscall.workspace = true
 
 [lints]
 workspace = true

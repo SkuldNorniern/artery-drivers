@@ -5,9 +5,9 @@ use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 use artery_program::dma::{Dma, dma};
 use blockport::driver::Disk;
-use blockport::irq::Completions;
 use core::ptr::{copy_nonoverlapping, read_volatile, write_bytes, write_volatile};
 use core::sync::atomic::{Ordering, fence};
+use virtiotransport::irq::Completions;
 
 const COMMAND: u64 = 0x04;
 const COMMAND_MASTER: u64 = 1 << 2;

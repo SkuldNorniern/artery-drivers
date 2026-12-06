@@ -17,6 +17,7 @@ artery-panic.workspace = true
 artery-program.workspace = true
 artery-syscall.workspace = true
 blockport.workspace = true
+virtiotransport.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true
