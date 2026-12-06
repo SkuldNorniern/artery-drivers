@@ -3,10 +3,11 @@
 
 use artery_panic as _;
 
+use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1};
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
-use artery_abi::input_source::{CAPABILITY_INPUT_SOURCE, SourceRecord};
+use artery_abi::input_source::SourceRecord;
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TIMEOUT_NONE,
     WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
@@ -63,7 +64,7 @@ fn main() -> ! {
     let mut kernel = kernel();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
     let window = require(&mut kernel, CAPABILITY_DT_REGION_1);
-    let source = require(&mut kernel, CAPABILITY_INPUT_SOURCE);
+    let source = require(&mut kernel, CAPABILITY_INPUT_DRIVER);
 
     let mut interrupts = [CapabilityHandle::empty(); KEY_COUNT];
     for (slot, interrupt) in interrupts.iter_mut().enumerate() {
