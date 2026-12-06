@@ -1,0 +1,249 @@
+use crate::register as reg;
+
+const WAIT_NS: u64 = 10_000_000;
+
+pub trait Registers {
+    fn get(&mut self, offset: u32) -> Option<u32>;
+    fn put(&mut self, offset: u32, value: u32) -> bool;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Length,
+    Register,
+    Clock,
+    NoAcknowledge,
+    Aborted,
+    Timeout,
+}
+
+pub struct Master<R, C> {
+    regs: R,
+    clock: C,
+}
+
+impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
+    pub fn new(regs: R, clock: C) -> Self {
+        Self { regs, clock }
+    }
+
+    pub fn start(&mut self) -> Result<(), Error> {
+        self.put(reg::CTL, reg::FUNC_MODE_I2C | reg::MASTER)?;
+        if self.get(reg::CTL)? & reg::MASTER == 0 {
+            return Err(Error::Clock);
+        }
+        self.put(reg::CONF, reg::AUTO_MODE)?;
+        self.put(reg::TRAILIG_CTL, reg::TRAILING_COUNT)?;
+        self.put(reg::TIMING_FS1, reg::FS_TIMING[0])?;
+        self.put(reg::TIMING_FS2, reg::FS_TIMING[1])?;
+        self.put(reg::TIMING_FS3, reg::FS_TIMING[2])
+    }
+
+    pub fn send(&mut self, address: u8, bytes: &[u8], stop: bool) -> Result<(), Error> {
+        if bytes.len() > reg::FIFO_DEPTH {
+            return Err(Error::Length);
+        }
+        self.select(address, reg::TXCHON, reg::TXFIFO_EN)?;
+        for &byte in bytes {
+            self.put(reg::TX_DATA, u32::from(byte))?;
+        }
+        self.launch(0, stop)?;
+        self.finish()
+    }
+
+    pub fn receive(&mut self, address: u8, out: &mut [u8], stop: bool) -> Result<(), Error> {
+        if out.len() > reg::FIFO_DEPTH {
+            return Err(Error::Length);
+        }
+        self.select(address, reg::RXCHON, reg::RXFIFO_EN)?;
+        self.launch(reg::READ_WRITE, stop)?;
+        let deadline = (self.clock)().saturating_add(WAIT_NS);
+        let mut filled = 0;
+        while filled < out.len() {
+            let status = self.transfer_status()?;
+            let level =
+                (self.get(reg::FIFO_STATUS)? & reg::RX_FIFO_LEVEL_MASK) >> reg::RX_FIFO_LEVEL_SHIFT;
+            for _ in 0..level.min((out.len() - filled) as u32) {
+                out[filled] = self.get(reg::RX_DATA)? as u8;
+                filled += 1;
+            }
+            if filled < out.len() && status & reg::TRANS_DONE != 0 && level == 0 {
+                return Err(Error::Aborted);
+            }
+            if filled < out.len() && (self.clock)() >= deadline {
+                return Err(Error::Timeout);
+            }
+        }
+        self.finish()
+    }
+
+    fn select(&mut self, address: u8, channel: u32, fifo: u32) -> Result<(), Error> {
+        self.put(reg::FIFO_CTL, fifo)?;
+        self.put(reg::CTL, reg::FUNC_MODE_I2C | reg::MASTER | channel)?;
+        self.put(reg::ADDR, u32::from(address))
+    }
+
+    fn launch(&mut self, direction: u32, stop: bool) -> Result<(), Error> {
+        let mut value = reg::MASTER_RUN | direction;
+        if stop {
+            value |= reg::STOP_AFTER_TRANS;
+        }
+        self.put(reg::AUTO_CONF, value)
+    }
+
+    fn finish(&mut self) -> Result<(), Error> {
+        let deadline = (self.clock)().saturating_add(WAIT_NS);
+        loop {
+            if self.transfer_status()? & reg::TRANS_DONE != 0 {
+                let pending = self.get(reg::INT_STATUS)?;
+                return self.put(reg::INT_STATUS, pending);
+            }
+            if (self.clock)() >= deadline {
+                return Err(Error::Timeout);
+            }
+        }
+    }
+
+    fn transfer_status(&mut self) -> Result<u32, Error> {
+        let status = self.get(reg::TRANS_STATUS)?;
+        if status & (reg::NO_DEV | reg::NO_DEV_ACK) != 0 {
+            return Err(Error::NoAcknowledge);
+        }
+        if status & reg::TRANS_ABORT != 0 {
+            return Err(Error::Aborted);
+        }
+        Ok(status)
+    }
+
+    fn get(&mut self, offset: u32) -> Result<u32, Error> {
+        self.regs.get(offset).ok_or(Error::Register)
+    }
+
+    fn put(&mut self, offset: u32, value: u32) -> Result<(), Error> {
+        self.regs
+            .put(offset, value)
+            .then_some(())
+            .ok_or(Error::Register)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::vec::Vec;
+
+    const SLOTS: usize = 0x80 / 4;
+
+    #[derive(Default)]
+    struct Device {
+        registers: [u32; SLOTS],
+        writes: usize,
+        master_stuck_low: bool,
+        nacks: bool,
+        sent: Vec<u8>,
+        pending: VecDeque<u8>,
+        auto_conf: Vec<u32>,
+    }
+
+    impl Registers for &mut Device {
+        fn get(&mut self, offset: u32) -> Option<u32> {
+            let index = usize::try_from(offset / 4).ok()?;
+            let value = match offset {
+                reg::FIFO_STATUS => (self.pending.len() as u32) << reg::RX_FIFO_LEVEL_SHIFT,
+                reg::RX_DATA => u32::from(self.pending.pop_front()?),
+                _ => *self.registers.get(index)?,
+            };
+            Some(value)
+        }
+
+        fn put(&mut self, offset: u32, value: u32) -> bool {
+            self.writes += 1;
+            let Ok(index) = usize::try_from(offset / 4) else {
+                return false;
+            };
+            match offset {
+                reg::CTL if self.master_stuck_low => return true,
+                reg::TX_DATA => self.sent.push(value as u8),
+                reg::AUTO_CONF if value & reg::MASTER_RUN != 0 => {
+                    self.auto_conf.push(value);
+                    self.registers[reg::TRANS_STATUS as usize / 4] = if self.nacks {
+                        reg::NO_DEV_ACK
+                    } else {
+                        reg::TRANS_DONE
+                    };
+                }
+                _ => {}
+            }
+            match self.registers.get_mut(index) {
+                Some(slot) if offset != reg::TX_DATA && offset != reg::AUTO_CONF => {
+                    *slot = value;
+                    true
+                }
+                _ => true,
+            }
+        }
+    }
+
+    fn clock() -> impl FnMut() -> u64 {
+        let mut now = 0;
+        move || {
+            now += 1_000;
+            now
+        }
+    }
+
+    #[test]
+    fn a_message_longer_than_the_fifo_is_refused_before_the_bus_is_touched() {
+        let mut device = Device::default();
+        let mut master = Master::new(&mut device, clock());
+        let writes = master.regs.writes;
+        let long = [0u8; reg::FIFO_DEPTH + 1];
+        assert_eq!(master.send(0x48, &long, true), Err(Error::Length));
+        assert_eq!(device.writes, writes);
+    }
+
+    #[test]
+    fn a_controller_whose_master_bit_does_not_stick_reports_its_clock_as_gated() {
+        let mut device = Device {
+            master_stuck_low: true,
+            ..Device::default()
+        };
+        let mut master = Master::new(&mut device, clock());
+        assert_eq!(master.start(), Err(Error::Clock));
+    }
+
+    #[test]
+    fn a_slave_that_does_not_acknowledge_its_address_fails_the_send() {
+        let mut device = Device {
+            nacks: true,
+            ..Device::default()
+        };
+        let mut master = Master::new(&mut device, clock());
+        assert_eq!(master.send(0x48, &[0x22], true), Err(Error::NoAcknowledge));
+    }
+
+    #[test]
+    fn a_send_hands_its_bytes_to_the_fifo_in_order_and_leaves_the_bus_open_without_stop() {
+        let mut device = Device::default();
+        let mut master = Master::new(&mut device, clock());
+        master.send(0x48, &[0x60, 0x22], false).unwrap();
+        assert_eq!(device.sent, [0x60, 0x22]);
+        let launch = device.auto_conf[0];
+        assert_eq!(launch & reg::READ_WRITE, 0);
+        assert_eq!(launch & reg::STOP_AFTER_TRANS, 0);
+    }
+
+    #[test]
+    fn a_receive_returns_the_bytes_the_slave_sent_in_the_order_it_sent_them() {
+        let mut device = Device {
+            pending: VecDeque::from([1u8, 2, 3, 4, 5, 6, 7, 8]),
+            ..Device::default()
+        };
+        let mut master = Master::new(&mut device, clock());
+        let mut out = [0u8; 8];
+        master.receive(0x48, &mut out, true).unwrap();
+        assert_eq!(out, [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_ne!(device.auto_conf[0] & reg::READ_WRITE, 0);
+    }
+}
