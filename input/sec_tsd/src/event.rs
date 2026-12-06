@@ -1,7 +1,8 @@
+use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
+use artery_abi::input_source::{SourceRecord, TOUCH_AXIS_X, TOUCH_AXIS_Y};
+
 pub const EVENT_BYTES: usize = 8;
 pub const RAW_EXTENT: u32 = 4096;
-pub const PANEL_WIDTH: u32 = 1440;
-pub const PANEL_HEIGHT: u32 = 2960;
 
 const EVENT_COORDINATE: u8 = 0;
 const ACTION_PRESS: u8 = 1;
@@ -23,6 +24,16 @@ pub struct Touch {
     pub y: u16,
 }
 
+pub fn axis_records() -> [SourceRecord; 2] {
+    let max = (RAW_EXTENT - 1) as u16;
+    [TOUCH_AXIS_X, TOUCH_AXIS_Y].map(|axis| SourceRecord::TouchAxis {
+        device: INPUT_DEVICE_SOURCE_FIRST,
+        axis,
+        min: 0,
+        max,
+    })
+}
+
 pub fn decode(bytes: &[u8]) -> Option<Touch> {
     let record = <&[u8; EVENT_BYTES]>::try_from(bytes).ok()?;
     let [head, x_high, y_high, low, ..] = *record;
@@ -37,18 +48,14 @@ pub fn decode(bytes: &[u8]) -> Option<Touch> {
         ACTION_RELEASE => Action::Release,
         _ => return None,
     };
-    let raw_x = (u32::from(x_high) << 4) | u32::from(low >> 4);
-    let raw_y = (u32::from(y_high) << 4) | u32::from(low & 0x0f);
+    let x = (u32::from(x_high) << 4) | u32::from(low >> 4);
+    let y = (u32::from(y_high) << 4) | u32::from(low & 0x0f);
     Some(Touch {
         contact,
         action,
-        x: panel(raw_x, PANEL_WIDTH),
-        y: panel(raw_y, PANEL_HEIGHT),
+        x: x as u16,
+        y: y as u16,
     })
-}
-
-fn panel(raw: u32, extent: u32) -> u16 {
-    (raw * extent / RAW_EXTENT) as u16
 }
 
 #[cfg(test)]
@@ -62,7 +69,7 @@ mod tests {
     #[test]
     fn a_coordinate_joins_its_high_byte_with_the_nibble_in_byte_three() {
         let touch = decode(&record(0x44, 0x12, 0x34, 0x50)).unwrap();
-        assert_eq!((touch.x, touch.y), (103, 601));
+        assert_eq!((touch.x, touch.y), (0x125, 0x340));
     }
 
     #[test]
@@ -88,10 +95,13 @@ mod tests {
     }
 
     #[test]
-    fn every_raw_coordinate_lands_on_a_pixel_inside_the_panel() {
-        for raw in 0..RAW_EXTENT {
-            assert!(panel(raw, PANEL_WIDTH) < PANEL_WIDTH as u16);
-            assert!(panel(raw, PANEL_HEIGHT) < PANEL_HEIGHT as u16);
-        }
+    fn a_raw_coordinate_never_exceeds_the_maximum_the_axis_declares() {
+        let touch = decode(&record(0x44, 0xff, 0xff, 0xff)).unwrap();
+        assert_eq!((touch.x, touch.y), (4095, 4095));
+        let declared = axis_records().map(|record| match record {
+            SourceRecord::TouchAxis { max, .. } => max,
+            _ => 0,
+        });
+        assert_eq!(declared, [4095, 4095]);
     }
 }

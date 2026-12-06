@@ -86,6 +86,15 @@ fn main() -> ! {
     let source = require(&mut kernel, CAPABILITY_INPUT_DRIVER);
     let authority = require(&mut kernel, CAPABILITY_DT_IRQ_FIRST);
 
+    for record in event::axis_records() {
+        let Ok(bytes) = record.to_bytes() else {
+            fail(&mut kernel, console, b"sec_ts: touch axis record refused\n");
+        };
+        if kernel.input_source_submit(&source, &bytes).status != 0 {
+            fail(&mut kernel, console, b"sec_ts: touch axis not accepted\n");
+        }
+    }
+
     let mut interrupt = CapabilityHandle::empty();
     if kernel
         .device_tree_interrupt_open(&authority, &mut interrupt)
