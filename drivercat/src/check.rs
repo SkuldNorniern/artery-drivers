@@ -35,6 +35,7 @@ pub fn needs_of(manifest: &str) -> Needs {
                 .strip_prefix("pci=")
                 .map(|id| format!("pci:{id}"))
                 .or_else(|| field.strip_prefix("usb=").map(|id| format!("usb:{id}")))
+                .or_else(|| field.strip_prefix("dt=").map(|id| format!("dt:{id}")))
         }));
     }
     needs
@@ -144,7 +145,9 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    use super::problems;
+    use std::collections::BTreeSet;
+
+    use super::{needs_of, problems};
     use crate::catalog::CATALOG;
     use crate::scratch::{GRANTS, Scratch};
 
@@ -193,6 +196,17 @@ mod tests {
         let scratch = Scratch::new("grants");
         scratch.driver("net", "net", "\"console\", \"dma\"", "8086:100e");
         assert!(scratch.problems().iter().any(|p| p.contains("grants")));
+    }
+
+    #[test]
+    fn a_device_tree_selector_is_a_match_id_like_a_pci_one() {
+        let needs = needs_of(
+            "role input\nrequired dt-irq-1 interrupt/dt wait dt=samsung,exynos9810-pinctrl index=6\n",
+        );
+        assert_eq!(
+            needs.devices,
+            BTreeSet::from([String::from("dt:samsung,exynos9810-pinctrl")])
+        );
     }
 
     #[test]
