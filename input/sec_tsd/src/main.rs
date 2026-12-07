@@ -350,6 +350,20 @@ fn main() -> ! {
     if let Err(error) = read_chip(&mut kernel, &window, OPCODE_DEVICE_ID, &mut id) {
         bus_refused(&mut kernel, console, &window, b"device id read", error);
     }
+    let fifo = kernel
+        .region_read(&window, u64::from(bus_reg::FIFO_STATUS), 4)
+        .result as u32;
+    write(
+        &mut kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: device id read "),
+            Part::Number(DEVICE_ID_BYTES as u32),
+            Part::Text(b" bytes, fifo status 0x"),
+            Part::Text(&hex_digits(fifo)),
+            Part::Text(b"\n"),
+        ],
+    );
     log_bytes(&mut kernel, console, b"sec_ts: device id bytes", &id);
     if id[..CHIP_ID.len()] != CHIP_ID {
         fail_with(
