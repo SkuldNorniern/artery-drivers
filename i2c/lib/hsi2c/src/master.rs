@@ -44,7 +44,9 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         self.put(reg::TRAILIG_CTL, reg::TRAILING_COUNT)?;
         self.put(reg::TIMING_FS1, reg::FS_TIMING[0])?;
         self.put(reg::TIMING_FS2, reg::FS_TIMING[1])?;
-        self.put(reg::TIMING_FS3, reg::FS_TIMING[2])
+        self.put(reg::TIMING_FS3, reg::FS_TIMING[2])?;
+        let timeout = self.get(reg::TIMEOUT)?;
+        self.put(reg::TIMEOUT, timeout & !reg::TIMEOUT_EN)
     }
 
     pub fn send(&mut self, address: u8, bytes: &[u8], stop: bool) -> Result<(), Error> {
@@ -275,6 +277,15 @@ mod tests {
         let mut master = Master::new(&mut device, clock());
         master.send(0x48, &[0x60, 0x22], true).unwrap();
         assert_eq!(device.auto_conf[0] & reg::AUTO_LEN_MASK, 2);
+    }
+
+    #[test]
+    fn a_start_clears_the_bus_timeout_so_a_slow_slave_is_not_aborted() {
+        let mut device = Device::default();
+        device.registers[reg::TIMEOUT as usize / 4] = reg::TIMEOUT_EN;
+        let mut master = Master::new(&mut device, clock());
+        master.start().unwrap();
+        assert_eq!(device.registers[reg::TIMEOUT as usize / 4] & reg::TIMEOUT_EN, 0);
     }
 
     #[test]

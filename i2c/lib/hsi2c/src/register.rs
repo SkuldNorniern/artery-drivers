@@ -13,6 +13,7 @@ pub const TRANS_STATUS: u32 = 0x50;
 pub const TIMING_FS1: u32 = 0x60;
 pub const TIMING_FS2: u32 = 0x64;
 pub const TIMING_FS3: u32 = 0x68;
+pub const TIMEOUT: u32 = 0x48;
 pub const ADDR: u32 = 0x70;
 
 pub const FUNC_MODE_I2C: u32 = 1 << 0;
@@ -25,6 +26,8 @@ pub const RXFIFO_EN: u32 = 1 << 0;
 pub const TXFIFO_EN: u32 = 1 << 1;
 
 pub const TRAILING_COUNT: u32 = 0x00ff_ffff;
+
+pub const TIMEOUT_EN: u32 = 1 << 31;
 
 pub const AUTO_MODE: u32 = 1 << 31;
 pub const MASTER_RUN: u32 = 1 << 31;
