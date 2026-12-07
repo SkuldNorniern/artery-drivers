@@ -1,6 +1,7 @@
 use crate::register as reg;
 
 const WAIT_NS: u64 = 10_000_000;
+const FIFO_TRIGGER_MAX: usize = 8;
 
 pub trait Registers {
     fn get(&mut self, offset: u32) -> Option<u32>;
@@ -53,7 +54,7 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         if bytes.len() > reg::FIFO_DEPTH {
             return Err(Error::Length);
         }
-        self.select(address, reg::TXCHON, reg::TXFIFO_EN)?;
+        self.select(address, reg::TXCHON, bytes.len())?;
         for &byte in bytes {
             self.put(reg::TX_DATA, u32::from(byte))?;
         }
@@ -67,7 +68,7 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         if out.len() > reg::FIFO_DEPTH {
             return Err(Error::Length);
         }
-        self.select(address, reg::RXCHON, reg::RXFIFO_EN)?;
+        self.select(address, reg::RXCHON, out.len())?;
         self.launch(reg::READ_WRITE, out.len(), stop)?;
         let deadline = (self.clock)().saturating_add(WAIT_NS);
         let mut filled = 0;
@@ -92,7 +93,14 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         Ok(peak)
     }
 
-    fn select(&mut self, address: u8, channel: u32, fifo: u32) -> Result<(), Error> {
+    /// Enables both FIFOs with their trigger levels set to the message length, capped at the
+    /// vendor's trigger criterion, as the vendor driver does for every transfer.
+    fn select(&mut self, address: u8, channel: u32, len: usize) -> Result<(), Error> {
+        let trigger = len.min(FIFO_TRIGGER_MAX) as u32;
+        let fifo = reg::RXFIFO_EN
+            | reg::TXFIFO_EN
+            | (trigger << reg::RXFIFO_TRIGGER_SHIFT)
+            | (trigger << reg::TXFIFO_TRIGGER_SHIFT);
         self.put(reg::FIFO_CTL, fifo)?;
         self.put(reg::ADDR, u32::from(address) << reg::ADDR_SHIFT)?;
         self.put(reg::CTL, reg::FUNC_MODE_I2C | reg::MASTER | channel)
@@ -322,6 +330,28 @@ mod tests {
         let mut out = [0u8; 8];
         master.receive(0x48, &mut out, true).unwrap();
         assert_eq!(device.auto_conf[0] & reg::AUTO_LEN_MASK, 8);
+    }
+
+    #[test]
+    fn a_transfer_sets_both_fifo_triggers_to_its_length_up_to_eight() {
+        let mut device = Device::default();
+        let mut master = Master::new(&mut device, clock());
+        master.send(0x48, &[0x60, 0x22], true).unwrap();
+        let fifo = device.registers[reg::FIFO_CTL as usize / 4];
+        assert_eq!(fifo, 0x0002_0000 | 0x0000_0020 | 0x3);
+    }
+
+    #[test]
+    fn a_long_transfer_triggers_the_fifo_at_eight_bytes() {
+        let mut device = Device {
+            pending: VecDeque::from([9u8; 8]),
+            ..Device::default()
+        };
+        let mut master = Master::new(&mut device, clock());
+        let mut out = [0u8; 8];
+        master.receive(0x48, &mut out, true).unwrap();
+        let fifo = device.registers[reg::FIFO_CTL as usize / 4];
+        assert_eq!(fifo, 0x0008_0080 | 0x3);
     }
 
     #[test]

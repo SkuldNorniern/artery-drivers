@@ -24,6 +24,8 @@ pub const TXCHON: u32 = 1 << 7;
 
 pub const RXFIFO_EN: u32 = 1 << 0;
 pub const TXFIFO_EN: u32 = 1 << 1;
+pub const RXFIFO_TRIGGER_SHIFT: u32 = 4;
+pub const TXFIFO_TRIGGER_SHIFT: u32 = 16;
 
 pub const TRAILING_COUNT: u32 = 0x00ff_ffff;
 
