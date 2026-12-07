@@ -50,7 +50,7 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         for &byte in bytes {
             self.put(reg::TX_DATA, u32::from(byte))?;
         }
-        self.launch(0, stop)?;
+        self.launch(0, bytes.len(), stop)?;
         self.finish()
     }
 
@@ -59,7 +59,7 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
             return Err(Error::Length);
         }
         self.select(address, reg::RXCHON, reg::RXFIFO_EN)?;
-        self.launch(reg::READ_WRITE, stop)?;
+        self.launch(reg::READ_WRITE, out.len(), stop)?;
         let deadline = (self.clock)().saturating_add(WAIT_NS);
         let mut filled = 0;
         while filled < out.len() {
@@ -87,12 +87,15 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         self.put(reg::ADDR, addr | (u32::from(address) << reg::ADDR_SHIFT))
     }
 
-    fn launch(&mut self, direction: u32, stop: bool) -> Result<(), Error> {
-        let mut value = reg::MASTER_RUN | direction;
+    /// The low half of AUTO_CONF is the byte count of the transfer. The controller starts only
+    /// when MASTER_RUN is set, so the count is written first and the run bit second.
+    fn launch(&mut self, direction: u32, len: usize, stop: bool) -> Result<(), Error> {
+        let mut value = direction | (len as u32 & reg::AUTO_LEN_MASK);
         if stop {
             value |= reg::STOP_AFTER_TRANS;
         }
-        self.put(reg::AUTO_CONF, value)
+        self.put(reg::AUTO_CONF, value)?;
+        self.put(reg::AUTO_CONF, value | reg::MASTER_RUN)
     }
 
     fn finish(&mut self) -> Result<(), Error> {
@@ -252,6 +255,26 @@ mod tests {
         let launch = device.auto_conf[0];
         assert_eq!(launch & reg::READ_WRITE, 0);
         assert_eq!(launch & reg::STOP_AFTER_TRANS, 0);
+    }
+
+    #[test]
+    fn a_send_tells_the_controller_the_length_of_its_message() {
+        let mut device = Device::default();
+        let mut master = Master::new(&mut device, clock());
+        master.send(0x48, &[0x60, 0x22], true).unwrap();
+        assert_eq!(device.auto_conf[0] & reg::AUTO_LEN_MASK, 2);
+    }
+
+    #[test]
+    fn a_receive_asks_the_controller_for_as_many_bytes_as_it_fills() {
+        let mut device = Device {
+            pending: VecDeque::from([9u8; 8]),
+            ..Device::default()
+        };
+        let mut master = Master::new(&mut device, clock());
+        let mut out = [0u8; 8];
+        master.receive(0x48, &mut out, true).unwrap();
+        assert_eq!(device.auto_conf[0] & reg::AUTO_LEN_MASK, 8);
     }
 
     #[test]

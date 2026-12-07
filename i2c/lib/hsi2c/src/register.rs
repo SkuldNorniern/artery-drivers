@@ -25,6 +25,7 @@ pub const TRAILING_COUNT: u32 = 0x00ff_ffff;
 
 pub const AUTO_MODE: u32 = 1 << 31;
 pub const MASTER_RUN: u32 = 1 << 31;
+pub const AUTO_LEN_MASK: u32 = 0xffff;
 pub const READ_WRITE: u32 = 1 << 16;
 pub const STOP_AFTER_TRANS: u32 = 1 << 17;
 
