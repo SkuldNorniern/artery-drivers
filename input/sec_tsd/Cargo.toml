@@ -20,6 +20,7 @@ artery-panic.workspace = true
 artery-program.workspace = true
 artery-syscall.workspace = true
 hsi2c.workspace = true
+eint.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true

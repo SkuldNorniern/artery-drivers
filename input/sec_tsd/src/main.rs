@@ -4,7 +4,9 @@
 use artery_panic as _;
 
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
-use artery_abi::capability::{CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1};
+use artery_abi::capability::{
+    CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2,
+};
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
 use artery_abi::input_source::SourceRecord;
@@ -14,6 +16,7 @@ use artery_abi::wait::{
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
+use eint::bank::{self, GPA1, Registers as PinRegisters, TRIGGER_LOW_LEVEL};
 use hsi2c::master::{Error as BusError, Master, Registers};
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
 
@@ -28,6 +31,9 @@ const IMAGE_VERSION_BYTES: usize = 4;
 const EVENTS_PER_INTERRUPT: usize = 16;
 const CONTACTS: usize = 16;
 const MOVE_LOG_INTERVAL_NS: u64 = 100_000_000;
+const TOUCH_PIN: u8 = 0;
+const FIRST_INTERRUPT_WAIT_MS: i64 = 1000;
+const POLL_INTERVAL_MS: i64 = 16;
 
 fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8]) -> ! {
     write(kernel, console, &[Part::Text(message)]);
@@ -48,6 +54,25 @@ impl Registers for Region<'_> {
     fn put(&mut self, offset: u32, value: u32) -> bool {
         self.kernel
             .region_write(self.window, u64::from(offset), 4, u64::from(value))
+            .status
+            == 0
+    }
+}
+
+struct Pins<'a> {
+    kernel: &'a mut Kernel,
+    window: &'a CapabilityHandle,
+}
+
+impl PinRegisters for Pins<'_> {
+    fn get(&mut self, offset: u64) -> Option<u32> {
+        let reply = self.kernel.region_read(self.window, offset, 4);
+        (reply.status == 0).then_some(reply.result as u32)
+    }
+
+    fn put(&mut self, offset: u64, value: u32) -> bool {
+        self.kernel
+            .region_write(self.window, offset, 4, u64::from(value))
             .status
             == 0
     }
@@ -85,6 +110,7 @@ fn main() -> ! {
     let window = require(&mut kernel, CAPABILITY_DT_REGION_1);
     let source = require(&mut kernel, CAPABILITY_INPUT_DRIVER);
     let authority = require(&mut kernel, CAPABILITY_DT_IRQ_FIRST);
+    let pins = require(&mut kernel, CAPABILITY_DT_REGION_2);
 
     for record in event::axis_records() {
         let Ok(bytes) = record.to_bytes() else {
@@ -105,6 +131,23 @@ fn main() -> ! {
             &mut kernel,
             console,
             b"sec_ts: the touch interrupt was refused\n",
+        );
+    }
+
+    let armed = bank::arm(
+        &mut Pins {
+            kernel: &mut kernel,
+            window: &pins,
+        },
+        GPA1,
+        TOUCH_PIN,
+        TRIGGER_LOW_LEVEL,
+    );
+    if !armed {
+        fail(
+            &mut kernel,
+            console,
+            b"sec_ts: the touch pin could not be armed\n",
         );
     }
 
@@ -170,12 +213,35 @@ fn main() -> ! {
     }
 
     let mut contacts = Contacts::default();
+    let mut interrupts_seen = false;
+    let mut polling = false;
     loop {
         let mut events = [WaitEvent::empty(); 1];
-        if kernel.wait(&wait, &mut events, WAIT_TIMEOUT_NONE).status != 0 {
+        let timeout = if polling {
+            POLL_INTERVAL_MS
+        } else if interrupts_seen {
+            WAIT_TIMEOUT_NONE
+        } else {
+            FIRST_INTERRUPT_WAIT_MS
+        };
+        let reply = kernel.wait(&wait, &mut events, timeout);
+        if reply.status != 0 {
             fail(&mut kernel, console, b"sec_ts: wait failed\n");
         }
-        if events[0].status == WAIT_STATUS_READY {
+        let woke = reply.result != 0 && events[0].status == WAIT_STATUS_READY;
+        if woke {
+            interrupts_seen = true;
+        } else if !interrupts_seen && !polling {
+            polling = true;
+            write(
+                &mut kernel,
+                console,
+                &[Part::Text(
+                    b"sec_ts: no touch interrupt; polling the event queue\n",
+                )],
+            );
+        }
+        if woke || polling {
             drain(&mut kernel, console, &window, &source, &mut contacts);
         }
         if kernel.interrupt_acknowledge(&interrupt).status != 0 {
@@ -191,6 +257,7 @@ fn main() -> ! {
 #[derive(Default)]
 struct Contacts {
     last_move_log: [u64; CONTACTS],
+    undecoded_logged: bool,
 }
 
 fn drain(
@@ -208,8 +275,19 @@ fn drain(
         if record == [0u8; EVENT_BYTES] {
             return;
         }
-        if let Some(touch) = event::decode(&record) {
-            report(kernel, console, source, contacts, touch);
+        match event::decode(&record) {
+            Some(touch) => report(kernel, console, source, contacts, touch),
+            None if !contacts.undecoded_logged => {
+                contacts.undecoded_logged = true;
+                write(
+                    kernel,
+                    console,
+                    &[Part::Text(
+                        b"sec_ts: an event of an unknown kind was skipped\n",
+                    )],
+                );
+            }
+            None => {}
         }
     }
 }

@@ -592,6 +592,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "eint"
+version = "0.0.1"
+
+[[package]]
 name = "eintd"
 version = "0.0.1"
 dependencies = [
@@ -600,6 +604,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "artery-syscall",
+ "eint",
 ]
 
 [[package]]
@@ -1211,6 +1216,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "artery-syscall",
+ "eint",
  "hsi2c",
 ]
 
