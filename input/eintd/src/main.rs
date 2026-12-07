@@ -19,6 +19,9 @@ use eintd::keys::{KEY_COUNT, KEYS, Key, report};
 
 fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8]) -> ! {
     write(kernel, console, &[Part::Text(message)]);
+    let body = message.strip_prefix(b"eintd: ").unwrap_or(message);
+    let body = body.strip_suffix(b"\n").unwrap_or(body);
+    let _ = kernel.input_driver_reason(body);
     exit(kernel, 1)
 }
 
