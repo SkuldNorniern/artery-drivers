@@ -6,7 +6,7 @@ use artery_panic as _;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
     CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2,
-    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4, CAPABILITY_DT_REGION_5,
+    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4, CAPABILITY_DT_REGION_5, CAPABILITY_DT_REGION_6,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
@@ -249,7 +249,7 @@ fn log_bytes(kernel: &mut Kernel, console: CapabilityHandle, label: &[u8], bytes
 }
 
 /// Controller registers read after the first event read, with their names for the log.
-const DIAG_REGISTERS: [(&[u8], u32); 12] = [
+const DIAG_REGISTERS: [(&[u8], u32); 14] = [
     (b"CTL", bus_reg::CTL),
     (b"FIFO_CTL", bus_reg::FIFO_CTL),
     (b"TRAILIG_CTL", bus_reg::TRAILIG_CTL),
@@ -262,6 +262,8 @@ const DIAG_REGISTERS: [(&[u8], u32); 12] = [
     (b"TIMING_FS2", bus_reg::TIMING_FS2),
     (b"TIMING_FS3", bus_reg::TIMING_FS3),
     (b"ADDR", bus_reg::ADDR),
+    (b"INT_ENABLE", bus_reg::INT_ENABLE),
+    (b"USI_CON", bus_reg::USI_CON),
 ];
 
 /// Logs the first event read in full: its outcome, the most bytes the RX FIFO held, the touch
@@ -304,6 +306,12 @@ fn log_first_read(
             Part::Text(b"\n"),
         ],
     );
+    log_registers(kernel, console, window);
+    log_bytes(kernel, console, b"sec_ts: first event bytes", event);
+}
+
+/// Logs the controller registers the transfer depends on, by name.
+fn log_registers(kernel: &mut Kernel, console: CapabilityHandle, window: &CapabilityHandle) {
     for (name, offset) in DIAG_REGISTERS {
         let value = kernel.region_read(window, u64::from(offset), 4).result as u32;
         write(
@@ -318,7 +326,6 @@ fn log_first_read(
             ],
         );
     }
-    log_bytes(kernel, console, b"sec_ts: first event bytes", event);
 }
 
 /// Reads the touch line once for a log line: `Some(true)` is high, `Some(false)` low.
@@ -387,23 +394,174 @@ fn await_boot(
     Err(last)
 }
 
-/// Logs the USI03 clock gate once. Bit 20 is the MANUAL bit and bit 21 is CG_VAL, the gate value
-/// the block is left with. The window is read-only, so this is the only access to it.
-fn log_clock_gate(kernel: &mut Kernel, console: CapabilityHandle, gate: &CapabilityHandle) {
-    let value = kernel.region_read(gate, 0, 4).result as u32;
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: usi03 clock gate 0x"),
-            Part::Text(&hex_digits(value)),
-            Part::Text(b" manual "),
-            Part::Number((value >> 20) & 1),
-            Part::Text(b" cg_val "),
-            Part::Number((value >> 21) & 1),
-            Part::Text(b"\n"),
-        ],
-    );
+/// A clock register of the USI03 path. A `gate` register is a GOUT block whose MANUAL and CG_VAL
+/// bits say whether the block is forced on and whether its clock is running.
+struct ClockRegister {
+    name: &'static [u8],
+    offset: u32,
+    gate: bool,
+}
+
+/// Registers of the PERIC0 block, relative to its base, that feed the USI03 I2C block.
+const PERIC0_CLOCKS: [ClockRegister; 14] = [
+    ClockRegister {
+        name: b"PERIC0 PLL_CON0 MUX_IP_USER",
+        offset: 0x0120,
+        gate: false,
+    },
+    ClockRegister {
+        name: b"PERIC0 PLL_CON2 MUX_IP_USER",
+        offset: 0x0128,
+        gate: false,
+    },
+    ClockRegister {
+        name: b"PERIC0 DIV USI03_USI",
+        offset: 0x1810,
+        gate: false,
+    },
+    ClockRegister {
+        name: b"PERIC0 DIV USI_I2C",
+        offset: 0x1828,
+        gate: false,
+    },
+    ClockRegister {
+        name: b"PERIC0 GATE CLK USI03_USI",
+        offset: 0x2018,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 GATE CLK USI_I2C",
+        offset: 0x2030,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 RSTNSYNC USI03_I2C",
+        offset: 0x2068,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 RSTNSYNC USI03_USI",
+        offset: 0x206C,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 GOUT USI03_I2C IPCLK",
+        offset: 0x20D4,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 GOUT USI03_I2C PCLK",
+        offset: 0x20D8,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 GOUT USI03_USI IPCLK",
+        offset: 0x20DC,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 GOUT USI03_USI PCLK",
+        offset: 0x20E0,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 QCH USI03_I2C",
+        offset: 0x3034,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"PERIC0 QCH USI03_USI",
+        offset: 0x3038,
+        gate: true,
+    },
+];
+
+/// Registers of the CMU block that drive the PERIC0 clock muxes, relative to its base.
+const CMU_CLOCKS: [ClockRegister; 6] = [
+    ClockRegister {
+        name: b"CMU MUX CLKCMU_PERIC0_IP",
+        offset: 0x10B0,
+        gate: false,
+    },
+    ClockRegister {
+        name: b"CMU DIV CLKCMU_PERIC0_IP",
+        offset: 0x18B4,
+        gate: false,
+    },
+    ClockRegister {
+        name: b"CMU GATE CLKCMU_PERIC0_IP",
+        offset: 0x20BC,
+        gate: true,
+    },
+    ClockRegister {
+        name: b"CMU MUX CLKCMU_PERIC0_BUS",
+        offset: 0x10AC,
+        gate: false,
+    },
+    ClockRegister {
+        name: b"CMU DIV CLKCMU_PERIC0_BUS",
+        offset: 0x18B0,
+        gate: false,
+    },
+    ClockRegister {
+        name: b"CMU GATE CLKCMU_PERIC0_BUS",
+        offset: 0x20B8,
+        gate: true,
+    },
+];
+
+/// Logs every clock register of the USI03 path once, read through the two board windows. The
+/// windows are read-only, so this is the only access to the clock tree.
+fn log_clock_tree(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    peric0: &CapabilityHandle,
+    cmu: &CapabilityHandle,
+) {
+    log_clock_table(kernel, console, peric0, &PERIC0_CLOCKS);
+    log_clock_table(kernel, console, cmu, &CMU_CLOCKS);
+}
+
+fn log_clock_table(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    window: &CapabilityHandle,
+    table: &[ClockRegister],
+) {
+    for register in table {
+        let reply = kernel.region_read(window, u64::from(register.offset), 4);
+        if reply.status != 0 {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: clock "),
+                    Part::Text(register.name),
+                    Part::Text(b" unreadable\n"),
+                ],
+            );
+            continue;
+        }
+        let value = reply.result as u32;
+        let digits = hex_digits(value);
+        let mut parts = [const { Part::Text(b"") }; 9];
+        parts[0] = Part::Text(b"sec_ts: clock ");
+        parts[1] = Part::Text(register.name);
+        parts[2] = Part::Text(b" 0x");
+        parts[3] = Part::Text(&digits);
+        let count = if register.gate {
+            parts[4] = Part::Text(b" manual ");
+            parts[5] = Part::Number((value >> 20) & 1);
+            parts[6] = Part::Text(b" cg_val ");
+            parts[7] = Part::Number((value >> 21) & 1);
+            parts[8] = Part::Text(b"\n");
+            9
+        } else {
+            parts[4] = Part::Text(b"\n");
+            5
+        };
+        write(kernel, console, &parts[..count]);
+    }
 }
 
 fn command(kernel: &mut Kernel, window: &CapabilityHandle, opcode: u8) -> Result<(), BusError> {
@@ -419,8 +577,9 @@ fn main() -> ! {
     let pins = require(&mut kernel, CAPABILITY_DT_REGION_2);
     let usi = require(&mut kernel, CAPABILITY_DT_REGION_3);
     let bus_pins = require(&mut kernel, CAPABILITY_DT_REGION_4);
-    let gate = require(&mut kernel, CAPABILITY_DT_REGION_5);
-    log_clock_gate(&mut kernel, console, &gate);
+    let peric0 = require(&mut kernel, CAPABILITY_DT_REGION_5);
+    let cmu = require(&mut kernel, CAPABILITY_DT_REGION_6);
+    log_clock_tree(&mut kernel, console, &peric0, &cmu);
 
     for record in event::axis_records() {
         let Ok(bytes) = record.to_bytes() else {
@@ -495,6 +654,7 @@ fn main() -> ! {
             )],
         );
     }
+    log_registers(&mut kernel, console, &window);
     let mut id = [0u8; DEVICE_ID_BYTES];
     if let Err(error) = read_chip(&mut kernel, &window, OPCODE_DEVICE_ID, &mut id) {
         bus_refused(&mut kernel, console, &window, b"device id read", error);

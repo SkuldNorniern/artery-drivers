@@ -2,6 +2,7 @@ pub const CTL: u32 = 0x00;
 pub const USI_CON: u32 = 0xC4;
 pub const FIFO_CTL: u32 = 0x04;
 pub const TRAILIG_CTL: u32 = 0x08;
+pub const INT_ENABLE: u32 = 0x20;
 pub const INT_STATUS: u32 = 0x24;
 pub const FIFO_STATUS: u32 = 0x30;
 pub const TX_DATA: u32 = 0x34;

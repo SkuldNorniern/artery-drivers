@@ -4,7 +4,8 @@ required dt-region-1 mmio-region/dt read,write dt=samsung,exynos5-hsi2c@104b0000
 required dt-region-2 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@14050000
 required dt-region-3 mmio-region/dt read,write dt=samsung,exynos-usi-v2@1041101c
 required dt-region-4 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@10430000
-required dt-region-5 mmio-region/dt read board=usi03-gate
+required dt-region-5 mmio-region/dt read board=peric0-usi03
+required dt-region-6 mmio-region/dt read board=cmu-peric0
 required dt-irq-1 interrupt/dt wait dt=samsung,exynos9810-pinctrl@14050000 index=8
 required input-driver input-source write
 optional service-control channel/endpoint read,write,wait
