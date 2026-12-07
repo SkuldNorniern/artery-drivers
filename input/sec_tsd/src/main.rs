@@ -19,11 +19,16 @@ use artery_abi::wait::{
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
 use eint::bank::{self, GPA1, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
-use hsi2c::master::{Error as BusError, Master, Registers};
+use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use hsi2c::register as bus_reg;
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
 
 const CHIP_ADDRESS: u8 = 0x48;
+/// The touch bus node carries `samsung,reset-before-trans` and `samsung,stop-after-trans`.
+const TOUCH_BUS: BusPolicy = BusPolicy {
+    reset_before_message: true,
+    stop_after_message: true,
+};
 const CHIP_ID: [u8; 4] = *b"SE7a";
 const OPCODE_SENSE_ON: u8 = 0x10;
 const OPCODE_DEVICE_ID: u8 = 0x22;
@@ -179,7 +184,7 @@ fn bus<'a>(
     kernel: &'a mut Kernel,
     window: &'a CapabilityHandle,
 ) -> Master<Region<'a>, fn() -> u64> {
-    Master::new(Region { kernel, window }, clock)
+    Master::new(Region { kernel, window }, clock, TOUCH_BUS)
 }
 
 fn read_chip(

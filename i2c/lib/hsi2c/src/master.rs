@@ -21,14 +21,28 @@ pub enum Error {
     Timeout,
 }
 
+/// How the vendor drives a bus, from the flags on its device-tree node.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BusPolicy {
+    /// `samsung,reset-before-trans`: the controller is reset and reprogrammed before every message.
+    pub reset_before_message: bool,
+    /// `samsung,stop-after-trans`: every message ends with a stop, never a repeated start.
+    pub stop_after_message: bool,
+}
+
 pub struct Master<R, C> {
     regs: R,
     clock: C,
+    policy: BusPolicy,
 }
 
 impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
-    pub fn new(regs: R, clock: C) -> Self {
-        Self { regs, clock }
+    pub fn new(regs: R, clock: C, policy: BusPolicy) -> Self {
+        Self {
+            regs,
+            clock,
+            policy,
+        }
     }
 
     /// Brings the controller out of reset the way the vendor probe does: the USI block is released
@@ -54,6 +68,7 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         if bytes.len() > reg::FIFO_DEPTH {
             return Err(Error::Length);
         }
+        self.prepare()?;
         self.select(address, reg::TXCHON, bytes.len())?;
         for &byte in bytes {
             self.put(reg::TX_DATA, u32::from(byte))?;
@@ -68,6 +83,7 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         if out.len() > reg::FIFO_DEPTH {
             return Err(Error::Length);
         }
+        self.prepare()?;
         self.select(address, reg::RXCHON, out.len())?;
         self.launch(reg::READ_WRITE, out.len(), stop)?;
         let deadline = (self.clock)().saturating_add(WAIT_NS);
@@ -93,6 +109,13 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         Ok(peak)
     }
 
+    fn prepare(&mut self) -> Result<(), Error> {
+        if self.policy.reset_before_message {
+            self.start()?;
+        }
+        Ok(())
+    }
+
     /// Enables both FIFOs with their trigger levels set to the message length, capped at the
     /// vendor's trigger criterion, as the vendor driver does for every transfer.
     fn select(&mut self, address: u8, channel: u32, len: usize) -> Result<(), Error> {
@@ -113,7 +136,7 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
     /// when MASTER_RUN is set, so the count is written first and the run bit second.
     fn launch(&mut self, direction: u32, len: usize, stop: bool) -> Result<(), Error> {
         let mut value = direction | (len as u32 & reg::AUTO_LEN_MASK);
-        if stop {
+        if stop || self.policy.stop_after_message {
             value |= reg::STOP_AFTER_TRANS;
         }
         self.put(reg::AUTO_CONF, value)?;
@@ -240,7 +263,7 @@ mod tests {
     #[test]
     fn a_message_longer_than_the_fifo_is_refused_before_the_bus_is_touched() {
         let mut device = Device::default();
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         let writes = master.regs.writes;
         let long = [0u8; reg::FIFO_DEPTH + 1];
         assert_eq!(master.send(0x48, &long, true), Err(Error::Length));
@@ -253,7 +276,7 @@ mod tests {
             master_stuck_low: true,
             ..Device::default()
         };
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         assert_eq!(master.start(), Err(Error::Clock));
     }
 
@@ -263,7 +286,7 @@ mod tests {
             nacks: true,
             ..Device::default()
         };
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         assert_eq!(master.send(0x48, &[0x22], true), Err(Error::DataNoAck));
     }
 
@@ -273,14 +296,14 @@ mod tests {
             absent: true,
             ..Device::default()
         };
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         assert_eq!(master.send(0x48, &[0x22], true), Err(Error::AddressNoAck));
     }
 
     #[test]
     fn a_send_hands_its_bytes_to_the_fifo_in_order_and_leaves_the_bus_open_without_stop() {
         let mut device = Device::default();
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         master.send(0x48, &[0x60, 0x22], false).unwrap();
         assert_eq!(device.sent, [0x60, 0x22]);
         let launch = device.auto_conf[0];
@@ -291,7 +314,7 @@ mod tests {
     #[test]
     fn a_send_tells_the_controller_the_length_of_its_message() {
         let mut device = Device::default();
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         master.send(0x48, &[0x60, 0x22], true).unwrap();
         assert_eq!(device.auto_conf[0] & reg::AUTO_LEN_MASK, 2);
     }
@@ -300,7 +323,7 @@ mod tests {
     fn a_start_clears_the_bus_timeout_so_a_slow_slave_is_not_aborted() {
         let mut device = Device::default();
         device.registers[reg::TIMEOUT as usize / 4] = reg::TIMEOUT_EN;
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         master.start().unwrap();
         assert_eq!(
             device.registers[reg::TIMEOUT as usize / 4] & reg::TIMEOUT_EN,
@@ -314,7 +337,7 @@ mod tests {
             usi_con: 1,
             ..Device::default()
         };
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         master.start().unwrap();
         assert_eq!(device.usi_con, 0);
     }
@@ -325,7 +348,7 @@ mod tests {
             pending: VecDeque::from([9u8; 8]),
             ..Device::default()
         };
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         let mut out = [0u8; 8];
         assert_eq!(master.receive(0x48, &mut out, true), Ok(8));
     }
@@ -336,7 +359,7 @@ mod tests {
             pending: VecDeque::from([9u8; 8]),
             ..Device::default()
         };
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         let mut out = [0u8; 8];
         master.receive(0x48, &mut out, true).unwrap();
         assert_eq!(device.auto_conf[0] & reg::AUTO_LEN_MASK, 8);
@@ -345,7 +368,7 @@ mod tests {
     #[test]
     fn a_transfer_sets_both_fifo_triggers_to_its_length_up_to_eight() {
         let mut device = Device::default();
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         master.send(0x48, &[0x60, 0x22], true).unwrap();
         let fifo = device.registers[reg::FIFO_CTL as usize / 4];
         assert_eq!(fifo, 0x0002_0000 | 0x0000_0020 | 0x3);
@@ -357,7 +380,7 @@ mod tests {
             pending: VecDeque::from([9u8; 8]),
             ..Device::default()
         };
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         let mut out = [0u8; 8];
         master.receive(0x48, &mut out, true).unwrap();
         let fifo = device.registers[reg::FIFO_CTL as usize / 4];
@@ -368,7 +391,7 @@ mod tests {
     fn the_slave_address_is_written_alone_so_stale_fields_do_not_reach_the_bus() {
         let mut device = Device::default();
         device.registers[reg::ADDR as usize / 4] = 0xFF0F_FFFF;
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         master.send(0x48, &[0x60], true).unwrap();
         assert_eq!(
             device.registers[reg::ADDR as usize / 4],
@@ -378,11 +401,29 @@ mod tests {
 
     // Rule: the 9810 latches a finished transfer only into an enabled INT_STATUS bit; a driver that
     // never enables it waits out every transfer and the touch chip is never read.
+    // Rule: a bus whose vendor forbids repeated starts must end every message with a stop.
+    #[test]
+    fn a_bus_that_stops_after_every_message_never_leaves_the_bus_open() {
+        let mut device = Device::default();
+        let policy = BusPolicy {
+            reset_before_message: true,
+            stop_after_message: true,
+        };
+        let mut master = Master::new(&mut device, clock(), policy);
+        master.send(0x48, &[0x22], false).unwrap();
+        assert!(
+            device
+                .auto_conf
+                .iter()
+                .all(|conf| conf & reg::STOP_AFTER_TRANS != 0)
+        );
+    }
+
     #[test]
     fn a_transfer_completes_on_a_controller_that_latches_only_enabled_events() {
         let mut device = Device::default();
         device.registers[reg::TRANS_STATUS as usize / 4] = 0x3;
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         assert_eq!(master.send(0x48, &[0x22], false), Ok(()));
         assert_eq!(device.registers[reg::INT_STATUS as usize / 4], 0);
     }
@@ -393,7 +434,7 @@ mod tests {
             pending: VecDeque::from([1u8, 2, 3, 4, 5, 6, 7, 8]),
             ..Device::default()
         };
-        let mut master = Master::new(&mut device, clock());
+        let mut master = Master::new(&mut device, clock(), BusPolicy::default());
         let mut out = [0u8; 8];
         master.receive(0x48, &mut out, true).unwrap();
         assert_eq!(out, [1, 2, 3, 4, 5, 6, 7, 8]);
