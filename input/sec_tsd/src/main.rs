@@ -57,6 +57,9 @@ const MOVE_LOG_INTERVAL_NS: u64 = 100_000_000;
 const TOUCH_PIN: u8 = 0;
 const FIRST_INTERRUPT_WAIT_MS: i64 = 1000;
 const POLL_INTERVAL_MS: i64 = 16;
+/// Event reads that may fail in a row before the driver gives up. Each read starts from a
+/// controller reset, so a single refused transfer costs one event, not the driver.
+const FAILED_READS_LIMIT: u32 = 8;
 
 fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8]) -> ! {
     fail_with(kernel, console, message, 1)
@@ -804,6 +807,7 @@ fn main() -> ! {
         let woke = reply.result != 0 && events[0].status == WAIT_STATUS_READY;
         if woke {
             interrupts_seen = true;
+            polling = false;
         } else if !interrupts_seen && !polling {
             polling = true;
             write(
@@ -831,6 +835,7 @@ fn main() -> ! {
 struct Contacts {
     last_move_log: [u64; CONTACTS],
     undecoded_logged: bool,
+    failed_reads: u32,
 }
 
 fn drain(
@@ -843,8 +848,13 @@ fn drain(
     for _ in 0..EVENTS_PER_INTERRUPT {
         let mut record = [0u8; EVENT_BYTES];
         if read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut record).is_err() {
-            fail(kernel, console, b"sec_ts: an event could not be read\n");
+            contacts.failed_reads += 1;
+            if contacts.failed_reads == FAILED_READS_LIMIT {
+                fail(kernel, console, b"sec_ts: events could not be read\n");
+            }
+            return;
         }
+        contacts.failed_reads = 0;
         if record == [0u8; EVENT_BYTES] {
             return;
         }
