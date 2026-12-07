@@ -3,7 +3,7 @@ use artery_abi::block_provider::{
 };
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
-use artery_program::dma::{Dma, dma};
+use artery_program::dma::{Dma, dma, set_dma_budget};
 use blockport::driver::Disk;
 use core::ptr::{copy_nonoverlapping, read_volatile, write_bytes, write_volatile};
 use core::sync::atomic::{Ordering, fence};
@@ -315,7 +315,8 @@ impl Disk for Adapter {
         let Some(completions) = Completions::open(kernel, function) else {
             return Err(b"no interrupt for the adapter");
         };
-        let Some(memory) = dma(kernel, function, DMA_BYTES) else {
+        set_dma_budget(kernel, function, 0, DMA_BYTES);
+        let Some(memory) = dma(kernel, function, 0, DMA_BYTES) else {
             return Err(b"dma memory was refused");
         };
         // SAFETY: the allocation is `DMA_BYTES` long.

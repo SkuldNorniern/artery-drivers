@@ -5,7 +5,7 @@ use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
     WaitRegistration,
 };
-use artery_program::dma::{Dma as Mapping, dma};
+use artery_program::dma::{Dma as Mapping, dma, set_dma_budget};
 use artery_program::line::{Line, Part, write};
 use artery_program::time::monotonic_ns;
 use artery_program::{Kernel, exit};
@@ -266,7 +266,17 @@ impl Dma for Ax210 {
         if self.count == CHUNKS {
             return None;
         }
-        let mapping = dma(&mut self.kernel, &self.function, bytes as usize)?;
+        let total = self
+            .chunks
+            .iter()
+            .flatten()
+            .map(|(_, held)| *held as usize)
+            .sum::<usize>()
+            + bytes as usize;
+        if !set_dma_budget(&mut self.kernel, &self.function, 0, total) {
+            return None;
+        }
+        let mapping = dma(&mut self.kernel, &self.function, 0, bytes as usize)?;
         let device = mapping.device;
         self.chunks[self.count] = Some((mapping, bytes));
         self.count += 1;

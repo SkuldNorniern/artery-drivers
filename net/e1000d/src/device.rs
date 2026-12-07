@@ -2,7 +2,7 @@ use artery_abi::pci::CAPABILITY_PCI_FUNCTION;
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 use core::sync::atomic::{Ordering, fence};
-use nicport::driver::{Dma, Nic as NicDriver, dma};
+use nicport::driver::{Dma, Nic as NicDriver, dma, set_dma_budget};
 use nicport::message::{Frame, SlotRef};
 use nicport::pool::Layout;
 
@@ -92,9 +92,11 @@ impl Nic {
             return Err(b"bus mastering was refused");
         }
         let pool_bytes = (LAYOUT.bytes()) as usize;
+        set_dma_budget(kernel, function, 0, RING_BYTES);
+        set_dma_budget(kernel, function, 1, pool_bytes);
         let (Some(rings), Some(pool)) = (
-            dma(kernel, function, RING_BYTES),
-            dma(kernel, function, pool_bytes),
+            dma(kernel, function, 0, RING_BYTES),
+            dma(kernel, function, 1, pool_bytes),
         ) else {
             return Err(b"dma memory was refused");
         };

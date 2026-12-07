@@ -4,7 +4,7 @@ use artery_abi::block_provider::{
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::process::PROCESS_ARGS_CAPACITY;
 use artery_abi::wait::CapabilityHandle;
-use artery_program::dma::{Dma, dma};
+use artery_program::dma::{Dma, dma, set_dma_budget};
 use artery_program::{Kernel, argument, arguments, kernel, require};
 use blockport::bench;
 use blockport::driver::Disk;
@@ -173,7 +173,8 @@ impl Disk for Block {
         let (modern, offered) =
             Modern::open(kernel, function, FEATURE_FLUSH).map_err(Error::reason)?;
         let flush = offered & FEATURE_FLUSH != 0;
-        let Some(memory) = dma(kernel, function, DMA_BYTES) else {
+        set_dma_budget(kernel, function, 0, DMA_BYTES);
+        let Some(memory) = dma(kernel, function, 0, DMA_BYTES) else {
             return Err(b"dma memory was refused");
         };
         // SAFETY: the allocation is `DMA_BYTES` long.

@@ -12,7 +12,7 @@ use bcm57765d::ring::{
     STANDARD_RING,
 };
 use core::sync::atomic::{Ordering, fence};
-use nicport::driver::{Dma, Nic as NicDriver, dma};
+use nicport::driver::{Dma, Nic as NicDriver, dma, set_dma_budget};
 use nicport::message::{Frame, SlotRef};
 use nicport::pool::Layout;
 
@@ -91,9 +91,11 @@ impl Nic {
         {
             return Err(b"bus mastering was refused");
         }
+        set_dma_budget(kernel, function, 0, RING_BYTES);
+        set_dma_budget(kernel, function, 1, LAYOUT.bytes() as usize);
         let (Some(rings), Some(pool)) = (
-            dma(kernel, function, RING_BYTES),
-            dma(kernel, function, LAYOUT.bytes() as usize),
+            dma(kernel, function, 0, RING_BYTES),
+            dma(kernel, function, 1, LAYOUT.bytes() as usize),
         ) else {
             return Err(b"dma memory was refused");
         };
