@@ -6,7 +6,7 @@ use artery_panic as _;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
     CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2,
-    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4,
+    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4, CAPABILITY_DT_REGION_5,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
@@ -346,6 +346,25 @@ fn await_boot(
     Err(last)
 }
 
+/// Logs the USI03 clock gate once. Bit 20 is the MANUAL bit and bit 21 is CG_VAL, the gate value
+/// the block is left with. The window is read-only, so this is the only access to it.
+fn log_clock_gate(kernel: &mut Kernel, console: CapabilityHandle, gate: &CapabilityHandle) {
+    let value = kernel.region_read(gate, 0, 4).result as u32;
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: usi03 clock gate 0x"),
+            Part::Text(&hex_digits(value)),
+            Part::Text(b" manual "),
+            Part::Number((value >> 20) & 1),
+            Part::Text(b" cg_val "),
+            Part::Number((value >> 21) & 1),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
 fn command(kernel: &mut Kernel, window: &CapabilityHandle, opcode: u8) -> Result<(), BusError> {
     bus(kernel, window).send(CHIP_ADDRESS, &[opcode], true)
 }
@@ -359,6 +378,8 @@ fn main() -> ! {
     let pins = require(&mut kernel, CAPABILITY_DT_REGION_2);
     let usi = require(&mut kernel, CAPABILITY_DT_REGION_3);
     let bus_pins = require(&mut kernel, CAPABILITY_DT_REGION_4);
+    let gate = require(&mut kernel, CAPABILITY_DT_REGION_5);
+    log_clock_gate(&mut kernel, console, &gate);
 
     for record in event::axis_records() {
         let Ok(bytes) = record.to_bytes() else {

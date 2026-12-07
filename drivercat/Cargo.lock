@@ -10,6 +10,7 @@ version = "0.0.1"
 name = "artery-boot"
 version = "0.0.1"
 dependencies = [
+ "artery-abi",
  "ed25519-dalek",
  "marrow",
  "sha2",
