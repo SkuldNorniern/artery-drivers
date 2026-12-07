@@ -6,6 +6,7 @@ use artery_panic as _;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
     CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2,
+    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
@@ -16,7 +17,7 @@ use artery_abi::wait::{
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
-use eint::bank::{self, GPA1, Registers as PinRegisters, TRIGGER_LOW_LEVEL};
+use eint::bank::{self, GPA1, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
 use hsi2c::master::{Error as BusError, Master, Registers};
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
 
@@ -59,12 +60,13 @@ impl Registers for Region<'_> {
     }
 }
 
-struct Pins<'a> {
+/// Four-byte register window of one device tree node, read and written through the kernel.
+struct Window<'a> {
     kernel: &'a mut Kernel,
     window: &'a CapabilityHandle,
 }
 
-impl PinRegisters for Pins<'_> {
+impl PinRegisters for Window<'_> {
     fn get(&mut self, offset: u64) -> Option<u32> {
         let reply = self.kernel.region_read(self.window, offset, 4);
         (reply.status == 0).then_some(reply.result as u32)
@@ -76,6 +78,73 @@ impl PinRegisters for Pins<'_> {
             .status
             == 0
     }
+}
+
+/// Value the vendor USI driver writes to a USI v2 mode register for "i2c".
+const USI_MODE_I2C: u32 = 1 << 2;
+/// Pin control register of the GPP1 bank, and the pins of the touch bus on it. Each pin has a
+/// four-bit function field, set to the function number the hsi2c10-bus pinctrl node names.
+const GPP1_CON: u64 = 0x20;
+const BUS_PINS: [u8; 2] = [4, 5];
+const BUS_FUNCTION_I2C: u32 = 0x2;
+
+/// Switches the USI block to I2C and routes the bus pins to their I2C function. Each step writes
+/// its register and reads it back, so the log says what the controller was left with.
+fn select_bus(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    usi: &CapabilityHandle,
+    pinctrl: &CapabilityHandle,
+) -> bool {
+    let (written, read) = {
+        let mut window = Window {
+            kernel: &mut *kernel,
+            window: usi,
+        };
+        let written = window.put(0, USI_MODE_I2C);
+        (written, window.get(0))
+    };
+    report_register(kernel, console, b"usi mode", written, read);
+    let (written, read) = {
+        let mut window = Window {
+            kernel: &mut *kernel,
+            window: pinctrl,
+        };
+        let before = window.get(GPP1_CON);
+        let muxed = before.map(|value| {
+            BUS_PINS.iter().fold(value, |acc, pin| {
+                with_pin_field(acc, *pin, BUS_FUNCTION_I2C)
+            })
+        });
+        let written = muxed.is_some_and(|value| window.put(GPP1_CON, value));
+        (written, window.get(GPP1_CON))
+    };
+    report_register(kernel, console, b"bus pins", written, read);
+    read.is_some() && written
+}
+
+fn report_register(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    label: &[u8],
+    written: bool,
+    read: Option<u32>,
+) {
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: "),
+            Part::Text(label),
+            Part::Text(if written {
+                b" written, reads "
+            } else {
+                b" write refused, reads "
+            }),
+            Part::Number(read.unwrap_or(u32::MAX)),
+            Part::Text(b"\n"),
+        ],
+    );
 }
 
 fn clock() -> u64 {
@@ -111,6 +180,8 @@ fn main() -> ! {
     let source = require(&mut kernel, CAPABILITY_INPUT_DRIVER);
     let authority = require(&mut kernel, CAPABILITY_DT_IRQ_FIRST);
     let pins = require(&mut kernel, CAPABILITY_DT_REGION_2);
+    let usi = require(&mut kernel, CAPABILITY_DT_REGION_3);
+    let bus_pins = require(&mut kernel, CAPABILITY_DT_REGION_4);
 
     for record in event::axis_records() {
         let Ok(bytes) = record.to_bytes() else {
@@ -135,7 +206,7 @@ fn main() -> ! {
     }
 
     let armed = bank::arm(
-        &mut Pins {
+        &mut Window {
             kernel: &mut kernel,
             window: &pins,
         },
@@ -151,12 +222,25 @@ fn main() -> ! {
         );
     }
 
-    if bus(&mut kernel, &window).start().is_err() {
+    if !select_bus(&mut kernel, console, &usi, &bus_pins) {
         fail(
             &mut kernel,
             console,
-            b"sec_ts: the i2c controller did not start\n",
+            b"sec_ts: the touch bus could not be selected\n",
         );
+    }
+    if bus(&mut kernel, &window).start().is_err() {
+        let control = kernel.region_read(&window, 0, 4);
+        write(
+            &mut kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: the i2c controller did not start, control "),
+                Part::Number(control.result as u32),
+                Part::Text(b"\n"),
+            ],
+        );
+        exit(&mut kernel, 1);
     }
     let mut id = [0u8; DEVICE_ID_BYTES];
     if read_chip(&mut kernel, &window, OPCODE_DEVICE_ID, &mut id).is_err()
