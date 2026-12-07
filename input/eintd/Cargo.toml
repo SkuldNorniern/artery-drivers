@@ -19,6 +19,7 @@ artery-abi.workspace = true
 artery-panic.workspace = true
 artery-program.workspace = true
 artery-syscall.workspace = true
+eint.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true

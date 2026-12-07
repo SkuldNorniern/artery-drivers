@@ -14,50 +14,31 @@ use artery_abi::wait::{
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require};
-use eintd::keys::{KEY_COUNT, KEYS, Key, both_edges_trigger, eint_function, is_pressed, report};
+use eint::bank::{self, Registers, TRIGGER_BOTH_EDGES};
+use eintd::keys::{KEY_COUNT, KEYS, Key, report};
 
 fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8]) -> ! {
     write(kernel, console, &[Part::Text(message)]);
     exit(kernel, 1)
 }
 
-fn read(kernel: &mut Kernel, window: &CapabilityHandle, offset: u64) -> Option<u32> {
-    let reply = kernel.region_read(window, offset, 4);
-    (reply.status == 0).then_some(reply.result as u32)
+struct Window<'a> {
+    kernel: &'a mut Kernel,
+    window: &'a CapabilityHandle,
 }
 
-fn write_register(kernel: &mut Kernel, window: &CapabilityHandle, offset: u64, value: u32) -> bool {
-    kernel
-        .region_write(window, offset, 4, u64::from(value))
-        .status
-        == 0
-}
+impl Registers for Window<'_> {
+    fn get(&mut self, offset: u64) -> Option<u32> {
+        let reply = self.kernel.region_read(self.window, offset, 4);
+        (reply.status == 0).then_some(reply.result as u32)
+    }
 
-fn update(
-    kernel: &mut Kernel,
-    window: &CapabilityHandle,
-    offset: u64,
-    edit: impl FnOnce(u32) -> u32,
-) -> bool {
-    read(kernel, window, offset)
-        .is_some_and(|value| write_register(kernel, window, offset, edit(value)))
-}
-
-fn arm(kernel: &mut Kernel, window: &CapabilityHandle, key: &Key) -> bool {
-    let pin = key.pin;
-    let bank = key.bank;
-    update(kernel, window, bank.wakeup_con(), |value| {
-        both_edges_trigger(value, pin)
-    }) && update(kernel, window, bank.con(), |value| {
-        eint_function(value, pin)
-    }) && write_register(kernel, window, bank.wakeup_pend(), 1 << pin)
-        && update(kernel, window, bank.wakeup_mask(), |value| {
-            value & !(1 << pin)
-        })
-}
-
-fn level(kernel: &mut Kernel, window: &CapabilityHandle, key: &Key) -> Option<bool> {
-    read(kernel, window, key.bank.dat()).map(|data| is_pressed(data, key.pin))
+    fn put(&mut self, offset: u64, value: u32) -> bool {
+        self.kernel
+            .region_write(self.window, offset, 4, u64::from(value))
+            .status
+            == 0
+    }
 }
 
 fn main() -> ! {
@@ -84,14 +65,20 @@ fn main() -> ! {
 
     let mut pressed = [false; KEY_COUNT];
     for (slot, key) in KEYS.iter().enumerate() {
-        if !arm(&mut kernel, &window, key) {
+        let mut registers = Window {
+            kernel: &mut kernel,
+            window: &window,
+        };
+        let armed = bank::arm(&mut registers, key.bank, key.pin, TRIGGER_BOTH_EDGES);
+        let down = bank::level(&mut registers, key.bank, key.pin);
+        if !armed {
             fail(
                 &mut kernel,
                 console,
                 b"eintd: a key pin could not be armed\n",
             );
         }
-        match level(&mut kernel, &window, key) {
+        match down {
             Some(down) => pressed[slot] = down,
             None => fail(
                 &mut kernel,
@@ -125,25 +112,41 @@ fn main() -> ! {
 
     loop {
         let mut events = [WaitEvent::empty(); KEY_COUNT];
-        if kernel.wait(&wait, &mut events, WAIT_TIMEOUT_NONE).status != 0 {
+        let reply = kernel.wait(&wait, &mut events, WAIT_TIMEOUT_NONE);
+        if reply.status != 0 {
             fail(&mut kernel, console, b"eintd: wait failed\n");
         }
-        for event in events {
+        for event in &events[..(reply.result as usize).min(KEY_COUNT)] {
             if event.status != WAIT_STATUS_READY {
+                write(
+                    &mut kernel,
+                    console,
+                    &[
+                        Part::Text(b"eintd: wait event status "),
+                        Part::Number(event.status),
+                        Part::Text(b" ignored\n"),
+                    ],
+                );
                 continue;
             }
             let slot = event.key as usize;
             let Some(key) = KEYS.get(slot) else {
                 continue;
             };
-            if !write_register(&mut kernel, &window, key.bank.wakeup_pend(), 1 << key.pin) {
+            let mut registers = Window {
+                kernel: &mut kernel,
+                window: &window,
+            };
+            let cleared = bank::clear_pending(&mut registers, key.bank, key.pin);
+            let down = bank::level(&mut registers, key.bank, key.pin);
+            if !cleared {
                 fail(
                     &mut kernel,
                     console,
                     b"eintd: a key pending bit could not be cleared\n",
                 );
             }
-            let Some(down) = level(&mut kernel, &window, key) else {
+            let Some(down) = down else {
                 fail(
                     &mut kernel,
                     console,
