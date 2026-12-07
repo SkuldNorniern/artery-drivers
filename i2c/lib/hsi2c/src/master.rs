@@ -12,7 +12,10 @@ pub enum Error {
     Length,
     Register,
     Clock,
-    NoAcknowledge,
+    /// No slave answered the address byte: the slave is absent or not powered.
+    AddressNoAck,
+    /// A slave answered the address and then refused a data byte.
+    DataNoAck,
     Aborted,
     Timeout,
 }
@@ -106,8 +109,11 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
 
     fn transfer_status(&mut self) -> Result<u32, Error> {
         let status = self.get(reg::TRANS_STATUS)?;
-        if status & (reg::NO_DEV | reg::NO_DEV_ACK) != 0 {
-            return Err(Error::NoAcknowledge);
+        if status & reg::NO_DEV != 0 {
+            return Err(Error::AddressNoAck);
+        }
+        if status & reg::NO_DEV_ACK != 0 {
+            return Err(Error::DataNoAck);
         }
         if status & reg::TRANS_ABORT != 0 {
             return Err(Error::Aborted);
@@ -141,6 +147,7 @@ mod tests {
         writes: usize,
         master_stuck_low: bool,
         nacks: bool,
+        absent: bool,
         sent: Vec<u8>,
         pending: VecDeque<u8>,
         auto_conf: Vec<u32>,
@@ -167,7 +174,9 @@ mod tests {
                 reg::TX_DATA => self.sent.push(value as u8),
                 reg::AUTO_CONF if value & reg::MASTER_RUN != 0 => {
                     self.auto_conf.push(value);
-                    self.registers[reg::TRANS_STATUS as usize / 4] = if self.nacks {
+                    self.registers[reg::TRANS_STATUS as usize / 4] = if self.absent {
+                        reg::NO_DEV
+                    } else if self.nacks {
                         reg::NO_DEV_ACK
                     } else {
                         reg::TRANS_DONE
@@ -214,13 +223,23 @@ mod tests {
     }
 
     #[test]
-    fn a_slave_that_does_not_acknowledge_its_address_fails_the_send() {
+    fn a_slave_that_refuses_a_data_byte_is_reported_as_a_data_refusal() {
         let mut device = Device {
             nacks: true,
             ..Device::default()
         };
         let mut master = Master::new(&mut device, clock());
-        assert_eq!(master.send(0x48, &[0x22], true), Err(Error::NoAcknowledge));
+        assert_eq!(master.send(0x48, &[0x22], true), Err(Error::DataNoAck));
+    }
+
+    #[test]
+    fn a_slave_that_is_absent_is_reported_as_an_address_refusal() {
+        let mut device = Device {
+            absent: true,
+            ..Device::default()
+        };
+        let mut master = Master::new(&mut device, clock());
+        assert_eq!(master.send(0x48, &[0x22], true), Err(Error::AddressNoAck));
     }
 
     #[test]
