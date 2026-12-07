@@ -38,5 +38,8 @@ pub const NO_DEV_ACK: u32 = 1 << 2;
 pub const NO_DEV: u32 = 1 << 3;
 pub const TRANS_DONE: u32 = 1 << 0;
 
+pub const ADDR_SHIFT: u32 = 10;
+pub const ADDR_MASK: u32 = 0x7f << ADDR_SHIFT;
+
 pub const FIFO_DEPTH: usize = 64;
 pub const FS_TIMING: [u32; 3] = [0x01F0_FF00, 0x0300_03E0, 0x0021_0000];

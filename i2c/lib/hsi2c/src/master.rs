@@ -83,7 +83,8 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
     fn select(&mut self, address: u8, channel: u32, fifo: u32) -> Result<(), Error> {
         self.put(reg::FIFO_CTL, fifo)?;
         self.put(reg::CTL, reg::FUNC_MODE_I2C | reg::MASTER | channel)?;
-        self.put(reg::ADDR, u32::from(address))
+        let addr = self.get(reg::ADDR)? & !reg::ADDR_MASK;
+        self.put(reg::ADDR, addr | (u32::from(address) << reg::ADDR_SHIFT))
     }
 
     fn launch(&mut self, direction: u32, stop: bool) -> Result<(), Error> {
@@ -251,6 +252,15 @@ mod tests {
         let launch = device.auto_conf[0];
         assert_eq!(launch & reg::READ_WRITE, 0);
         assert_eq!(launch & reg::STOP_AFTER_TRANS, 0);
+    }
+
+    #[test]
+    fn the_slave_address_sits_in_the_seven_bit_field_above_bit_nine() {
+        let mut device = Device::default();
+        let mut master = Master::new(&mut device, clock());
+        master.send(0x48, &[0x60], true).unwrap();
+        let addr = device.registers[reg::ADDR as usize / 4];
+        assert_eq!((addr & reg::ADDR_MASK) >> reg::ADDR_SHIFT, 0x48);
     }
 
     #[test]
