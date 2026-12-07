@@ -1,4 +1,5 @@
 pub const CTL: u32 = 0x00;
+pub const USI_CON: u32 = 0xC4;
 pub const FIFO_CTL: u32 = 0x04;
 pub const TRAILIG_CTL: u32 = 0x08;
 pub const INT_STATUS: u32 = 0x24;
@@ -14,6 +15,7 @@ pub const TIMING_FS3: u32 = 0x68;
 pub const ADDR: u32 = 0x70;
 
 pub const FUNC_MODE_I2C: u32 = 1 << 0;
+pub const SW_RST: u32 = 1 << 31;
 pub const MASTER: u32 = 1 << 3;
 pub const RXCHON: u32 = 1 << 6;
 pub const TXCHON: u32 = 1 << 7;

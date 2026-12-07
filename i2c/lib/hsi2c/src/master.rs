@@ -30,7 +30,12 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         Self { regs, clock }
     }
 
+    /// Brings the controller out of reset the way the vendor probe does: the USI block is released
+    /// first, then the controller is reset, then it is set to master.
     pub fn start(&mut self) -> Result<(), Error> {
+        self.put(reg::USI_CON, 0)?;
+        self.put(reg::CTL, reg::SW_RST)?;
+        self.put(reg::CTL, 0)?;
         self.put(reg::CTL, reg::FUNC_MODE_I2C | reg::MASTER)?;
         if self.get(reg::CTL)? & reg::MASTER == 0 {
             return Err(Error::Clock);
@@ -155,6 +160,7 @@ mod tests {
         registers: [u32; SLOTS],
         writes: usize,
         master_stuck_low: bool,
+        usi_con: u32,
         nacks: bool,
         absent: bool,
         sent: Vec<u8>,
@@ -180,6 +186,7 @@ mod tests {
             };
             match offset {
                 reg::CTL if self.master_stuck_low => return true,
+                reg::USI_CON => self.usi_con = value,
                 reg::TX_DATA => self.sent.push(value as u8),
                 reg::AUTO_CONF if value & reg::MASTER_RUN != 0 => {
                     self.auto_conf.push(value);
@@ -268,6 +275,17 @@ mod tests {
         let mut master = Master::new(&mut device, clock());
         master.send(0x48, &[0x60, 0x22], true).unwrap();
         assert_eq!(device.auto_conf[0] & reg::AUTO_LEN_MASK, 2);
+    }
+
+    #[test]
+    fn a_start_releases_the_usi_block_from_reset() {
+        let mut device = Device {
+            usi_con: 1,
+            ..Device::default()
+        };
+        let mut master = Master::new(&mut device, clock());
+        master.start().unwrap();
+        assert_eq!(device.usi_con, 0);
     }
 
     #[test]
