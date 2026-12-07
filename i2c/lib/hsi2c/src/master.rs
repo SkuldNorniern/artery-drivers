@@ -73,8 +73,9 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         let deadline = (self.clock)().saturating_add(WAIT_NS);
         let mut filled = 0;
         let mut peak = 0;
-        while filled < out.len() {
-            let status = self.transfer_status()?;
+        let mut done = false;
+        while filled < out.len() || !done {
+            done |= self.events()? & reg::TRANS_DONE != 0;
             let level =
                 (self.get(reg::FIFO_STATUS)? & reg::RX_FIFO_LEVEL_MASK) >> reg::RX_FIFO_LEVEL_SHIFT;
             peak = peak.max(level);
@@ -82,14 +83,13 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
                 out[filled] = self.get(reg::RX_DATA)? as u8;
                 filled += 1;
             }
-            if filled < out.len() && status & reg::TRANS_DONE != 0 && level == 0 {
+            if done && filled < out.len() && level == 0 {
                 return Err(Error::Aborted);
             }
-            if filled < out.len() && (self.clock)() >= deadline {
+            if (self.clock)() >= deadline {
                 return Err(Error::Timeout);
             }
         }
-        self.finish()?;
         Ok(peak)
     }
 
@@ -102,6 +102,9 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
             | (trigger << reg::RXFIFO_TRIGGER_SHIFT)
             | (trigger << reg::TXFIFO_TRIGGER_SHIFT);
         self.put(reg::FIFO_CTL, fifo)?;
+        self.put(reg::INT_ENABLE, reg::TRANSFER_EVENTS)?;
+        let stale = self.get(reg::INT_STATUS)?;
+        self.put(reg::INT_STATUS, stale)?;
         self.put(reg::ADDR, u32::from(address) << reg::ADDR_SHIFT)?;
         self.put(reg::CTL, reg::FUNC_MODE_I2C | reg::MASTER | channel)
     }
@@ -119,26 +122,27 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
 
     fn finish(&mut self) -> Result<(), Error> {
         let deadline = (self.clock)().saturating_add(WAIT_NS);
-        loop {
-            if self.transfer_status()? & reg::TRANS_DONE != 0 {
-                let pending = self.get(reg::INT_STATUS)?;
-                return self.put(reg::INT_STATUS, pending);
-            }
+        while self.events()? & reg::TRANS_DONE == 0 {
             if (self.clock)() >= deadline {
                 return Err(Error::Timeout);
             }
         }
+        Ok(())
     }
 
-    fn transfer_status(&mut self) -> Result<u32, Error> {
-        let status = self.get(reg::TRANS_STATUS)?;
+    /// Takes the latched transfer events and acknowledges them, so each event is seen once.
+    fn events(&mut self) -> Result<u32, Error> {
+        let status = self.get(reg::INT_STATUS)? & reg::TRANSFER_EVENTS;
+        if status != 0 {
+            self.put(reg::INT_STATUS, status)?;
+        }
         if status & reg::NO_DEV != 0 {
             return Err(Error::AddressNoAck);
         }
         if status & reg::NO_DEV_ACK != 0 {
             return Err(Error::DataNoAck);
         }
-        if status & reg::TRANS_ABORT != 0 {
+        if status & (reg::TRANS_ABORT | reg::BUS_TIMEOUT) != 0 {
             return Err(Error::Aborted);
         }
         Ok(status)
@@ -197,15 +201,21 @@ mod tests {
                 reg::CTL if self.master_stuck_low => return true,
                 reg::USI_CON => self.usi_con = value,
                 reg::TX_DATA => self.sent.push(value as u8),
+                reg::INT_STATUS => {
+                    self.registers[index] &= !value;
+                    return true;
+                }
                 reg::AUTO_CONF if value & reg::MASTER_RUN != 0 => {
                     self.auto_conf.push(value);
-                    self.registers[reg::TRANS_STATUS as usize / 4] = if self.absent {
+                    let event = if self.absent {
                         reg::NO_DEV
                     } else if self.nacks {
                         reg::NO_DEV_ACK
                     } else {
                         reg::TRANS_DONE
                     };
+                    let enabled = self.registers[reg::INT_ENABLE as usize / 4];
+                    self.registers[reg::INT_STATUS as usize / 4] |= event & enabled;
                 }
                 _ => {}
             }
@@ -364,6 +374,17 @@ mod tests {
             device.registers[reg::ADDR as usize / 4],
             0x48 << reg::ADDR_SHIFT
         );
+    }
+
+    // Rule: the 9810 latches a finished transfer only into an enabled INT_STATUS bit; a driver that
+    // never enables it waits out every transfer and the touch chip is never read.
+    #[test]
+    fn a_transfer_completes_on_a_controller_that_latches_only_enabled_events() {
+        let mut device = Device::default();
+        device.registers[reg::TRANS_STATUS as usize / 4] = 0x3;
+        let mut master = Master::new(&mut device, clock());
+        assert_eq!(master.send(0x48, &[0x22], false), Ok(()));
+        assert_eq!(device.registers[reg::INT_STATUS as usize / 4], 0);
     }
 
     #[test]

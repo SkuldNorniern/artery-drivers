@@ -42,10 +42,14 @@ pub const RX_FIFO_EMPTY: u32 = 1 << 24;
 pub const RX_FIFO_LEVEL_MASK: u32 = 0x7f << 16;
 pub const RX_FIFO_LEVEL_SHIFT: u32 = 16;
 
-pub const TRANS_ABORT: u32 = 1 << 1;
-pub const NO_DEV_ACK: u32 = 1 << 2;
-pub const NO_DEV: u32 = 1 << 3;
-pub const TRANS_DONE: u32 = 1 << 0;
+/// Transfer events latch in INT_STATUS only while the same bit is set in INT_ENABLE, and are
+/// cleared by writing them back. TRANS_STATUS holds the master state machine, not these events.
+pub const TRANS_DONE: u32 = 1 << 7;
+pub const TRANS_ABORT: u32 = 1 << 8;
+pub const NO_DEV_ACK: u32 = 1 << 9;
+pub const NO_DEV: u32 = 1 << 10;
+pub const BUS_TIMEOUT: u32 = 1 << 11;
+pub const TRANSFER_EVENTS: u32 = TRANS_DONE | TRANS_ABORT | NO_DEV_ACK | NO_DEV | BUS_TIMEOUT;
 
 pub const ADDR_SHIFT: u32 = 10;
 
