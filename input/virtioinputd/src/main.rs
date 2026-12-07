@@ -55,6 +55,22 @@ fn main() -> ! {
         }
     }
 
+    write(
+        &mut kernel,
+        console,
+        &[
+            Part::Text(b"virtioinputd: touchpad x "),
+            Part::Number(x.0 as u32),
+            Part::Text(b".."),
+            Part::Number(x.1 as u32),
+            Part::Text(b" y "),
+            Part::Number(y.0 as u32),
+            Part::Text(b".."),
+            Part::Number(y.1 as u32),
+            Part::Text(b"\n"),
+        ],
+    );
+
     let mut tracker = Tracker::new(x, y);
     loop {
         touchpad.wait(&mut kernel);
