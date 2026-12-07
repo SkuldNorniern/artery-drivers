@@ -24,6 +24,8 @@ const SELECT_ABS_INFO: u8 = 0x12;
 const ABS_INFO_BYTES: usize = 20;
 const ABS_MT_POSITION_X: u8 = 0x35;
 const ABS_MT_POSITION_Y: u8 = 0x36;
+const SELECT_EV_BITS: u8 = 0x11;
+const EV_ABS: u8 = 0x03;
 
 /// Reads the `virtio_input_absinfo` for one axis: min and max are the first two little-endian words.
 /// The range must fit the touch record's u16 coordinates, so a device that declares a wider axis
@@ -42,6 +44,19 @@ fn axis_range(device: &Window, axis: u8) -> Option<(i32, i32)> {
 
 /// The declared range of the x and y axes, as the device reports them.
 pub type Ranges = [(i32, i32); 2];
+
+/// Reports whether the device names both multi-touch position codes among its absolute axes. The
+/// bitmap is one bit per code, starting at the data window.
+fn is_multitouch(device: &Window) -> bool {
+    device.write8(CONFIG_SELECT, SELECT_EV_BITS);
+    device.write8(CONFIG_SUBSEL, EV_ABS);
+    let size = usize::from(device.read8(CONFIG_SIZE));
+    let has = |code: u8| {
+        let byte = usize::from(code / 8);
+        byte < size && device.read8(CONFIG_DATA + byte) & (1 << (code % 8)) != 0
+    };
+    has(ABS_MT_POSITION_X) && has(ABS_MT_POSITION_Y)
+}
 
 pub struct Touchpad {
     notify: *mut u16,
@@ -62,6 +77,10 @@ impl Touchpad {
             return Err(b"no interrupt for the device");
         };
         let (modern, _) = Modern::open(kernel, function, 0).map_err(Error::reason)?;
+        if !is_multitouch(&modern.device) {
+            modern.reset();
+            return Err(b"the device is not a multi-touch device");
+        }
         let x = axis_range(&modern.device, ABS_MT_POSITION_X)
             .ok_or(b"the device declares no usable x axis".as_slice())?;
         let y = axis_range(&modern.device, ABS_MT_POSITION_Y)
