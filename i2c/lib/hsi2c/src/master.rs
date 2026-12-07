@@ -94,9 +94,8 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
 
     fn select(&mut self, address: u8, channel: u32, fifo: u32) -> Result<(), Error> {
         self.put(reg::FIFO_CTL, fifo)?;
-        self.put(reg::CTL, reg::FUNC_MODE_I2C | reg::MASTER | channel)?;
-        let addr = self.get(reg::ADDR)? & !reg::ADDR_MASK;
-        self.put(reg::ADDR, addr | (u32::from(address) << reg::ADDR_SHIFT))
+        self.put(reg::ADDR, u32::from(address) << reg::ADDR_SHIFT)?;
+        self.put(reg::CTL, reg::FUNC_MODE_I2C | reg::MASTER | channel)
     }
 
     /// The low half of AUTO_CONF is the byte count of the transfer. The controller starts only
@@ -285,7 +284,10 @@ mod tests {
         device.registers[reg::TIMEOUT as usize / 4] = reg::TIMEOUT_EN;
         let mut master = Master::new(&mut device, clock());
         master.start().unwrap();
-        assert_eq!(device.registers[reg::TIMEOUT as usize / 4] & reg::TIMEOUT_EN, 0);
+        assert_eq!(
+            device.registers[reg::TIMEOUT as usize / 4] & reg::TIMEOUT_EN,
+            0
+        );
     }
 
     #[test]
@@ -323,12 +325,15 @@ mod tests {
     }
 
     #[test]
-    fn the_slave_address_sits_in_the_seven_bit_field_above_bit_nine() {
+    fn the_slave_address_is_written_alone_so_stale_fields_do_not_reach_the_bus() {
         let mut device = Device::default();
+        device.registers[reg::ADDR as usize / 4] = 0xFF0F_FFFF;
         let mut master = Master::new(&mut device, clock());
         master.send(0x48, &[0x60], true).unwrap();
-        let addr = device.registers[reg::ADDR as usize / 4];
-        assert_eq!((addr & reg::ADDR_MASK) >> reg::ADDR_SHIFT, 0x48);
+        assert_eq!(
+            device.registers[reg::ADDR as usize / 4],
+            0x48 << reg::ADDR_SHIFT
+        );
     }
 
     #[test]
