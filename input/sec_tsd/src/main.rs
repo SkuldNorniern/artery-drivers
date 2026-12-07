@@ -411,7 +411,8 @@ fn await_boot(
 }
 
 /// A clock register of the USI03 path. A `gate` register is a GOUT block whose MANUAL and CG_VAL
-/// bits say whether the block is forced on and whether its clock is running.
+/// bits say whether the block is forced on and whether its clock is running. A QCH register has
+/// no such bits, so it is logged raw.
 struct ClockRegister {
     name: &'static [u8],
     offset: u32,
@@ -483,12 +484,12 @@ const PERIC0_CLOCKS: [ClockRegister; 14] = [
     ClockRegister {
         name: b"PERIC0 QCH USI03_I2C",
         offset: 0x3034,
-        gate: true,
+        gate: false,
     },
     ClockRegister {
         name: b"PERIC0 QCH USI03_USI",
         offset: 0x3038,
-        gate: true,
+        gate: false,
     },
 ];
 
