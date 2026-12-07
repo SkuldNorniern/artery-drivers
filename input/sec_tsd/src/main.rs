@@ -321,8 +321,22 @@ fn log_first_read(
     log_bytes(kernel, console, b"sec_ts: first event bytes", event);
 }
 
-/// Polls the chip's event queue until it reports boot complete, as the vendor probe does before
-/// it reads anything else. Returns the last event read when the chip never reports it.
+/// Reads the touch line once for a log line: `Some(true)` is high, `Some(false)` low.
+fn touch_line(kernel: &mut Kernel, pins: &CapabilityHandle) -> Option<bool> {
+    bank::level(
+        &mut Window {
+            kernel: &mut *kernel,
+            window: pins,
+        },
+        GPA1,
+        TOUCH_PIN,
+    )
+}
+
+/// Polls the chip's event queue until it reports boot complete. As the vendor probe does, an
+/// event is read only while the touch line is low, which is the chip's signal that it has one.
+/// Every poll is logged with the line level, so a flash shows whether the chip was asserting it.
+/// Returns the last event read when the chip never reports boot complete.
 fn await_boot(
     kernel: &mut Kernel,
     console: CapabilityHandle,
@@ -330,16 +344,43 @@ fn await_boot(
     window: &CapabilityHandle,
 ) -> Result<(), [u8; EVENT_BYTES]> {
     let mut last = [0u8; EVENT_BYTES];
+    let mut reads = 0u32;
     for attempt in 0..BOOT_TRIES {
-        let result = read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut last);
-        if attempt == 0 {
-            log_first_read(kernel, console, window, pins, &result, &last);
-        }
-        if result.is_ok()
-            && (last[0] >> 2) & 0xF == EVENT_TYPE_STATUS
-            && last[1] == EVENT_ACK_BOOT_COMPLETE
-        {
-            return Ok(());
+        let line = touch_line(kernel, pins);
+        if line == Some(false) {
+            let result = read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut last);
+            if reads == 0 {
+                log_first_read(kernel, console, window, pins, &result, &last);
+            } else {
+                write(
+                    kernel,
+                    console,
+                    &[
+                        Part::Text(b"sec_ts: boot read "),
+                        Part::Number(attempt),
+                        Part::Text(b" touch line low, "),
+                        Part::Text(if result.is_ok() { b"ok" } else { b"refused" }),
+                        Part::Text(b"\n"),
+                    ],
+                );
+            }
+            reads += 1;
+            if result.is_ok()
+                && (last[0] >> 2) & 0xF == EVENT_TYPE_STATUS
+                && last[1] == EVENT_ACK_BOOT_COMPLETE
+            {
+                return Ok(());
+            }
+        } else {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: boot poll "),
+                    Part::Number(attempt),
+                    Part::Text(b" touch line high, no read\n"),
+                ],
+            );
         }
         let _ = kernel.wait_ms(BOOT_TRY_MS);
     }
