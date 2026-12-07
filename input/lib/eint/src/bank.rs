@@ -67,8 +67,25 @@ pub const fn with_pin_field(register: u32, pin: u8, value: u32) -> u32 {
     (register & !mask) | ((value << shift) & mask)
 }
 
-pub const fn is_pressed(data: u32, pin: u8) -> bool {
-    (data >> pin) & 1 == 0
+/// The electrical level of a pin, as its bank's data register reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Low,
+    High,
+}
+
+impl Level {
+    pub const fn is_low(self) -> bool {
+        matches!(self, Level::Low)
+    }
+}
+
+pub const fn pin_level(data: u32, pin: u8) -> Level {
+    if (data >> pin) & 1 == 0 {
+        Level::Low
+    } else {
+        Level::High
+    }
 }
 
 fn update(registers: &mut impl Registers, offset: u64, edit: impl FnOnce(u32) -> u32) -> bool {
@@ -77,8 +94,8 @@ fn update(registers: &mut impl Registers, offset: u64, edit: impl FnOnce(u32) ->
         .is_some_and(|value| registers.put(offset, edit(value)))
 }
 
-pub fn level(registers: &mut impl Registers, bank: Bank, pin: u8) -> Option<bool> {
-    registers.get(bank.dat()).map(|data| is_pressed(data, pin))
+pub fn level(registers: &mut impl Registers, bank: Bank, pin: u8) -> Option<Level> {
+    registers.get(bank.dat()).map(|data| pin_level(data, pin))
 }
 
 pub fn clear_pending(registers: &mut impl Registers, bank: Bank, pin: u8) -> bool {
@@ -119,10 +136,10 @@ mod tests {
     }
 
     #[test]
-    fn an_active_low_pin_reads_pressed_only_while_its_own_bit_is_low() {
-        assert!(is_pressed(0, 4));
-        assert!(!is_pressed(1 << 4, 4));
-        assert!(is_pressed(1 << 3, 4));
+    fn a_pin_reads_low_only_while_its_own_bit_is_clear() {
+        assert_eq!(pin_level(0, 4), Level::Low);
+        assert_eq!(pin_level(1 << 4, 4), Level::High);
+        assert_eq!(pin_level(1 << 3, 4), Level::Low);
     }
 
     #[test]

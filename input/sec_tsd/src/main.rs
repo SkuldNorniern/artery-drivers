@@ -18,7 +18,7 @@ use artery_abi::wait::{
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
-use eint::bank::{self, GPA1, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
+use eint::bank::{self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use hsi2c::register as bus_reg;
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
@@ -338,8 +338,8 @@ fn log_first_read(
             Part::Number(peak),
             Part::Text(b", touch line "),
             Part::Text(match line {
-                Some(true) => b"high",
-                Some(false) => b"low",
+                Some(Level::High) => b"high",
+                Some(Level::Low) => b"low",
                 None => b"unknown",
             }),
             Part::Text(b"\n"),
@@ -368,7 +368,7 @@ fn log_registers(kernel: &mut Kernel, console: CapabilityHandle, window: &Capabi
 }
 
 /// Reads the touch line once for a log line: `Some(true)` is high, `Some(false)` low.
-fn touch_line(kernel: &mut Kernel, pins: &CapabilityHandle) -> Option<bool> {
+fn touch_line(kernel: &mut Kernel, pins: &CapabilityHandle) -> Option<Level> {
     bank::level(
         &mut Window {
             kernel: &mut *kernel,
@@ -394,7 +394,7 @@ fn await_boot(
     let mut high_polls = 0u32;
     for attempt in 0..BOOT_TRIES {
         let line = touch_line(kernel, pins);
-        if line == Some(false) {
+        if line == Some(Level::Low) {
             high_polls = 0;
             let result = read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut last);
             if reads == 0 {

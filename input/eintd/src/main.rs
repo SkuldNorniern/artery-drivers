@@ -14,7 +14,7 @@ use artery_abi::wait::{
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require};
-use eint::bank::{self, Registers, TRIGGER_BOTH_EDGES};
+use eint::bank::{self, Level, Registers, TRIGGER_BOTH_EDGES};
 use eintd::keys::{KEY_COUNT, KEYS, Key, report};
 
 fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8]) -> ! {
@@ -73,7 +73,7 @@ fn main() -> ! {
             window: &window,
         };
         let armed = bank::arm(&mut registers, key.bank, key.pin, TRIGGER_BOTH_EDGES);
-        let down = bank::level(&mut registers, key.bank, key.pin);
+        let down = bank::level(&mut registers, key.bank, key.pin).map(Level::is_low);
         if !armed {
             fail(
                 &mut kernel,
@@ -141,7 +141,7 @@ fn main() -> ! {
                 window: &window,
             };
             let cleared = bank::clear_pending(&mut registers, key.bank, key.pin);
-            let down = bank::level(&mut registers, key.bank, key.pin);
+            let down = bank::level(&mut registers, key.bank, key.pin).map(Level::is_low);
             if !cleared {
                 fail(
                     &mut kernel,
