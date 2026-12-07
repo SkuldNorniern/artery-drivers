@@ -26,11 +26,38 @@ pub enum Vendor {
     Broadcom,
 }
 
+pub struct VendorEntry {
+    pub company: u16,
+    pub vendor: Vendor,
+    pub label: &'static str,
+}
+
+pub const VENDORS: &[VendorEntry] = &[
+    VendorEntry {
+        company: COMPANY_INTEL,
+        vendor: Vendor::Intel,
+        label: "intel",
+    },
+    VendorEntry {
+        company: COMPANY_BROADCOM,
+        vendor: Vendor::Broadcom,
+        label: "broadcom",
+    },
+];
+
 pub fn vendor_of(company: u16) -> Option<Vendor> {
-    match company {
-        COMPANY_INTEL => Some(Vendor::Intel),
-        COMPANY_BROADCOM => Some(Vendor::Broadcom),
-        _ => None,
+    VENDORS
+        .iter()
+        .find(|entry| entry.company == company)
+        .map(|entry| entry.vendor)
+}
+
+impl Vendor {
+    pub fn label(self) -> &'static str {
+        VENDORS
+            .iter()
+            .find(|entry| entry.vendor == self)
+            .map_or("unknown", |entry| entry.label)
     }
 }
 
@@ -161,6 +188,18 @@ mod tests {
             tlv(IMAGE_TYPE_OPERATIONAL).image(),
             Some(Image::Operational)
         );
+    }
+
+    #[test]
+    fn each_company_id_in_vendor_table_resolves_to_exactly_one_vendor() {
+        for (index, entry) in VENDORS.iter().enumerate() {
+            assert_eq!(vendor_of(entry.company), Some(entry.vendor));
+            assert!(
+                VENDORS[index + 1..]
+                    .iter()
+                    .all(|other| other.company != entry.company)
+            );
+        }
     }
 
     #[test]

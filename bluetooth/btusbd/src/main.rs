@@ -269,11 +269,7 @@ fn main() -> ! {
             .text(b" company ")
             .number(u32::from(identity.local.company))
             .text(b" vendor ")
-            .text(match identity.vendor {
-                Some(Vendor::Intel) => &b"intel"[..],
-                Some(Vendor::Broadcom) => &b"broadcom"[..],
-                None => &b"unknown"[..],
-            });
+            .text(identity.vendor.map_or("unknown", Vendor::label).as_bytes());
     });
     match identity.vendor {
         Some(Vendor::Broadcom) => {
