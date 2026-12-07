@@ -32,6 +32,9 @@ const EVENT_TYPE_STATUS: u8 = 2;
 const EVENT_ACK_BOOT_COMPLETE: u8 = 0x00;
 const BOOT_TRIES: u32 = 100;
 const BOOT_TRY_MS: u64 = 20;
+/// Polls the touch line may stay high before the boot wait gives up. The chip booted under the
+/// bootloader and its boot event is gone, so the device id is read without it.
+const LINE_HIGH_POLLS: u32 = 10;
 /// Exit statuses of a refused start. The kernel keeps the status as the driver's exit, so the
 /// status strip shows which step refused: 10 bus not started, 11 address refused, 12 data
 /// refused, 13 bus timeout or abort, 15 chip id not SE7a.
@@ -352,9 +355,11 @@ fn await_boot(
 ) -> Result<(), [u8; EVENT_BYTES]> {
     let mut last = [0u8; EVENT_BYTES];
     let mut reads = 0u32;
+    let mut high_polls = 0u32;
     for attempt in 0..BOOT_TRIES {
         let line = touch_line(kernel, pins);
         if line == Some(false) {
+            high_polls = 0;
             let result = read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut last);
             if reads == 0 {
                 log_first_read(kernel, console, window, pins, &result, &last);
@@ -388,6 +393,17 @@ fn await_boot(
                     Part::Text(b" touch line high, no read\n"),
                 ],
             );
+            high_polls += 1;
+            if high_polls == LINE_HIGH_POLLS {
+                write(
+                    kernel,
+                    console,
+                    &[Part::Text(
+                        b"sec_ts: touch line stayed high, reading the device id without a boot event\n",
+                    )],
+                );
+                return Err(last);
+            }
         }
         let _ = kernel.wait_ms(BOOT_TRY_MS);
     }
