@@ -19,6 +19,7 @@ use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
 use eint::bank::{self, GPA1, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
 use hsi2c::master::{Error as BusError, Master, Registers};
+use hsi2c::register as bus_reg;
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
 
 const CHIP_ADDRESS: u8 = 0x48;
@@ -26,7 +27,20 @@ const CHIP_ID: [u8; 4] = *b"SE7a";
 const OPCODE_SENSE_ON: u8 = 0x10;
 const OPCODE_DEVICE_ID: u8 = 0x22;
 const OPCODE_READ_ONE_EVENT: u8 = 0x60;
-const OPCODE_IMAGE_VERSION: u8 = 0xA5;
+const OPCODE_IMAGE_VERSION: u8 = 0xA3;
+const EVENT_TYPE_STATUS: u8 = 2;
+const EVENT_ACK_BOOT_COMPLETE: u8 = 0x00;
+const BOOT_TRIES: u32 = 100;
+const BOOT_TRY_MS: u64 = 20;
+/// Exit statuses of a refused start. The kernel keeps the status as the driver's exit, so the
+/// status strip shows which step refused: 10 bus not started, 11 address refused, 12 data
+/// refused, 13 bus timeout or abort, 14 boot complete never reported, 15 chip id not SE7a.
+const EXIT_BUS_NOT_STARTED: i32 = 10;
+const EXIT_ADDRESS_REFUSED: i32 = 11;
+const EXIT_DATA_REFUSED: i32 = 12;
+const EXIT_BUS_TIMEOUT: i32 = 13;
+const EXIT_BOOT_NOT_SEEN: i32 = 14;
+const EXIT_CHIP_ID: i32 = 15;
 const DEVICE_ID_BYTES: usize = 5;
 const IMAGE_VERSION_BYTES: usize = 4;
 const EVENTS_PER_INTERRUPT: usize = 16;
@@ -37,8 +51,12 @@ const FIRST_INTERRUPT_WAIT_MS: i64 = 1000;
 const POLL_INTERVAL_MS: i64 = 16;
 
 fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8]) -> ! {
+    fail_with(kernel, console, message, 1)
+}
+
+fn fail_with(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8], status: i32) -> ! {
     write(kernel, console, &[Part::Text(message)]);
-    exit(kernel, 1)
+    exit(kernel, status)
 }
 
 struct Region<'a> {
@@ -169,6 +187,84 @@ fn read_chip(
     master.receive(CHIP_ADDRESS, out, true)
 }
 
+/// Logs what the controller reports for a failed step, then exits with the status for its kind.
+fn bus_refused(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    window: &CapabilityHandle,
+    step: &[u8],
+    error: BusError,
+) -> ! {
+    let (kind, status): (&[u8], i32) = match error {
+        BusError::Clock => (b"controller clock gated", EXIT_BUS_NOT_STARTED),
+        BusError::AddressNoAck => (b"address not acknowledged", EXIT_ADDRESS_REFUSED),
+        BusError::DataNoAck => (b"data byte not acknowledged", EXIT_DATA_REFUSED),
+        BusError::Timeout | BusError::Aborted => {
+            (b"transfer timed out or aborted", EXIT_BUS_TIMEOUT)
+        }
+        BusError::Length | BusError::Register => (b"register access refused", EXIT_BUS_TIMEOUT),
+    };
+    let trans = kernel
+        .region_read(window, u64::from(bus_reg::TRANS_STATUS), 4)
+        .result as u32;
+    let int = kernel
+        .region_read(window, u64::from(bus_reg::INT_STATUS), 4)
+        .result as u32;
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: "),
+            Part::Text(step),
+            Part::Text(b" failed: "),
+            Part::Text(kind),
+            Part::Text(b", trans status "),
+            Part::Hex4(trans as u16),
+            Part::Text(b" int status "),
+            Part::Hex4(int as u16),
+            Part::Text(b"\n"),
+        ],
+    );
+    exit(kernel, status)
+}
+
+fn hex_digits(value: u32) -> [u8; 8] {
+    let mut out = [0u8; 8];
+    for (index, slot) in out.iter_mut().enumerate() {
+        let nibble = (value >> (28 - 4 * index)) & 0xF;
+        *slot = b"0123456789ABCDEF"[nibble as usize];
+    }
+    out
+}
+
+/// Logs a byte string as hex pairs after a label, without allocating.
+fn log_bytes(kernel: &mut Kernel, console: CapabilityHandle, label: &[u8], bytes: &[u8]) {
+    let mut parts = [const { Part::Text(b"") }; 17];
+    parts[0] = Part::Text(label);
+    let count = bytes.len().min(8);
+    for (index, byte) in bytes[..count].iter().enumerate() {
+        parts[1 + 2 * index] = Part::Text(b" ");
+        parts[2 + 2 * index] = Part::Hex4(u16::from(*byte));
+    }
+    write(kernel, console, &parts[..1 + 2 * count]);
+}
+
+/// Polls the chip's event queue until it reports boot complete, as the vendor probe does before
+/// it reads anything else. Returns the last event read when the chip never reports it.
+fn await_boot(kernel: &mut Kernel, window: &CapabilityHandle) -> Result<(), [u8; EVENT_BYTES]> {
+    let mut last = [0u8; EVENT_BYTES];
+    for _ in 0..BOOT_TRIES {
+        if read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut last).is_ok()
+            && (last[0] >> 2) & 0xF == EVENT_TYPE_STATUS
+            && last[1] == EVENT_ACK_BOOT_COMPLETE
+        {
+            return Ok(());
+        }
+        let _ = kernel.wait_ms(BOOT_TRY_MS);
+    }
+    Err(last)
+}
+
 fn command(kernel: &mut Kernel, window: &CapabilityHandle, opcode: u8) -> Result<(), BusError> {
     bus(kernel, window).send(CHIP_ADDRESS, &[opcode], true)
 }
@@ -229,31 +325,48 @@ fn main() -> ! {
             b"sec_ts: the touch bus could not be selected\n",
         );
     }
-    if bus(&mut kernel, &window).start().is_err() {
-        let control = kernel.region_read(&window, 0, 4);
-        write(
-            &mut kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: the i2c controller did not start, control "),
-                Part::Number(control.result as u32),
-                Part::Text(b"\n"),
-            ],
-        );
-        exit(&mut kernel, 1);
+    if let Err(error) = bus(&mut kernel, &window).start() {
+        bus_refused(&mut kernel, console, &window, b"controller start", error);
+    }
+    let [fs1, fs2, fs3] = bus_reg::FS_TIMING;
+    write(
+        &mut kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: bus timing FS1 0x"),
+            Part::Text(&hex_digits(fs1)),
+            Part::Text(b" FS2 0x"),
+            Part::Text(&hex_digits(fs2)),
+            Part::Text(b" FS3 0x"),
+            Part::Text(&hex_digits(fs3)),
+            Part::Text(b" at an assumed 200 MHz IPCLK\n"),
+        ],
+    );
+    if let Err(last) = await_boot(&mut kernel, &window) {
+        log_bytes(&mut kernel, console, b"sec_ts: last event", &last);
+        exit(&mut kernel, EXIT_BOOT_NOT_SEEN);
     }
     let mut id = [0u8; DEVICE_ID_BYTES];
-    if read_chip(&mut kernel, &window, OPCODE_DEVICE_ID, &mut id).is_err()
-        || id[..CHIP_ID.len()] != CHIP_ID
-    {
-        fail(&mut kernel, console, b"sec_ts: the chip id is not SE7a\n");
+    if let Err(error) = read_chip(&mut kernel, &window, OPCODE_DEVICE_ID, &mut id) {
+        bus_refused(&mut kernel, console, &window, b"device id read", error);
     }
-    let mut version = [0u8; IMAGE_VERSION_BYTES];
-    if read_chip(&mut kernel, &window, OPCODE_IMAGE_VERSION, &mut version).is_err() {
-        fail(
+    log_bytes(&mut kernel, console, b"sec_ts: device id bytes", &id);
+    if id[..CHIP_ID.len()] != CHIP_ID {
+        fail_with(
             &mut kernel,
             console,
-            b"sec_ts: the firmware version could not be read\n",
+            b"sec_ts: the chip id is not SE7a\n",
+            EXIT_CHIP_ID,
+        );
+    }
+    let mut version = [0u8; IMAGE_VERSION_BYTES];
+    if let Err(error) = read_chip(&mut kernel, &window, OPCODE_IMAGE_VERSION, &mut version) {
+        bus_refused(
+            &mut kernel,
+            console,
+            &window,
+            b"firmware version read",
+            error,
         );
     }
     write(
@@ -273,8 +386,8 @@ fn main() -> ! {
             Part::Text(b"\n"),
         ],
     );
-    if command(&mut kernel, &window, OPCODE_SENSE_ON).is_err() {
-        fail(&mut kernel, console, b"sec_ts: sense on was refused\n");
+    if let Err(error) = command(&mut kernel, &window, OPCODE_SENSE_ON) {
+        bus_refused(&mut kernel, console, &window, b"sense on", error);
     }
 
     let mut wait = CapabilityHandle::empty();
