@@ -54,7 +54,9 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         self.finish()
     }
 
-    pub fn receive(&mut self, address: u8, out: &mut [u8], stop: bool) -> Result<(), Error> {
+    /// Receives `out.len()` bytes and returns the most bytes the RX FIFO held at one poll, so a
+    /// caller can tell an empty FIFO from bytes that arrived and were read.
+    pub fn receive(&mut self, address: u8, out: &mut [u8], stop: bool) -> Result<u32, Error> {
         if out.len() > reg::FIFO_DEPTH {
             return Err(Error::Length);
         }
@@ -62,10 +64,12 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         self.launch(reg::READ_WRITE, out.len(), stop)?;
         let deadline = (self.clock)().saturating_add(WAIT_NS);
         let mut filled = 0;
+        let mut peak = 0;
         while filled < out.len() {
             let status = self.transfer_status()?;
             let level =
                 (self.get(reg::FIFO_STATUS)? & reg::RX_FIFO_LEVEL_MASK) >> reg::RX_FIFO_LEVEL_SHIFT;
+            peak = peak.max(level);
             for _ in 0..level.min((out.len() - filled) as u32) {
                 out[filled] = self.get(reg::RX_DATA)? as u8;
                 filled += 1;
@@ -77,7 +81,8 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
                 return Err(Error::Timeout);
             }
         }
-        self.finish()
+        self.finish()?;
+        Ok(peak)
     }
 
     fn select(&mut self, address: u8, channel: u32, fifo: u32) -> Result<(), Error> {
@@ -263,6 +268,17 @@ mod tests {
         let mut master = Master::new(&mut device, clock());
         master.send(0x48, &[0x60, 0x22], true).unwrap();
         assert_eq!(device.auto_conf[0] & reg::AUTO_LEN_MASK, 2);
+    }
+
+    #[test]
+    fn a_receive_reports_the_most_bytes_the_fifo_held_at_once() {
+        let mut device = Device {
+            pending: VecDeque::from([9u8; 8]),
+            ..Device::default()
+        };
+        let mut master = Master::new(&mut device, clock());
+        let mut out = [0u8; 8];
+        assert_eq!(master.receive(0x48, &mut out, true), Ok(8));
     }
 
     #[test]
