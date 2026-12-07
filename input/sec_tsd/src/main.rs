@@ -11,6 +11,7 @@ use artery_abi::capability::{
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
 use artery_abi::input_source::SourceRecord;
+use artery_abi::kernel_state::KERNEL_STATE_INPUT_DRIVER_REASON_CAP;
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TIMEOUT_NONE,
     WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
@@ -58,6 +59,9 @@ fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8]) -> ! {
 
 fn fail_with(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8], status: i32) -> ! {
     write(kernel, console, &[Part::Text(message)]);
+    let body = message.strip_prefix(b"sec_ts: ").unwrap_or(message);
+    let body = body.strip_suffix(b"\n").unwrap_or(body);
+    let _ = kernel.input_driver_reason(body);
     exit(kernel, status)
 }
 
@@ -189,6 +193,17 @@ fn read_chip(
     master.receive(CHIP_ADDRESS, out, true)
 }
 
+/// The short name of a bus error for the status strip, which has a line of about 64 bytes.
+fn short_kind(error: BusError) -> &'static [u8] {
+    match error {
+        BusError::Clock => b"clock gated",
+        BusError::AddressNoAck => b"address not acked",
+        BusError::DataNoAck => b"data not acked",
+        BusError::Timeout | BusError::Aborted => b"timed out",
+        BusError::Length | BusError::Register => b"register refused",
+    }
+}
+
 /// Logs what the controller reports for a failed step, then exits with the status for its kind.
 fn bus_refused(
     kernel: &mut Kernel,
@@ -212,6 +227,22 @@ fn bus_refused(
     let int = kernel
         .region_read(window, u64::from(bus_reg::INT_STATUS), 4)
         .result as u32;
+    let mut reason = [0u8; KERNEL_STATE_INPUT_DRIVER_REASON_CAP];
+    let mut reason_len = 0usize;
+    let int_digits = hex_digits(int);
+    let parts: [&[u8]; 5] = [
+        step,
+        b": ",
+        short_kind(error),
+        b", int status 0x",
+        &int_digits[4..],
+    ];
+    for part in parts {
+        let take = part.len().min(reason.len() - reason_len);
+        reason[reason_len..reason_len + take].copy_from_slice(&part[..take]);
+        reason_len += take;
+    }
+    let _ = kernel.input_driver_reason(&reason[..reason_len]);
     write(
         kernel,
         console,
