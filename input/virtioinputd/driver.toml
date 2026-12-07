@@ -1,0 +1,8 @@
+name = "virtioinputd"
+class = "input"
+role = "input"
+arch = ["x86_64"]
+interface = "none"
+match = ["pci:1af4:1052"]
+grants = ["console", "pci-function", "input-driver", "service-control"]
+firmware = []

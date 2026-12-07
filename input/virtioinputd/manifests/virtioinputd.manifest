@@ -1,0 +1,5 @@
+role input
+required console console write
+required pci-function pci-function read,write pci=1af4:1052
+required input-driver input-source write
+required service-control channel/endpoint read,write,wait

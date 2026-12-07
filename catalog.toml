@@ -49,6 +49,18 @@ grants = ["console", "dt-region-1", "dt-irq-1", "input-driver", "service-control
 firmware = []
 
 [[driver]]
+name = "virtioinputd"
+path = "input/virtioinputd"
+version = "0.0.1"
+class = "input"
+role = "input"
+arch = ["x86_64"]
+interface = "none"
+match = ["pci:1af4:1052"]
+grants = ["console", "pci-function", "input-driver", "service-control"]
+firmware = []
+
+[[driver]]
 name = "bcm57765d"
 path = "net/bcm57765d"
 version = "0.0.1"
