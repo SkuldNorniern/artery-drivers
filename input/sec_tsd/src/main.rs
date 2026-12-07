@@ -34,12 +34,11 @@ const BOOT_TRIES: u32 = 100;
 const BOOT_TRY_MS: u64 = 20;
 /// Exit statuses of a refused start. The kernel keeps the status as the driver's exit, so the
 /// status strip shows which step refused: 10 bus not started, 11 address refused, 12 data
-/// refused, 13 bus timeout or abort, 14 boot complete never reported, 15 chip id not SE7a.
+/// refused, 13 bus timeout or abort, 15 chip id not SE7a.
 const EXIT_BUS_NOT_STARTED: i32 = 10;
 const EXIT_ADDRESS_REFUSED: i32 = 11;
 const EXIT_DATA_REFUSED: i32 = 12;
 const EXIT_BUS_TIMEOUT: i32 = 13;
-const EXIT_BOOT_NOT_SEEN: i32 = 14;
 const EXIT_CHIP_ID: i32 = 15;
 const DEVICE_ID_BYTES: usize = 5;
 const IMAGE_VERSION_BYTES: usize = 4;
@@ -181,7 +180,7 @@ fn read_chip(
     window: &CapabilityHandle,
     opcode: u8,
     out: &mut [u8],
-) -> Result<(), BusError> {
+) -> Result<u32, BusError> {
     let mut master = bus(kernel, window);
     master.send(CHIP_ADDRESS, &[opcode], false)?;
     master.receive(CHIP_ADDRESS, out, true)
@@ -249,12 +248,94 @@ fn log_bytes(kernel: &mut Kernel, console: CapabilityHandle, label: &[u8], bytes
     write(kernel, console, &parts[..1 + 2 * count]);
 }
 
+/// Controller registers read after the first event read, with their names for the log.
+const DIAG_REGISTERS: [(&[u8], u32); 12] = [
+    (b"CTL", bus_reg::CTL),
+    (b"FIFO_CTL", bus_reg::FIFO_CTL),
+    (b"TRAILIG_CTL", bus_reg::TRAILIG_CTL),
+    (b"INT_STATUS", bus_reg::INT_STATUS),
+    (b"FIFO_STATUS", bus_reg::FIFO_STATUS),
+    (b"CONF", bus_reg::CONF),
+    (b"AUTO_CONF", bus_reg::AUTO_CONF),
+    (b"TRANS_STATUS", bus_reg::TRANS_STATUS),
+    (b"TIMING_FS1", bus_reg::TIMING_FS1),
+    (b"TIMING_FS2", bus_reg::TIMING_FS2),
+    (b"TIMING_FS3", bus_reg::TIMING_FS3),
+    (b"ADDR", bus_reg::ADDR),
+];
+
+/// Logs the first event read in full: its outcome, the most bytes the RX FIFO held, the touch
+/// line level, the controller registers and the event bytes. An empty FIFO and a FIFO that held
+/// real bytes differ in the peak, so zeros in the event can be told apart.
+fn log_first_read(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    window: &CapabilityHandle,
+    pins: &CapabilityHandle,
+    result: &Result<u32, BusError>,
+    event: &[u8; EVENT_BYTES],
+) {
+    let (outcome, peak): (&[u8], u32) = match result {
+        Ok(peak) => (b"ok", *peak),
+        Err(_) => (b"refused", 0),
+    };
+    let line = bank::level(
+        &mut Window {
+            kernel: &mut *kernel,
+            window: pins,
+        },
+        GPA1,
+        TOUCH_PIN,
+    );
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: first event read "),
+            Part::Text(outcome),
+            Part::Text(b", fifo peak "),
+            Part::Number(peak),
+            Part::Text(b", touch line "),
+            Part::Text(match line {
+                Some(true) => b"high",
+                Some(false) => b"low",
+                None => b"unknown",
+            }),
+            Part::Text(b"\n"),
+        ],
+    );
+    for (name, offset) in DIAG_REGISTERS {
+        let value = kernel.region_read(window, u64::from(offset), 4).result as u32;
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: "),
+                Part::Text(name),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(value)),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
+    log_bytes(kernel, console, b"sec_ts: first event bytes", event);
+}
+
 /// Polls the chip's event queue until it reports boot complete, as the vendor probe does before
 /// it reads anything else. Returns the last event read when the chip never reports it.
-fn await_boot(kernel: &mut Kernel, window: &CapabilityHandle) -> Result<(), [u8; EVENT_BYTES]> {
+fn await_boot(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    pins: &CapabilityHandle,
+    window: &CapabilityHandle,
+) -> Result<(), [u8; EVENT_BYTES]> {
     let mut last = [0u8; EVENT_BYTES];
-    for _ in 0..BOOT_TRIES {
-        if read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut last).is_ok()
+    for attempt in 0..BOOT_TRIES {
+        let result = read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut last);
+        if attempt == 0 {
+            log_first_read(kernel, console, window, pins, &result, &last);
+        }
+        if result.is_ok()
             && (last[0] >> 2) & 0xF == EVENT_TYPE_STATUS
             && last[1] == EVENT_ACK_BOOT_COMPLETE
         {
@@ -342,9 +423,15 @@ fn main() -> ! {
             Part::Text(b" at an assumed 200 MHz IPCLK\n"),
         ],
     );
-    if let Err(last) = await_boot(&mut kernel, &window) {
+    if let Err(last) = await_boot(&mut kernel, console, &pins, &window) {
         log_bytes(&mut kernel, console, b"sec_ts: last event", &last);
-        exit(&mut kernel, EXIT_BOOT_NOT_SEEN);
+        write(
+            &mut kernel,
+            console,
+            &[Part::Text(
+                b"sec_ts: boot complete not seen, reading the device id anyway\n",
+            )],
+        );
     }
     let mut id = [0u8; DEVICE_ID_BYTES];
     if let Err(error) = read_chip(&mut kernel, &window, OPCODE_DEVICE_ID, &mut id) {
