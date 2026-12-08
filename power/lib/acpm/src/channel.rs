@@ -171,6 +171,22 @@ fn queue<M: Memory>(
     })
 }
 
+/// The sequence number of the last request written to the transmit queue. The firmware never
+/// touches transmit slots, so the value survives a reopen and the next request continues from it.
+fn last_sequence<M: Memory>(memory: &mut M, tx: Queue) -> Result<u32, Error> {
+    let front = word(memory, Region::Sram, tx.front)?;
+    if front >= tx.len {
+        return Err(Error::BadTable {
+            check: "transmit queue front past its length",
+            value: front,
+            limit: tx.len,
+        });
+    }
+    let last = (front + tx.len - 1) % tx.len;
+    let first = word(memory, Region::Sram, tx.base + u64::from(last) * tx.elem)?;
+    Ok((first >> SEQ_SHIFT) & SEQ_MASK)
+}
+
 impl<M: Memory> Channel<M> {
     /// Finds channel `id` in the firmware's table and reads its queue layout.
     pub fn open(mut memory: M, id: u32) -> Result<Self, Error> {
@@ -203,12 +219,13 @@ impl<M: Memory> Channel<M> {
                 ENTRY_AP_RX_FRONT,
                 ENTRY_AP_RX_BASE,
             )?;
+            let seq = last_sequence(&mut memory, tx)?;
             let mut channel = Self {
                 memory,
                 id,
                 tx,
                 rx,
-                seq: 0,
+                seq,
                 last: None,
                 discarded: 0,
                 doorbell_mailbox: [0; 6],
@@ -237,9 +254,9 @@ impl<M: Memory> Channel<M> {
         }
     }
 
-    /// Replies that were queued before this channel was opened and were discarded at open. A reply
-    /// matches a request by its sequence number, and this channel numbers its requests from 1, so
-    /// a reply left by an earlier owner could otherwise be taken as the answer to a new request.
+    /// Replies that were discarded unread: those queued before this channel was opened, and those
+    /// that arrived after an earlier request was given up on. A reply matches a request by its
+    /// sequence number, so a discarded reply can never be taken as the answer to a new request.
     pub fn discarded_replies(&self) -> u32 {
         self.discarded
     }
@@ -363,6 +380,7 @@ impl<M: Memory> Channel<M> {
 
     /// Sends one request with the next sequence number and returns the second word of its reply.
     fn exchange(&mut self, [first, second]: [u32; 2]) -> Result<u32, Error> {
+        self.discard_queued_replies()?;
         self.seq = if self.seq >= SEQ_LAST {
             1
         } else {
@@ -478,6 +496,16 @@ mod tests {
         }
     }
 
+    impl Memory for &mut Firmware {
+        fn get(&mut self, region: Region, offset: u64) -> Option<u32> {
+            (**self).get(region, offset)
+        }
+
+        fn put(&mut self, region: Region, offset: u64, value: u32) -> bool {
+            (**self).put(region, offset, value)
+        }
+    }
+
     impl Memory for Firmware {
         fn get(&mut self, region: Region, offset: u64) -> Option<u32> {
             match region {
@@ -556,6 +584,21 @@ mod tests {
         assert_eq!(channel.read(0, 0x6C), Ok(0x2C));
     }
 
+    // The sequence is kept by the transmit queue, so a channel reopened after another owner's
+    // requests continues the numbering instead of restarting it at 1.
+    #[test]
+    fn a_reopened_channel_continues_the_sequence_of_the_transmit_queue() {
+        let mut firmware = Firmware::new(volts_selector);
+        {
+            let mut first = Channel::open(&mut firmware, 2).unwrap_or_else(|_| panic!());
+            assert_eq!(first.read(0, 0x6C), Ok(0x2C));
+            assert_eq!(first.read(0, 0x74), Ok(0x30));
+        }
+        let mut second = Channel::open(&mut firmware, 2).unwrap_or_else(|_| panic!());
+        assert_eq!(second.read(0, 0x6C), Ok(0x2C));
+        assert_eq!(second.last_reply(), Some([3 << SEQ_SHIFT, 0x2C << 8]));
+    }
+
     // A reply left in the queue by an earlier request
     #[test]
     fn a_stale_reply_ahead_of_the_answer_is_skipped() {
@@ -601,16 +644,64 @@ mod tests {
     /// from the boot log: ids 0, 1 and 2, 18 words (72 bytes) each.
     const S9_TABLE: [[u32; 18]; 3] = [
         [
-            0x0, 0x1, 0x10, 0x1, 0x8108, 0x810c, 0x8110, 0, 0, 0, 0x8008, 0x800c, 0x8010, 0xf, 0x10,
-            0x1, 0xa410_0000, 0x1,
+            0x0,
+            0x1,
+            0x10,
+            0x1,
+            0x8108,
+            0x810c,
+            0x8110,
+            0,
+            0,
+            0,
+            0x8008,
+            0x800c,
+            0x8010,
+            0xf,
+            0x10,
+            0x1,
+            0xa410_0000,
+            0x1,
         ],
         [
-            0x1, 0x2, 0x10, 0x1, 0x8248, 0x824c, 0x8250, 0, 0, 0, 0x8208, 0x820c, 0x8210, 0x3, 0x10,
-            0x1, 0xa410_0000, 0x1,
+            0x1,
+            0x2,
+            0x10,
+            0x1,
+            0x8248,
+            0x824c,
+            0x8250,
+            0,
+            0,
+            0,
+            0x8208,
+            0x820c,
+            0x8210,
+            0x3,
+            0x10,
+            0x1,
+            0xa410_0000,
+            0x1,
         ],
         [
-            0x2, 0x4, 0x8, 0x1, 0x82e8, 0x82ec, 0x82f0, 0, 0, 0, 0x8288, 0x828c, 0x8290, 0x5, 0x10,
-            0x2, 0xa410_0000, 0x1,
+            0x2,
+            0x4,
+            0x8,
+            0x1,
+            0x82e8,
+            0x82ec,
+            0x82f0,
+            0,
+            0,
+            0,
+            0x8288,
+            0x828c,
+            0x8290,
+            0x5,
+            0x10,
+            0x2,
+            0xa410_0000,
+            0x1,
         ],
     ];
     const S9_CHANNEL_TABLE: u32 = 0x5bfc;
@@ -670,11 +761,15 @@ mod tests {
         let mut window = S9Window::new();
         let mut channel = Channel::open(&mut window, 2).unwrap_or_else(|_| panic!());
         assert_eq!(
-            channel.tx_ring().map(|ring| (ring.base, ring.len, ring.elem)),
+            channel
+                .tx_ring()
+                .map(|ring| (ring.base, ring.len, ring.elem)),
             Ok((0x82f0, 5, 16))
         );
         assert_eq!(
-            channel.rx_ring().map(|ring| (ring.base, ring.len, ring.elem)),
+            channel
+                .rx_ring()
+                .map(|ring| (ring.base, ring.len, ring.elem)),
             Ok((0x8290, 5, 16))
         );
         assert_eq!(channel.read(0, 0x6C), Err(Error::Timeout));
@@ -683,8 +778,19 @@ mod tests {
         assert_eq!(window.word(0x82f4), 0);
         assert_eq!(window.word(0x82f8), 0);
         assert_eq!(window.word(0x82fc), 0);
-        assert_eq!(window.word(0x82ec), 1, "transmit front moved past the request");
-        assert_eq!(window.word(0x82e8), 0, "transmit rear is the firmware's to move");
-        assert_eq!(window.doorbells, vec![(u64::from(DOORBELL_OFFSET), 1 << 18)]);
+        assert_eq!(
+            window.word(0x82ec),
+            1,
+            "transmit front moved past the request"
+        );
+        assert_eq!(
+            window.word(0x82e8),
+            0,
+            "transmit rear is the firmware's to move"
+        );
+        assert_eq!(
+            window.doorbells,
+            vec![(u64::from(DOORBELL_OFFSET), 1 << 18)]
+        );
     }
 }
