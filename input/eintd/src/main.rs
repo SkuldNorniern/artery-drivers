@@ -272,7 +272,7 @@ fn sample(
             kernel: &mut *kernel,
             window,
         };
-        let Some(down) = bank::level(&mut registers, key.bank, key.pin) else {
+        let Some(down) = bank::level(&mut registers, key.bank, key.pin).map(Level::is_low) else {
             continue;
         };
         if down != levels[slot] {
