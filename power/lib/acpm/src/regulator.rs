@@ -1,6 +1,10 @@
-//! Output state of the two S2MPS18 LDOs that power the touch controller, decoded from their
-//! control registers. Only reads exist here: a rail is never enabled or retuned from this crate.
+//! Control registers of the S2MPS18 LDOs, decoded and encoded. The enable field is bits 7..6 and
+//! the selector is bits 5..0.
 
+/// Control register of LDO33, the codec 1.8 V rail (`vdd_pmic_codec_1p8`).
+pub const LDO33_CONTROL: u8 = 0x6A;
+/// Control register of LDO34, the codec 1.2 V rail (`vdd_codec_1p2`).
+pub const LDO34_CONTROL: u8 = 0x6B;
 /// Control register of LDO35, the touch I/O rail (`tsp_io`, 1.8 V).
 pub const LDO35_CONTROL: u8 = 0x6C;
 /// Control register of LDO43, the touch analog rail (`tsp_avdd`, 3.0 V).

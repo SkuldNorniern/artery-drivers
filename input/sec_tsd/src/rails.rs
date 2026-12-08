@@ -1,32 +1,17 @@
-//! Brings up the two rails that power the touch controller through the ACPM mailbox. Each rail
-//! is read, enabled at the voltage the stock device tree gives it when it is not already there,
-//! and read back. The window handles come from the grants of the mailbox and the SRAM board
-//! windows.
+//! Touch controller rails: the kernel windows onto the ACPM mailbox and SRAM, and the two rails the
+//! touch node names. The rail operations themselves are in acpm.
 
 use acpm::channel::{Channel, Error, Memory, Region};
-use acpm::regulator::{self, LDO35_CONTROL, LDO43_CONTROL, RailState};
+use acpm::rail::Rail;
+use acpm::regulator::{LDO35_CONTROL, LDO43_CONTROL};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 
-/// The ACPM type of the S2MPS18 PMIC block, which holds the LDO control registers. The vendor
-/// `s2mps18_core.c` makes this block the I2C client at `I2C_ADDR_PMIC` (0x01), and the regulator
-/// driver reads and writes through that client, so `i2c->addr` is 0x01.
-const PMIC_TYPE: u8 = 0x01;
 /// The ACPM IPC channel: the `acpm-ipc-channel = <0x02>` of the same node, which the vendor
 /// `acpm_ipc_request_channel` resolves.
 const CHANNEL: u32 = 2;
 
-/// A touch rail as the stock device tree describes it: its control register, the regulator
-/// minimum of its range, and the voltage its `regulator-min/max-microvolt` pins it to.
-#[derive(Clone, Copy)]
-pub struct Rail {
-    pub name: &'static str,
-    pub register: u8,
-    pub minimum_uv: u32,
-    pub target_uv: u32,
-}
-
-/// `tsp_io`, LDO35.
+/// `tsp_io`, LDO35. The stock tree gives it the 0.7 V range minimum and a 1.8 V target.
 pub const IO: Rail = Rail {
     name: "tsp_io LDO35",
     register: LDO35_CONTROL,
@@ -74,22 +59,4 @@ pub type Touch<'a> = Channel<Windows<'a>>;
 
 pub fn open(windows: Windows<'_>) -> Result<Touch<'_>, Error> {
     Channel::open(windows, CHANNEL)
-}
-
-pub fn state(channel: &mut Touch<'_>, rail: Rail) -> Result<RailState, Error> {
-    channel
-        .read(PMIC_TYPE, rail.register)
-        .map(|control| regulator::decode(control, rail.minimum_uv))
-}
-
-/// Sets the rail to its target voltage and enables it, or disables it and keeps the voltage.
-pub fn set(channel: &mut Touch<'_>, rail: Rail, on: bool) -> Result<(), Error> {
-    let control =
-        regulator::control(rail.target_uv, rail.minimum_uv, on).ok_or(Error::OutOfRange)?;
-    channel.write(PMIC_TYPE, rail.register, control)
-}
-
-/// Whether the rail reads back enabled at its target voltage.
-pub fn at_target(state: RailState, rail: Rail) -> bool {
-    state.enabled && state.microvolts == rail.target_uv
 }

@@ -4,6 +4,7 @@
 use artery_panic as _;
 
 use acpm::channel::Error as AcpmError;
+use acpm::rail;
 use acpm::regulator::RailState;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
@@ -22,9 +23,7 @@ use artery_abi::wait::{
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, granted, kernel, require, time};
 use controlport::channel::send_service;
-use eint::bank::{
-    self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field,
-};
+use eint::bank::{self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use hsi2c::register as bus_reg;
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
@@ -467,7 +466,7 @@ fn bring_up_touch_rails(
 ) -> bool {
     let rails = [rails::IO, rails::ANALOG];
     let before = match with_rails(kernel, mailbox, sram, |channel| {
-        rails.map(|rail| rails::state(channel, rail))
+        rails.map(|rail| rail::state(channel, rail))
     }) {
         Ok(states) => states,
         Err(error) => {
@@ -484,11 +483,11 @@ fn bring_up_touch_rails(
             }
         };
         log_rail(kernel, console, rail.name.as_bytes(), state);
-        if rails::at_target(state, *rail) {
+        if rail::at_target(state, *rail) {
             continue;
         }
         match with_rails(kernel, mailbox, sram, |channel| {
-            rails::set(channel, *rail, true)
+            rail::set(channel, *rail, true)
         }) {
             Ok(Ok(())) => {}
             Ok(Err(error)) | Err(error) => {
@@ -508,7 +507,7 @@ fn bring_up_touch_rails(
         let _ = kernel.wait_ms(RAIL_STEP_MS);
     }
     let after = match with_rails(kernel, mailbox, sram, |channel| {
-        rails.map(|rail| rails::state(channel, rail))
+        rails.map(|rail| rail::state(channel, rail))
     }) {
         Ok(states) => states,
         Err(error) => {
@@ -526,12 +525,12 @@ fn bring_up_touch_rails(
             }
         };
         log_rail(kernel, console, rail.name.as_bytes(), state);
-        ready &= rails::at_target(state, *rail);
+        ready &= rail::at_target(state, *rail);
     }
     if !ready {
         if let Err(error) = with_rails(kernel, mailbox, sram, |channel| {
             for rail in rails {
-                rails::set(channel, rail, false)?;
+                rail::set(channel, rail, false)?;
             }
             Ok::<(), AcpmError>(())
         })
