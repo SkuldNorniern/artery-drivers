@@ -22,7 +22,7 @@ use artery_abi::wait::{
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
 use eint::bank::{
-    self, GPA1, Level, PULL_NONE, Registers as PinRegisters, TRIGGER_LOW_LEVEL, set_pull,
+    self, GPA0, GPA1, Level, PULL_NONE, Registers as PinRegisters, TRIGGER_LOW_LEVEL, set_pull,
     with_pin_field,
 };
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
@@ -644,6 +644,46 @@ fn hex_text(value: Option<u32>) -> [u8; 8] {
 
 /// Logs the touch pin's pull, then sets it to none, the pull the vendor node gives the attention
 /// line. The new value is read back, so the log shows what the pad was left with.
+fn log_eint_banks(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    pins: &CapabilityHandle,
+    stage: &[u8],
+) {
+    let mut window = Window {
+        kernel: &mut *kernel,
+        window: pins,
+    };
+    let banks = [("gpa0", GPA0), ("gpa1", GPA1)];
+    let values = banks.map(|(name, bank)| {
+        (
+            name,
+            window.get(bank.wakeup_con()),
+            window.get(bank.wakeup_mask()),
+            window.get(bank.wakeup_pend()),
+        )
+    });
+    for (name, con, mask, pend) in values {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: "),
+                Part::Text(stage),
+                Part::Text(b" "),
+                Part::Text(name.as_bytes()),
+                Part::Text(b" wakeup con 0x"),
+                Part::Text(&hex_text(con)),
+                Part::Text(b" mask 0x"),
+                Part::Text(&hex_text(mask)),
+                Part::Text(b" pend 0x"),
+                Part::Text(&hex_text(pend)),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
+}
+
 fn log_touch_pull(kernel: &mut Kernel, console: CapabilityHandle, pins: &CapabilityHandle) {
     let mut window = Window {
         kernel: &mut *kernel,
@@ -799,9 +839,23 @@ fn bring_up_touch_rails(
 ) -> bool {
     let rails = [rails::IO, rails::ANALOG];
     let before = match with_rails(kernel, mailbox, sram, |channel| {
-        rails.map(|rail| rails::state(channel, rail))
+        (
+            rails.map(|rail| rails::state(channel, rail)),
+            channel.discarded_replies(),
+        )
     }) {
-        Ok(exchanges) => exchanges,
+        Ok((exchanges, discarded)) => {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: acpm channel discarded "),
+                    Part::Number(discarded),
+                    Part::Text(b" queued replies at open\n"),
+                ],
+            );
+            exchanges
+        }
         Err(error) => {
             rails_refused(kernel, console, b"not opened", error);
             return false;
@@ -975,6 +1029,7 @@ fn main() -> ! {
         );
     }
 
+    log_eint_banks(&mut kernel, console, &pins, b"before arm");
     let armed = bank::arm(
         &mut Window {
             kernel: &mut kernel,
@@ -992,6 +1047,7 @@ fn main() -> ! {
         );
     }
 
+    log_eint_banks(&mut kernel, console, &pins, b"after arm");
     log_touch_pull(&mut kernel, console, &pins);
     if !bring_up_touch_rails(&mut kernel, console, &acpm_ipc, &acpm_sram) {
         fail(
