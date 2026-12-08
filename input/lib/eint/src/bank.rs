@@ -109,6 +109,35 @@ pub fn clear_pending(registers: &mut impl Registers, bank: Bank, pin: u8) -> boo
     registers.put(bank.wakeup_pend(), 1 << pin)
 }
 
+const FILTER_OFFSET: u64 = 0x800;
+
+/// The raw words of one bank's EINT state, as the controller holds them. Each word covers every
+/// pin of the bank, so a pin's state is its four-bit field, or its bit for the pending, mask and
+/// data words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Readback {
+    pub con: u32,
+    pub wakeup_con: u32,
+    pub mask: u32,
+    pub pend: u32,
+    pub data: u32,
+    pub filter: [u32; 2],
+}
+
+pub fn readback(registers: &mut impl Registers, bank: Bank) -> Option<Readback> {
+    Some(Readback {
+        con: registers.get(bank.con())?,
+        wakeup_con: registers.get(bank.wakeup_con())?,
+        mask: registers.get(bank.wakeup_mask())?,
+        pend: registers.get(bank.wakeup_pend())?,
+        data: registers.get(bank.dat())?,
+        filter: [
+            registers.get(FILTER_OFFSET)?,
+            registers.get(FILTER_OFFSET + 4)?,
+        ],
+    })
+}
+
 /// Routes `pin` to its EINT function and arms it with `trigger`, a value of the pin's
 /// four-bit field in the wakeup control register. The pending bit is cleared before the
 /// mask opens, so a level that was already active does not raise a stale interrupt.
