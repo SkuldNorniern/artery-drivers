@@ -3,7 +3,7 @@
 //! and read back. The window handles come from the grants of the mailbox and the SRAM board
 //! windows.
 
-use acpm::channel::{Channel, Error, Memory, Region, RxSnapshot};
+use acpm::channel::{Channel, Error, Memory, Region};
 use acpm::regulator::{self, LDO35_CONTROL, LDO43_CONTROL, RailState};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
@@ -76,41 +76,17 @@ pub fn open(windows: Windows<'_>) -> Result<Touch<'_>, Error> {
     Channel::open(windows, CHANNEL)
 }
 
-/// One request to the firmware: its outcome, and the two reply words the firmware wrote, which
-/// are kept for the log whether or not the outcome is an error. `reply` is `None` when no reply
-/// was taken for the request.
-pub struct Exchange<T> {
-    pub outcome: Result<T, Error>,
-    pub reply: Option<[u32; 2]>,
-    pub rx: Result<RxSnapshot, Error>,
-}
-
-pub fn state(channel: &mut Touch<'_>, rail: Rail) -> Exchange<RailState> {
-    let outcome = channel
+pub fn state(channel: &mut Touch<'_>, rail: Rail) -> Result<RailState, Error> {
+    channel
         .read(PMIC_TYPE, rail.register)
-        .map(|control| regulator::decode(control, rail.minimum_uv));
-    Exchange {
-        outcome,
-        reply: channel.last_reply(),
-        rx: channel.rx_snapshot(),
-    }
+        .map(|control| regulator::decode(control, rail.minimum_uv))
 }
 
 /// Sets the rail to its target voltage and enables it, or disables it and keeps the voltage.
-pub fn set(channel: &mut Touch<'_>, rail: Rail, on: bool) -> Exchange<()> {
-    let Some(control) = regulator::control(rail.target_uv, rail.minimum_uv, on) else {
-        return Exchange {
-            outcome: Err(Error::OutOfRange),
-            reply: None,
-            rx: channel.rx_snapshot(),
-        };
-    };
-    let outcome = channel.write(PMIC_TYPE, rail.register, control);
-    Exchange {
-        outcome,
-        reply: channel.last_reply(),
-        rx: channel.rx_snapshot(),
-    }
+pub fn set(channel: &mut Touch<'_>, rail: Rail, on: bool) -> Result<(), Error> {
+    let control =
+        regulator::control(rail.target_uv, rail.minimum_uv, on).ok_or(Error::OutOfRange)?;
+    channel.write(PMIC_TYPE, rail.register, control)
 }
 
 /// Whether the rail reads back enabled at its target voltage.

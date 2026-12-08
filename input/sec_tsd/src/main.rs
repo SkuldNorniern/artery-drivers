@@ -3,17 +3,12 @@
 
 use artery_panic as _;
 
-use acpm::channel::{
-    DOORBELL_OFFSET, Error as AcpmError, MAILBOX_REGISTERS, Plugins, RING_SNAPSHOT_SLOTS, Ring,
-    RxSnapshot,
-};
+use acpm::channel::Error as AcpmError;
 use acpm::regulator::RailState;
-use acpm::request::{response_status, response_value};
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
     CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2,
-    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4, CAPABILITY_DT_REGION_5, CAPABILITY_DT_REGION_6,
-    CAPABILITY_DT_REGION_7, CAPABILITY_DT_REGION_8,
+    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4, CAPABILITY_DT_REGION_7, CAPABILITY_DT_REGION_8,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
@@ -27,10 +22,7 @@ use artery_abi::wait::{
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, granted, kernel, require, time};
 use controlport::channel::send_service;
-use eint::bank::{
-    self, GPA0, GPA1, Level, PULL_NONE, Registers as PinRegisters, TRIGGER_LOW_LEVEL, set_pull,
-    with_pin_field,
-};
+use eint::bank::{self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use hsi2c::register as bus_reg;
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
@@ -184,30 +176,6 @@ fn select_bus(
     read.is_some() && written
 }
 
-fn report_register(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    label: &[u8],
-    written: bool,
-    read: Option<u32>,
-) {
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: "),
-            Part::Text(label),
-            Part::Text(if written {
-                b" written, reads "
-            } else {
-                b" write refused, reads "
-            }),
-            Part::Number(read.unwrap_or(u32::MAX)),
-            Part::Text(b"\n"),
-        ],
-    );
-}
-
 fn clock() -> u64 {
     time::monotonic_ns().unwrap_or(u64::MAX)
 }
@@ -320,86 +288,6 @@ fn log_bytes(kernel: &mut Kernel, console: CapabilityHandle, label: &[u8], bytes
     write(kernel, console, &parts[..2 + 2 * count]);
 }
 
-/// Controller registers read after the first event read, with their names for the log.
-const DIAG_REGISTERS: [(&[u8], u32); 14] = [
-    (b"CTL", bus_reg::CTL),
-    (b"FIFO_CTL", bus_reg::FIFO_CTL),
-    (b"TRAILIG_CTL", bus_reg::TRAILIG_CTL),
-    (b"INT_STATUS", bus_reg::INT_STATUS),
-    (b"FIFO_STATUS", bus_reg::FIFO_STATUS),
-    (b"CONF", bus_reg::CONF),
-    (b"AUTO_CONF", bus_reg::AUTO_CONF),
-    (b"TRANS_STATUS", bus_reg::TRANS_STATUS),
-    (b"TIMING_FS1", bus_reg::TIMING_FS1),
-    (b"TIMING_FS2", bus_reg::TIMING_FS2),
-    (b"TIMING_FS3", bus_reg::TIMING_FS3),
-    (b"ADDR", bus_reg::ADDR),
-    (b"INT_ENABLE", bus_reg::INT_ENABLE),
-    (b"USI_CON", bus_reg::USI_CON),
-];
-
-/// Logs the first event read in full: its outcome, the most bytes the RX FIFO held, the touch
-/// line level, the controller registers and the event bytes. An empty FIFO and a FIFO that held
-/// real bytes differ in the peak, so zeros in the event can be told apart.
-fn log_first_read(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    window: &CapabilityHandle,
-    pins: &CapabilityHandle,
-    result: &Result<u32, BusError>,
-    event: &[u8; EVENT_BYTES],
-) {
-    let (outcome, peak): (&[u8], u32) = match result {
-        Ok(peak) => (b"ok", *peak),
-        Err(_) => (b"refused", 0),
-    };
-    let line = bank::level(
-        &mut Window {
-            kernel: &mut *kernel,
-            window: pins,
-        },
-        GPA1,
-        TOUCH_PIN,
-    );
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: first event read "),
-            Part::Text(outcome),
-            Part::Text(b", fifo peak "),
-            Part::Number(peak),
-            Part::Text(b", touch line "),
-            Part::Text(match line {
-                Some(Level::High) => b"high",
-                Some(Level::Low) => b"low",
-                None => b"unknown",
-            }),
-            Part::Text(b"\n"),
-        ],
-    );
-    log_registers(kernel, console, window);
-    log_bytes(kernel, console, b"sec_ts: first event bytes", event);
-}
-
-/// Logs the controller registers the transfer depends on, by name.
-fn log_registers(kernel: &mut Kernel, console: CapabilityHandle, window: &CapabilityHandle) {
-    for (name, offset) in DIAG_REGISTERS {
-        let value = kernel.region_read(window, u64::from(offset), 4).result as u32;
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: "),
-                Part::Text(name),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(value)),
-                Part::Text(b"\n"),
-            ],
-        );
-    }
-}
-
 /// Reads the touch line once for a log line: `Some(true)` is high, `Some(false)` low.
 fn touch_line(kernel: &mut Kernel, pins: &CapabilityHandle) -> Option<Level> {
     bank::level(
@@ -423,29 +311,23 @@ fn await_boot(
     window: &CapabilityHandle,
 ) -> Result<(), [u8; EVENT_BYTES]> {
     let mut last = [0u8; EVENT_BYTES];
-    let mut reads = 0u32;
     let mut high_polls = 0u32;
     for attempt in 0..BOOT_TRIES {
         let line = touch_line(kernel, pins);
         if line == Some(Level::Low) {
             high_polls = 0;
             let result = read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut last);
-            if reads == 0 {
-                log_first_read(kernel, console, window, pins, &result, &last);
-            } else {
-                write(
-                    kernel,
-                    console,
-                    &[
-                        Part::Text(b"sec_ts: boot read "),
-                        Part::Number(attempt),
-                        Part::Text(b" touch line low, "),
-                        Part::Text(if result.is_ok() { b"ok" } else { b"refused" }),
-                        Part::Text(b"\n"),
-                    ],
-                );
-            }
-            reads += 1;
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: boot read "),
+                    Part::Number(attempt),
+                    Part::Text(b" touch line low, "),
+                    Part::Text(if result.is_ok() { b"ok" } else { b"refused" }),
+                    Part::Text(b"\n"),
+                ],
+            );
             if result.is_ok()
                 && (last[0] >> 2) & 0xF == EVENT_TYPE_STATUS
                 && last[1] == EVENT_ACK_BOOT_COMPLETE
@@ -477,264 +359,6 @@ fn await_boot(
         let _ = kernel.wait_ms(BOOT_TRY_MS);
     }
     Err(last)
-}
-
-/// A clock register of the USI03 path. A `gate` register is a GOUT block whose MANUAL and CG_VAL
-/// bits say whether the block is forced on and whether its clock is running. A QCH register has
-/// no such bits, so it is logged raw.
-struct ClockRegister {
-    name: &'static [u8],
-    offset: u32,
-    gate: bool,
-}
-
-/// Registers of the PERIC0 block, relative to its base, that feed the USI03 I2C block.
-const PERIC0_CLOCKS: [ClockRegister; 14] = [
-    ClockRegister {
-        name: b"PERIC0 PLL_CON0 MUX_IP_USER",
-        offset: 0x0120,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"PERIC0 PLL_CON2 MUX_IP_USER",
-        offset: 0x0128,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"PERIC0 DIV USI03_USI",
-        offset: 0x1810,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"PERIC0 DIV USI_I2C",
-        offset: 0x1828,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"PERIC0 GATE CLK USI03_USI",
-        offset: 0x2018,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"PERIC0 GATE CLK USI_I2C",
-        offset: 0x2030,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"PERIC0 RSTNSYNC USI03_I2C",
-        offset: 0x2068,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"PERIC0 RSTNSYNC USI03_USI",
-        offset: 0x206C,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"PERIC0 GOUT USI03_I2C IPCLK",
-        offset: 0x20D4,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"PERIC0 GOUT USI03_I2C PCLK",
-        offset: 0x20D8,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"PERIC0 GOUT USI03_USI IPCLK",
-        offset: 0x20DC,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"PERIC0 GOUT USI03_USI PCLK",
-        offset: 0x20E0,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"PERIC0 QCH USI03_I2C",
-        offset: 0x3034,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"PERIC0 QCH USI03_USI",
-        offset: 0x3038,
-        gate: false,
-    },
-];
-
-/// Registers of the CMU block that drive the PERIC0 clock muxes, relative to its base.
-const CMU_CLOCKS: [ClockRegister; 6] = [
-    ClockRegister {
-        name: b"CMU MUX CLKCMU_PERIC0_IP",
-        offset: 0x10B0,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"CMU DIV CLKCMU_PERIC0_IP",
-        offset: 0x18B4,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"CMU GATE CLKCMU_PERIC0_IP",
-        offset: 0x20BC,
-        gate: true,
-    },
-    ClockRegister {
-        name: b"CMU MUX CLKCMU_PERIC0_BUS",
-        offset: 0x10AC,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"CMU DIV CLKCMU_PERIC0_BUS",
-        offset: 0x18B0,
-        gate: false,
-    },
-    ClockRegister {
-        name: b"CMU GATE CLKCMU_PERIC0_BUS",
-        offset: 0x20B8,
-        gate: true,
-    },
-];
-
-/// Logs every clock register of the USI03 path once, read through the two board windows. The
-/// windows are read-only, so this is the only access to the clock tree.
-fn log_clock_tree(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    peric0: &CapabilityHandle,
-    cmu: &CapabilityHandle,
-) {
-    log_clock_table(kernel, console, peric0, &PERIC0_CLOCKS);
-    log_clock_table(kernel, console, cmu, &CMU_CLOCKS);
-}
-
-fn log_clock_table(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    window: &CapabilityHandle,
-    table: &[ClockRegister],
-) {
-    for register in table {
-        let reply = kernel.region_read(window, u64::from(register.offset), 4);
-        if reply.status != 0 {
-            write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: clock "),
-                    Part::Text(register.name),
-                    Part::Text(b" unreadable\n"),
-                ],
-            );
-            continue;
-        }
-        let value = reply.result as u32;
-        let digits = hex_digits(value);
-        let mut parts = [const { Part::Text(b"") }; 9];
-        parts[0] = Part::Text(b"sec_ts: clock ");
-        parts[1] = Part::Text(register.name);
-        parts[2] = Part::Text(b" 0x");
-        parts[3] = Part::Text(&digits);
-        let count = if register.gate {
-            parts[4] = Part::Text(b" manual ");
-            parts[5] = Part::Number((value >> 20) & 1);
-            parts[6] = Part::Text(b" cg_val ");
-            parts[7] = Part::Number((value >> 21) & 1);
-            parts[8] = Part::Text(b"\n");
-            9
-        } else {
-            parts[4] = Part::Text(b"\n");
-            5
-        };
-        write(kernel, console, &parts[..count]);
-    }
-}
-
-/// Eight hex digits of a register read, or the word REFUSED when the read was refused.
-fn hex_text(value: Option<u32>) -> [u8; 8] {
-    value.map_or(*b"REFUSED ", hex_digits)
-}
-
-/// Logs the touch pin's pull, then sets it to none, the pull the vendor node gives the attention
-/// line. The new value is read back, so the log shows what the pad was left with.
-fn log_eint_banks(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    pins: &CapabilityHandle,
-    stage: &[u8],
-) {
-    let mut window = Window {
-        kernel: &mut *kernel,
-        window: pins,
-    };
-    let banks = [("gpa0", GPA0), ("gpa1", GPA1)];
-    let values = banks.map(|(name, bank)| {
-        (
-            name,
-            window.get(bank.wakeup_con()),
-            window.get(bank.wakeup_mask()),
-            window.get(bank.wakeup_pend()),
-        )
-    });
-    for (name, con, mask, pend) in values {
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: "),
-                Part::Text(stage),
-                Part::Text(b" "),
-                Part::Text(name.as_bytes()),
-                Part::Text(b" wakeup con 0x"),
-                Part::Text(&hex_text(con)),
-                Part::Text(b" mask 0x"),
-                Part::Text(&hex_text(mask)),
-                Part::Text(b" pend 0x"),
-                Part::Text(&hex_text(pend)),
-                Part::Text(b"\n"),
-            ],
-        );
-    }
-}
-
-fn log_touch_pull(kernel: &mut Kernel, console: CapabilityHandle, pins: &CapabilityHandle) {
-    let mut window = Window {
-        kernel: &mut *kernel,
-        window: pins,
-    };
-    let con = window.get(GPA1.con());
-    let dat = window.get(GPA1.dat());
-    let pud = window.get(GPA1.pud());
-    let written = set_pull(&mut window, GPA1, TOUCH_PIN, PULL_NONE);
-    let after = window.get(GPA1.pud());
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: gpa1 pin 0 before con 0x"),
-            Part::Text(&hex_text(con)),
-            Part::Text(b" dat 0x"),
-            Part::Text(&hex_text(dat)),
-            Part::Text(b" pud 0x"),
-            Part::Text(&hex_text(pud)),
-            Part::Text(b"\n"),
-        ],
-    );
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: gpa1 pin 0 pull none "),
-            Part::Text(if written {
-                &b"written"[..]
-            } else {
-                &b"refused"[..]
-            }),
-            Part::Text(b" after pud 0x"),
-            Part::Text(&hex_text(after)),
-            Part::Text(b"\n"),
-        ],
-    );
 }
 
 fn log_rail(kernel: &mut Kernel, console: CapabilityHandle, name: &[u8], rail: RailState) {
@@ -832,406 +456,24 @@ fn rails_refused(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], er
     }
 }
 
-/// Logs the two reply words the firmware wrote for one request. A request with no reply taken
-/// from the queue is logged as `reply none`, never as zero words.
-fn log_reply(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    rail: &[u8],
-    op: &[u8],
-    reply: Option<[u32; 2]>,
-    rx: Result<RxSnapshot, AcpmError>,
-) {
-    match reply {
-        None => write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: rail "),
-                Part::Text(rail),
-                Part::Text(b" "),
-                Part::Text(op),
-                Part::Text(b" reply none\n"),
-            ],
-        ),
-        Some([sequence, value]) => write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: rail "),
-                Part::Text(rail),
-                Part::Text(b" "),
-                Part::Text(op),
-                Part::Text(b" reply 0x"),
-                Part::Text(&hex_digits(sequence)),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(value)),
-                Part::Text(b" dest 0x"),
-                Part::Text(&hex_digits(u32::from(response_value(value)))),
-                Part::Text(b" return 0x"),
-                Part::Text(&hex_digits(u32::from(response_status(value)))),
-                Part::Text(b"\n"),
-            ],
-        ),
-    };
-    log_rx_ring(kernel, console, rail, op, rx);
-}
-
-/// Logs the receive ring as it stands: both pointers, then each slot's first four words.
-fn log_rx_ring(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    rail: &[u8],
-    op: &[u8],
-    rx: Result<RxSnapshot, AcpmError>,
-) {
-    let snapshot = match rx {
-        Ok(snapshot) => snapshot,
-        Err(error) => return rails_refused(kernel, console, b"rx ring not read", error),
-    };
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: rx ring "),
-            Part::Text(rail),
-            Part::Text(b" "),
-            Part::Text(op),
-            Part::Text(b" front 0x"),
-            Part::Text(&hex_digits(snapshot.front)),
-            Part::Text(b" rear 0x"),
-            Part::Text(&hex_digits(snapshot.rear)),
-            Part::Text(b" len 0x"),
-            Part::Text(&hex_digits(snapshot.len)),
-            Part::Text(b"\n"),
-        ],
-    );
-    for (index, words) in snapshot
-        .elements
-        .iter()
-        .enumerate()
-        .take(snapshot.len.min(RING_SNAPSHOT_SLOTS as u32) as usize)
-    {
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: rx ring "),
-                Part::Text(rail),
-                Part::Text(b" "),
-                Part::Text(op),
-                Part::Text(b" slot "),
-                Part::Number(index as u32),
-                Part::Text(b" words 0x"),
-                Part::Text(&hex_digits(words[0])),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(words[1])),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(words[2])),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(words[3])),
-                Part::Text(b"\n"),
-            ],
-        );
-    }
-}
-
-/// Channel 2 as the first request left it, read in the same window as the request: the transmit
-/// ring and its first element, the mailbox right after the doorbell and now, and the interrupt
-/// status.
-struct AfterRequest {
-    tx: Result<Ring, AcpmError>,
-    element: Result<[u32; 4], AcpmError>,
-    mailbox: Result<[u32; 6], AcpmError>,
-    doorbell_mailbox: [u32; 6],
-    status: Result<u32, AcpmError>,
-}
-
-fn log_after_request(kernel: &mut Kernel, console: CapabilityHandle, after: AfterRequest) {
-    log_ring(kernel, console, b"tx after request", after.tx);
-    match after.element {
-        Ok(words) => {
-            write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: channel 2 tx element 0 words 0x"),
-                    Part::Text(&hex_digits(words[0])),
-                    Part::Text(b" 0x"),
-                    Part::Text(&hex_digits(words[1])),
-                    Part::Text(b" 0x"),
-                    Part::Text(&hex_digits(words[2])),
-                    Part::Text(b" 0x"),
-                    Part::Text(&hex_digits(words[3])),
-                    Part::Text(b"\n"),
-                ],
-            );
-        }
-        Err(error) => rails_refused(kernel, console, b"element not read", error),
-    }
-    match after.status {
-        Ok(status) => {
-            write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: channel 2 interrupt status 0x"),
-                    Part::Text(&hex_digits(status)),
-                    Part::Text(b" after the first request\n"),
-                ],
-            );
-        }
-        Err(error) => rails_refused(kernel, console, b"status not read", error),
-    }
-    match after.mailbox {
-        Ok(now) => {
-            for (index, (name, _)) in MAILBOX_REGISTERS.iter().enumerate() {
-                write(
-                    kernel,
-                    console,
-                    &[
-                        Part::Text(b"sec_ts: mailbox "),
-                        Part::Text(name.as_bytes()),
-                        Part::Text(b" at doorbell 0x"),
-                        Part::Text(&hex_digits(after.doorbell_mailbox[index])),
-                        Part::Text(b" after timeout 0x"),
-                        Part::Text(&hex_digits(now[index])),
-                        Part::Text(b"\n"),
-                    ],
-                );
-            }
-        }
-        Err(error) => rails_refused(kernel, console, b"mailbox not read", error),
-    }
-}
-
-/// Logs one ring of channel 2 as the firmware left it: base, front and rear pointers, and the
-/// queue length and element size.
-fn log_ring(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    name: &[u8],
-    ring: Result<Ring, AcpmError>,
-) {
-    let ring = match ring {
-        Ok(ring) => ring,
-        Err(error) => return rails_refused(kernel, console, b"ring not read", error),
-    };
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: channel 2 "),
-            Part::Text(name),
-            Part::Text(b" base 0x"),
-            Part::Text(&hex_digits(ring.base)),
-            Part::Text(b" front 0x"),
-            Part::Text(&hex_digits(ring.front)),
-            Part::Text(b" rear 0x"),
-            Part::Text(&hex_digits(ring.rear)),
-            Part::Text(b" len 0x"),
-            Part::Text(&hex_digits(ring.len)),
-            Part::Text(b" elem 0x"),
-            Part::Text(&hex_digits(ring.elem)),
-            Part::Text(b"\n"),
-        ],
-    );
-}
-
-/// Brings both touch rails up in the order the controller needs. Each rail that does not read
-/// back at its stock voltage is enabled, then both are read back. A rail that is still wrong
-/// after the write turns both rails off and stops the bring-up, so no rail is left half set.
-fn log_channel_table(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    mailbox: &CapabilityHandle,
-    sram: &CapabilityHandle,
-) {
-    let table = with_rails(kernel, mailbox, sram, |channel| {
-        (
-            channel.table_entry(),
-            channel.framework(),
-            channel.plugins(),
-        )
-    });
-    let (entry, framework, plugins) = match table {
-        Ok((Ok(entry), Ok(framework), Ok(plugins))) => (entry, framework, plugins),
-        Ok((Err(error), _, _)) | Ok((_, Err(error), _)) | Ok((_, _, Err(error))) => {
-            return rails_refused(kernel, console, b"table not read", error);
-        }
-        Err(error) => return rails_refused(kernel, console, b"table not opened", error),
-    };
-    log_plugins(kernel, console, entry[2], &plugins);
-    for (index, word) in entry.iter().enumerate() {
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: channel 2 entry word "),
-                Part::Number(index as u32),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(*word)),
-                Part::Text(b"\n"),
-            ],
-        );
-    }
-    for (index, word) in framework.iter().enumerate() {
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: framework word "),
-                Part::Number(index as u32),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(*word)),
-                Part::Text(b"\n"),
-            ],
-        );
-    }
-}
-
-fn log_plugins(kernel: &mut Kernel, console: CapabilityHandle, owner: u32, plugins: &Plugins) {
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: plugin count 0x"),
-            Part::Text(&hex_digits(plugins.count)),
-            Part::Text(b" channel 2 owner 0x"),
-            Part::Text(&hex_digits(owner)),
-            Part::Text(b"\n"),
-        ],
-    );
-    for (index, plugin) in plugins
-        .entries
-        .iter()
-        .enumerate()
-        .take(plugins.count as usize)
-    {
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: plugin slot "),
-                Part::Number(index as u32),
-                Part::Text(b" id 0x"),
-                Part::Text(&hex_digits(plugin.id)),
-                Part::Text(b" attached 0x"),
-                Part::Text(&hex_digits(plugin.is_attached)),
-                Part::Text(b" stay 0x"),
-                Part::Text(&hex_digits(plugin.stay_attached)),
-                Part::Text(b" base 0x"),
-                Part::Text(&hex_digits(plugin.base)),
-                Part::Text(b" size 0x"),
-                Part::Text(&hex_digits(plugin.size)),
-                Part::Text(b" fw_name 0x"),
-                Part::Text(&hex_digits(plugin.fw_name)),
-                Part::Text(b"\n"),
-            ],
-        );
-        let _ = match plugin.name {
-            None => write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: plugin slot "),
-                    Part::Number(index as u32),
-                    Part::Text(b" names no firmware\n"),
-                ],
-            ),
-            Some(name) => write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: plugin slot "),
-                    Part::Number(index as u32),
-                    Part::Text(b" name words 0x"),
-                    Part::Text(&hex_digits(name[0])),
-                    Part::Text(b" 0x"),
-                    Part::Text(&hex_digits(name[1])),
-                    Part::Text(b" 0x"),
-                    Part::Text(&hex_digits(name[2])),
-                    Part::Text(b" 0x"),
-                    Part::Text(&hex_digits(name[3])),
-                    Part::Text(b"\n"),
-                ],
-            ),
-        };
-    }
-}
-
 fn bring_up_touch_rails(
     kernel: &mut Kernel,
     console: CapabilityHandle,
     mailbox: &CapabilityHandle,
     sram: &CapabilityHandle,
 ) -> bool {
-    log_channel_table(kernel, console, mailbox, sram);
     let rails = [rails::IO, rails::ANALOG];
     let before = match with_rails(kernel, mailbox, sram, |channel| {
-        let tx = channel.tx_ring();
-        let rx = channel.rx_ring();
-        let doorbell = channel.doorbell_word();
-        let discarded = channel.discarded_replies();
-        let rx_before = channel.rx_snapshot();
-        let exchanges = rails.map(|rail| rails::state(channel, rail));
-        let after = AfterRequest {
-            tx: channel.tx_ring(),
-            element: channel.tx_element(0),
-            mailbox: channel.mailbox(),
-            doorbell_mailbox: channel.doorbell_mailbox(),
-            status: channel.interrupt_status(),
-        };
-        (tx, rx, doorbell, discarded, rx_before, exchanges, after)
+        rails.map(|rail| rails::state(channel, rail))
     }) {
-        Ok((tx, rx, doorbell, discarded, rx_before, exchanges, after)) => {
-            write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: acpm channel discarded "),
-                    Part::Number(discarded),
-                    Part::Text(b" queued replies at open\n"),
-                ],
-            );
-            log_ring(kernel, console, b"tx", tx);
-            log_ring(kernel, console, b"rx", rx);
-            log_rx_ring(
-                kernel,
-                console,
-                b"touch",
-                b"before first request",
-                rx_before,
-            );
-            log_after_request(kernel, console, after);
-            write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: channel 2 doorbell reg 0x"),
-                    Part::Text(&hex_digits(DOORBELL_OFFSET)),
-                    Part::Text(b" value 0x"),
-                    Part::Text(&hex_digits(doorbell)),
-                    Part::Text(b" per request\n"),
-                ],
-            );
-            exchanges
-        }
+        Ok(states) => states,
         Err(error) => {
             rails_refused(kernel, console, b"not opened", error);
             return false;
         }
     };
-    for (rail, exchange) in rails.iter().zip(before) {
-        log_reply(
-            kernel,
-            console,
-            rail.name.as_bytes(),
-            b"read",
-            exchange.reply,
-            exchange.rx,
-        );
-        let state = match exchange.outcome {
+    for (rail, state) in rails.iter().zip(before) {
+        let state = match state {
             Ok(state) => state,
             Err(error) => {
                 rails_refused(kernel, console, b"not read", error);
@@ -1242,26 +484,14 @@ fn bring_up_touch_rails(
         if rails::at_target(state, *rail) {
             continue;
         }
-        let written = match with_rails(kernel, mailbox, sram, |channel| {
+        match with_rails(kernel, mailbox, sram, |channel| {
             rails::set(channel, *rail, true)
         }) {
-            Ok(exchange) => exchange,
-            Err(error) => {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) | Err(error) => {
                 rails_refused(kernel, console, b"enable", error);
                 return false;
             }
-        };
-        log_reply(
-            kernel,
-            console,
-            rail.name.as_bytes(),
-            b"write",
-            written.reply,
-            written.rx,
-        );
-        if let Err(error) = written.outcome {
-            rails_refused(kernel, console, b"enable", error);
-            return false;
         }
         write(
             kernel,
@@ -1274,27 +504,18 @@ fn bring_up_touch_rails(
         );
         let _ = kernel.wait_ms(RAIL_STEP_MS);
     }
-    let after = with_rails(kernel, mailbox, sram, |channel| {
+    let after = match with_rails(kernel, mailbox, sram, |channel| {
         rails.map(|rail| rails::state(channel, rail))
-    });
-    let after = match after {
-        Ok(exchanges) => exchanges,
+    }) {
+        Ok(states) => states,
         Err(error) => {
             rails_refused(kernel, console, b"readback not opened", error);
             return false;
         }
     };
     let mut ready = true;
-    for (rail, exchange) in rails.iter().zip(after) {
-        log_reply(
-            kernel,
-            console,
-            rail.name.as_bytes(),
-            b"readback",
-            exchange.reply,
-            exchange.rx,
-        );
-        let state = match exchange.outcome {
+    for (rail, state) in rails.iter().zip(after) {
+        let state = match state {
             Ok(state) => state,
             Err(error) => {
                 rails_refused(kernel, console, b"readback not read", error);
@@ -1305,22 +526,15 @@ fn bring_up_touch_rails(
         ready &= rails::at_target(state, *rail);
     }
     if !ready {
-        match with_rails(kernel, mailbox, sram, |channel| {
-            rails.map(|rail| rails::set(channel, rail, false))
-        }) {
-            Ok(exchanges) => {
-                for (rail, exchange) in rails.iter().zip(exchanges) {
-                    log_reply(
-                        kernel,
-                        console,
-                        rail.name.as_bytes(),
-                        b"write off",
-                        exchange.reply,
-                        exchange.rx,
-                    );
-                }
+        if let Err(error) = with_rails(kernel, mailbox, sram, |channel| {
+            for rail in rails {
+                rails::set(channel, rail, false)?;
             }
-            Err(error) => rails_refused(kernel, console, b"off not opened", error),
+            Ok::<(), AcpmError>(())
+        })
+        .and_then(|outcome| outcome)
+        {
+            rails_refused(kernel, console, b"off", error);
         }
         write(
             kernel,
@@ -1333,28 +547,32 @@ fn bring_up_touch_rails(
     ready
 }
 
-/// One device-id read with the line not consulted, logged whatever it returns. The boot wait
-/// below still runs and reads only while the line is low.
-fn probe_device_id(kernel: &mut Kernel, console: CapabilityHandle, window: &CapabilityHandle) {
-    let mut id = [0u8; DEVICE_ID_BYTES];
-    match read_chip(kernel, window, OPCODE_DEVICE_ID, &mut id) {
-        Ok(_) => log_bytes(kernel, console, b"sec_ts: ungated device id", &id),
-        Err(error) => {
-            write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: ungated device id refused, "),
-                    Part::Text(short_kind(error)),
-                    Part::Text(b"\n"),
-                ],
-            );
-        }
-    }
-}
-
 fn command(kernel: &mut Kernel, window: &CapabilityHandle, opcode: u8) -> Result<(), BusError> {
     bus(kernel, window).send(CHIP_ADDRESS, &[opcode], true)
+}
+
+fn report_register(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    label: &[u8],
+    written: bool,
+    read: Option<u32>,
+) {
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: "),
+            Part::Text(label),
+            Part::Text(if written {
+                b" written, reads "
+            } else {
+                b" write refused, reads "
+            }),
+            Part::Number(read.unwrap_or(u32::MAX)),
+            Part::Text(b"\n"),
+        ],
+    );
 }
 
 fn main() -> ! {
@@ -1366,11 +584,8 @@ fn main() -> ! {
     let pins = require(&mut kernel, CAPABILITY_DT_REGION_2);
     let usi = require(&mut kernel, CAPABILITY_DT_REGION_3);
     let bus_pins = require(&mut kernel, CAPABILITY_DT_REGION_4);
-    let peric0 = require(&mut kernel, CAPABILITY_DT_REGION_5);
-    let cmu = require(&mut kernel, CAPABILITY_DT_REGION_6);
     let acpm_ipc = require(&mut kernel, CAPABILITY_DT_REGION_7);
     let acpm_sram = require(&mut kernel, CAPABILITY_DT_REGION_8);
-    log_clock_tree(&mut kernel, console, &peric0, &cmu);
 
     for record in event::axis_records() {
         let Ok(bytes) = record.to_bytes() else {
@@ -1394,7 +609,6 @@ fn main() -> ! {
         );
     }
 
-    log_eint_banks(&mut kernel, console, &pins, b"before arm");
     let armed = bank::arm(
         &mut Window {
             kernel: &mut kernel,
@@ -1412,8 +626,6 @@ fn main() -> ! {
         );
     }
 
-    log_eint_banks(&mut kernel, console, &pins, b"after arm");
-    log_touch_pull(&mut kernel, console, &pins);
     if !bring_up_touch_rails(&mut kernel, console, &acpm_ipc, &acpm_sram) {
         fail(
             &mut kernel,
@@ -1447,7 +659,6 @@ fn main() -> ! {
         ],
     );
     let _ = kernel.wait_ms(PROBE_SETTLE_MS);
-    probe_device_id(&mut kernel, console, &window);
     if let Err(last) = await_boot(&mut kernel, console, &pins, &window) {
         log_bytes(&mut kernel, console, b"sec_ts: last event", &last);
         write(
@@ -1458,7 +669,6 @@ fn main() -> ! {
             )],
         );
     }
-    log_registers(&mut kernel, console, &window);
     let mut id = [0u8; DEVICE_ID_BYTES];
     if let Err(error) = read_chip(&mut kernel, &window, OPCODE_DEVICE_ID, &mut id) {
         bus_refused(&mut kernel, console, &window, b"device id read", error);
