@@ -1031,12 +1031,57 @@ fn log_ring(
 /// Brings both touch rails up in the order the controller needs. Each rail that does not read
 /// back at its stock voltage is enabled, then both are read back. A rail that is still wrong
 /// after the write turns both rails off and stops the bring-up, so no rail is left half set.
+fn log_channel_table(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    mailbox: &CapabilityHandle,
+    sram: &CapabilityHandle,
+) {
+    let table = with_rails(kernel, mailbox, sram, |channel| {
+        (channel.table_entry(), channel.framework())
+    });
+    let (entry, framework) = match table {
+        Ok((Ok(entry), Ok(framework))) => (entry, framework),
+        Ok((Err(error), _)) | Ok((_, Err(error))) => {
+            return rails_refused(kernel, console, b"table not read", error);
+        }
+        Err(error) => return rails_refused(kernel, console, b"table not opened", error),
+    };
+    for (index, word) in entry.iter().enumerate() {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: channel 2 entry word "),
+                Part::Number(index as u32),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(*word)),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
+    for (index, word) in framework.iter().enumerate() {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: framework word "),
+                Part::Number(index as u32),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(*word)),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
+}
+
 fn bring_up_touch_rails(
     kernel: &mut Kernel,
     console: CapabilityHandle,
     mailbox: &CapabilityHandle,
     sram: &CapabilityHandle,
 ) -> bool {
+    log_channel_table(kernel, console, mailbox, sram);
     let rails = [rails::IO, rails::ANALOG];
     let before = match with_rails(kernel, mailbox, sram, |channel| {
         let tx = channel.tx_ring();
