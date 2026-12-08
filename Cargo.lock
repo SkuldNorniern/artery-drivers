@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "acpm"
+version = "0.0.1"
+
+[[package]]
 name = "aead"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1212,6 +1216,7 @@ dependencies = [
 name = "sec_tsd"
 version = "0.0.1"
 dependencies = [
+ "acpm",
  "artery-abi",
  "artery-pack",
  "artery-panic",
