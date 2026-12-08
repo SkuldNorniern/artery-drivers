@@ -8,9 +8,10 @@ use acpm::regulator::{self, LDO35_CONTROL, LDO43_CONTROL, RailState};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 
-/// The S2MPS18 as the ACPM type field: its I2C address, the `reg = <0x00>` of its stock
-/// device-tree node. The vendor `s2mps18_core.c` passes `i2c->addr` as the type.
-const PMIC_TYPE: u8 = 0;
+/// The ACPM type of the S2MPS18 PMIC block, which holds the LDO control registers. The vendor
+/// `s2mps18_core.c` makes this block the I2C client at `I2C_ADDR_PMIC` (0x01), and the regulator
+/// driver reads and writes through that client, so `i2c->addr` is 0x01.
+const PMIC_TYPE: u8 = 0x01;
 /// The ACPM IPC channel: the `acpm-ipc-channel = <0x02>` of the same node, which the vendor
 /// `acpm_ipc_request_channel` resolves.
 const CHANNEL: u32 = 2;
