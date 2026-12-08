@@ -12,6 +12,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "artery-syscall",
+ "eint",
  "hsi2c",
  "usispi",
 ]

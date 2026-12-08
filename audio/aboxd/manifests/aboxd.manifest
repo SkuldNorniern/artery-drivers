@@ -6,3 +6,5 @@ required dt-region-3 mmio-region/dt read,write dt=samsung,exynos5-hsi2c@108C0000
 required dt-region-4 mmio-region/dt read,write dt=samsung,exynos-usi-v2@10811024
 required dt-region-5 mmio-region/dt read,write board=acpm-ipc
 required dt-region-6 mmio-region/dt read,write board=acpm-sram
+required dt-region-7 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@10430000
+required dt-region-8 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@10830000
