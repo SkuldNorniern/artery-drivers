@@ -47,8 +47,9 @@ const EVENT_ACK_BOOT_COMPLETE: u8 = 0x00;
 const BOOT_TRIES: u32 = 100;
 const BOOT_TRY_MS: u64 = 20;
 /// The stock tree's regulator-ramp-delay of both touch rails, 12 ms: the controller is not read
-/// before its supply has ramped.
-const RAIL_RAMP_MS: u64 = 12;
+/// before its supply has ramped. Stock `sec_ts_probe` waits 70 ms after enabling the rails
+/// (`sec_ts_delay(70)`, sec_ts.c ~2259) when they are not boot-on, which they are not here.
+const RAIL_RAMP_MS: u64 = 70;
 /// Wait before the ungated device-id read: the first retry interval of the vendor probe.
 const PROBE_SETTLE_MS: u64 = 20;
 /// Polls the touch line may stay high before the boot wait gives up. The chip booted under the
