@@ -45,7 +45,7 @@ role = "input"
 arch = ["aarch64"]
 interface = "none"
 match = ["dt:samsung,exynos5-hsi2c@104b0000", "dt:samsung,exynos9810-pinctrl@14050000", "dt:samsung,exynos-usi-v2@1041101c", "dt:samsung,exynos9810-pinctrl@10430000"]
-grants = ["console", "dt-region-1", "dt-region-2", "dt-region-3", "dt-region-4", "dt-region-5", "dt-region-6", "dt-irq-1", "input-driver", "service-control"]
+grants = ["console", "dt-region-1", "dt-region-2", "dt-region-3", "dt-region-4", "dt-region-5", "dt-region-6", "dt-region-7", "dt-region-8", "dt-irq-1", "input-driver", "service-control"]
 firmware = []
 
 [[driver]]

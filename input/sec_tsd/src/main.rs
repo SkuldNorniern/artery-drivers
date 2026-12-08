@@ -3,10 +3,13 @@
 
 use artery_panic as _;
 
+use acpm::channel::Error as AcpmError;
+use acpm::regulator::RailState;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
     CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2,
     CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4, CAPABILITY_DT_REGION_5, CAPABILITY_DT_REGION_6,
+    CAPABILITY_DT_REGION_7, CAPABILITY_DT_REGION_8,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
@@ -18,10 +21,15 @@ use artery_abi::wait::{
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
-use eint::bank::{self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
+use eint::bank::{
+    self, GPA1, Level, PULL_NONE, Registers as PinRegisters, TRIGGER_LOW_LEVEL, set_pull,
+    with_pin_field,
+};
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use hsi2c::register as bus_reg;
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
+
+mod rails;
 
 const CHIP_ADDRESS: u8 = 0x48;
 /// The touch bus node carries `samsung,reset-before-trans` and `samsung,stop-after-trans`.
@@ -38,6 +46,8 @@ const EVENT_TYPE_STATUS: u8 = 2;
 const EVENT_ACK_BOOT_COMPLETE: u8 = 0x00;
 const BOOT_TRIES: u32 = 100;
 const BOOT_TRY_MS: u64 = 20;
+/// Wait before the ungated device-id read: the first retry interval of the vendor probe.
+const PROBE_SETTLE_MS: u64 = 20;
 /// Polls the touch line may stay high before the boot wait gives up. The chip booted under the
 /// bootloader and its boot event is gone, so the device id is read without it.
 const LINE_HIGH_POLLS: u32 = 10;
@@ -620,6 +630,148 @@ fn log_clock_table(
     }
 }
 
+/// Eight hex digits of a register read, or the word REFUSED when the read was refused.
+fn hex_text(value: Option<u32>) -> [u8; 8] {
+    value.map_or(*b"REFUSED ", hex_digits)
+}
+
+/// Logs the touch pin's pull, then sets it to none, the pull the vendor node gives the attention
+/// line. The new value is read back, so the log shows what the pad was left with.
+fn log_touch_pull(kernel: &mut Kernel, console: CapabilityHandle, pins: &CapabilityHandle) {
+    let mut window = Window {
+        kernel: &mut *kernel,
+        window: pins,
+    };
+    let con = window.get(GPA1.con());
+    let dat = window.get(GPA1.dat());
+    let pud = window.get(GPA1.pud());
+    let written = set_pull(&mut window, GPA1, TOUCH_PIN, PULL_NONE);
+    let after = window.get(GPA1.pud());
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: gpa1 pin 0 before con 0x"),
+            Part::Text(&hex_text(con)),
+            Part::Text(b" dat 0x"),
+            Part::Text(&hex_text(dat)),
+            Part::Text(b" pud 0x"),
+            Part::Text(&hex_text(pud)),
+            Part::Text(b"\n"),
+        ],
+    );
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: gpa1 pin 0 pull none "),
+            Part::Text(if written {
+                &b"written"[..]
+            } else {
+                &b"refused"[..]
+            }),
+            Part::Text(b" after pud 0x"),
+            Part::Text(&hex_text(after)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
+fn log_rail(kernel: &mut Kernel, console: CapabilityHandle, name: &[u8], rail: RailState) {
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: rail "),
+            Part::Text(name),
+            Part::Text(if rail.enabled {
+                &b" on "[..]
+            } else {
+                &b" off "[..]
+            }),
+            Part::Number(rail.microvolts),
+            Part::Text(b" uV selector "),
+            Part::Number(u32::from(rail.selector)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
+/// The reason an ACPM read was not answered, for the log.
+fn acpm_reason(error: AcpmError) -> &'static [u8] {
+    match error {
+        AcpmError::Memory => b"window refused",
+        AcpmError::NoChannel => b"channel 2 not in the firmware table",
+        AcpmError::BadTable => b"channel table malformed",
+        AcpmError::QueueFull => b"request queue full",
+        AcpmError::Timeout => b"no reply from the firmware",
+        AcpmError::Refused(_) => b"firmware refused the read",
+    }
+}
+
+/// Reads LDO35 and LDO43 through the ACPM mailbox and logs their state, or the reason they could
+/// not be read. A refused read does not stop the touch path.
+fn log_touch_rails(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    mailbox: &CapabilityHandle,
+    sram: &CapabilityHandle,
+) {
+    let windows = rails::Windows {
+        kernel: &mut *kernel,
+        mailbox,
+        sram,
+    };
+    match rails::read_touch_rails(windows) {
+        Ok((io, analog)) => {
+            log_rail(kernel, console, b"tsp_io LDO35", io);
+            log_rail(kernel, console, b"tsp_avdd LDO43", analog);
+        }
+        Err(error) => {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: rails not read, "),
+                    Part::Text(acpm_reason(error)),
+                    Part::Text(b"\n"),
+                ],
+            );
+            if let AcpmError::Refused(status) = error {
+                write(
+                    kernel,
+                    console,
+                    &[
+                        Part::Text(b"sec_ts: firmware status "),
+                        Part::Number(u32::from(status)),
+                        Part::Text(b"\n"),
+                    ],
+                );
+            }
+        }
+    }
+}
+
+/// One device-id read with the line not consulted, logged whatever it returns. The boot wait
+/// below still runs and reads only while the line is low.
+fn probe_device_id(kernel: &mut Kernel, console: CapabilityHandle, window: &CapabilityHandle) {
+    let mut id = [0u8; DEVICE_ID_BYTES];
+    match read_chip(kernel, window, OPCODE_DEVICE_ID, &mut id) {
+        Ok(_) => log_bytes(kernel, console, b"sec_ts: ungated device id", &id),
+        Err(error) => {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: ungated device id refused, "),
+                    Part::Text(short_kind(error)),
+                    Part::Text(b"\n"),
+                ],
+            );
+        }
+    }
+}
+
 fn command(kernel: &mut Kernel, window: &CapabilityHandle, opcode: u8) -> Result<(), BusError> {
     bus(kernel, window).send(CHIP_ADDRESS, &[opcode], true)
 }
@@ -635,6 +787,8 @@ fn main() -> ! {
     let bus_pins = require(&mut kernel, CAPABILITY_DT_REGION_4);
     let peric0 = require(&mut kernel, CAPABILITY_DT_REGION_5);
     let cmu = require(&mut kernel, CAPABILITY_DT_REGION_6);
+    let acpm_ipc = require(&mut kernel, CAPABILITY_DT_REGION_7);
+    let acpm_sram = require(&mut kernel, CAPABILITY_DT_REGION_8);
     log_clock_tree(&mut kernel, console, &peric0, &cmu);
 
     for record in event::axis_records() {
@@ -676,6 +830,8 @@ fn main() -> ! {
         );
     }
 
+    log_touch_pull(&mut kernel, console, &pins);
+    log_touch_rails(&mut kernel, console, &acpm_ipc, &acpm_sram);
     if !select_bus(&mut kernel, console, &usi, &bus_pins) {
         fail(
             &mut kernel,
@@ -700,6 +856,8 @@ fn main() -> ! {
             Part::Text(b" at an assumed 200 MHz IPCLK\n"),
         ],
     );
+    let _ = kernel.wait_ms(PROBE_SETTLE_MS);
+    probe_device_id(&mut kernel, console, &window);
     if let Err(last) = await_boot(&mut kernel, console, &pins, &window) {
         log_bytes(&mut kernel, console, b"sec_ts: last event", &last);
         write(
