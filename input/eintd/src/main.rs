@@ -8,12 +8,14 @@ use artery_abi::capability::{CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1};
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
 use artery_abi::input_source::SourceRecord;
+use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TIMEOUT_NONE,
     WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
 };
 use artery_program::line::{Part, write};
-use artery_program::{Kernel, exit, kernel, require};
+use artery_program::{Kernel, exit, granted, kernel, require};
+use controlport::channel::send_service;
 use eint::bank::{self, Level, Registers, TRIGGER_BOTH_EDGES};
 use eintd::keys::{KEY_COUNT, KEYS, Key, report};
 
@@ -112,6 +114,9 @@ fn main() -> ! {
         }
     }
     write(&mut kernel, console, &[Part::Text(b"eintd: keys armed\n")]);
+    if let Some(control) = granted(&mut kernel, CAPABILITY_SERVICE_CONTROL) {
+        let _ = send_service(&mut kernel, &control, &ServiceMessage::ready());
+    }
 
     loop {
         let mut events = [WaitEvent::empty(); KEY_COUNT];
