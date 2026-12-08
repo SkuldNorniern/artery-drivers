@@ -78,6 +78,18 @@ pub enum Error {
     OutOfRange,
 }
 
+/// Ring slots a snapshot holds. The S9 channel 2 ring has five.
+pub const RING_SNAPSHOT_SLOTS: usize = 8;
+
+/// The receive ring at one instant: the pointer words and the first four words of each slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RxSnapshot {
+    pub front: u32,
+    pub rear: u32,
+    pub len: u32,
+    pub elements: [[u32; 4]; RING_SNAPSHOT_SLOTS],
+}
+
 /// One ring as the firmware left it: where its pointer words are, and what they hold now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ring {
@@ -293,12 +305,34 @@ impl<M: Memory> Channel<M> {
 
     /// The first four words of transmit element `index`, as the firmware leaves them.
     pub fn tx_element(&mut self, index: u32) -> Result<[u32; 4], Error> {
-        let slot = self.tx.base + u64::from(index) * self.tx.elem;
+        let queue = self.tx;
+        self.element(queue, index)
+    }
+
+    fn element(&mut self, queue: Queue, index: u32) -> Result<[u32; 4], Error> {
+        let slot = queue.base + u64::from(index) * queue.elem;
         let mut words = [0; 4];
         for (offset, value) in words.iter_mut().enumerate() {
             *value = word(&mut self.memory, Region::Sram, slot + 4 * offset as u64)?;
         }
         Ok(words)
+    }
+
+    /// The receive ring as the firmware leaves it now: both pointers and the first elements of
+    /// the ring, in slot order, four words each. A ring longer than `RING_SNAPSHOT_SLOTS` is
+    /// cut at that many slots.
+    pub fn rx_snapshot(&mut self) -> Result<RxSnapshot, Error> {
+        let rx = self.rx;
+        let mut snapshot = RxSnapshot {
+            front: word(&mut self.memory, Region::Sram, rx.front)?,
+            rear: word(&mut self.memory, Region::Sram, rx.rear)?,
+            len: rx.len,
+            elements: [[0; 4]; RING_SNAPSHOT_SLOTS],
+        };
+        for index in 0..rx.len.min(RING_SNAPSHOT_SLOTS as u32) {
+            snapshot.elements[index as usize] = self.element(rx, index)?;
+        }
+        Ok(snapshot)
     }
 
     /// The mailbox interrupt status word. Bit `id` is set when the firmware has posted a reply
