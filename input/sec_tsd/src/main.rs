@@ -22,7 +22,9 @@ use artery_abi::wait::{
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, granted, kernel, require, time};
 use controlport::channel::send_service;
-use eint::bank::{self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
+use eint::bank::{
+    self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field,
+};
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use hsi2c::register as bus_reg;
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
@@ -74,6 +76,7 @@ const EVENTS_PER_INTERRUPT: usize = 16;
 const UNDECODED_LOGGED: u32 = 2;
 /// Interval of the touch summary line.
 const SUMMARY_INTERVAL_NS: u64 = 2_000_000_000;
+const IRQ_LOG_INTERVAL_NS: u64 = 10_000_000_000;
 const NANOS_PER_MILLI: u64 = 1_000_000;
 const TOUCH_PIN: u8 = 0;
 const FIRST_INTERRUPT_WAIT_MS: i64 = 1000;
@@ -778,6 +781,8 @@ fn main() -> ! {
     let sensed_at = clock();
     let first_deadline = sensed_at + FIRST_INTERRUPT_WAIT_MS as u64 * NANOS_PER_MILLI;
     let mut next_summary = sensed_at + SUMMARY_INTERVAL_NS;
+    let mut irqs = 0u32;
+    let mut next_irq_log = sensed_at + IRQ_LOG_INTERVAL_NS;
     loop {
         let mut events = [WaitEvent::empty(); 1];
         let until_summary = (next_summary.saturating_sub(clock()) / NANOS_PER_MILLI).max(1) as i64;
@@ -808,8 +813,28 @@ fn main() -> ! {
                 )],
             );
         }
+        if woke {
+            irqs = irqs.saturating_add(1);
+        }
         if woke || polling {
             drain(&mut kernel, console, &window, &source, &mut contacts);
+            // The touch line is level low while the controller holds events. The pending bit
+            // follows the line, so it is cleared only after the FIFO is drained: a line still low
+            // then latches it again and wakes the loop for the rest.
+            if !bank::clear_pending(
+                &mut Window {
+                    kernel: &mut kernel,
+                    window: &pins,
+                },
+                GPA1,
+                TOUCH_PIN,
+            ) {
+                fail(
+                    &mut kernel,
+                    console,
+                    b"sec_ts: the touch pending bit could not be cleared\n",
+                );
+            }
         }
         if kernel.interrupt_acknowledge(&interrupt).status != 0 {
             fail(
@@ -821,6 +846,18 @@ fn main() -> ! {
         if clock() >= next_summary {
             next_summary += SUMMARY_INTERVAL_NS;
             log_summary(&mut kernel, console, &mut contacts);
+        }
+        if clock() >= next_irq_log {
+            next_irq_log += IRQ_LOG_INTERVAL_NS;
+            write(
+                &mut kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: touch irq count "),
+                    Part::Number(irqs),
+                    Part::Text(b"\n"),
+                ],
+            );
         }
     }
 }
