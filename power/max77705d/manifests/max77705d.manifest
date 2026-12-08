@@ -1,0 +1,9 @@
+# The console the readings are logged on when the bus or the report fails.
+required console console read,write
+# The register window of the controller on the bus the PMIC and its fuel gauge share.
+required dt-region-1 mmio-region/dt read,write dt=samsung,exynos5-hsi2c@14360000
+# The battery authority. Battery state is reported through it, and only the driver that holds it
+# can report, so no other program can change what the kernel believes about the battery.
+required power-source power-source read,write
+# The control channel readiness is reported on, so the supervisor knows the readings are live.
+required service-control channel/endpoint read,write,wait

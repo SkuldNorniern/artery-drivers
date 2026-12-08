@@ -58,7 +58,7 @@ checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
 name = "artery-abi"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "artery-boot"
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "artery-program"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "artery-abi",
  "artery-syscall",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "artery-syscall"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "artery-abi",
  "spin",
@@ -320,7 +320,7 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
 name = "controlport"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "artery-abi",
  "artery-program",
@@ -818,6 +818,19 @@ dependencies = [
 [[package]]
 name = "marrow"
 version = "0.0.1"
+
+[[package]]
+name = "max77705d"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "controlport",
+ "hsi2c",
+]
 
 [[package]]
 name = "md4"

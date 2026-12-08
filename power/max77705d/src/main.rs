@@ -1,0 +1,155 @@
+#![no_main]
+#![no_std]
+
+use artery_panic as _;
+
+use artery_abi::capability::CAPABILITY_DT_REGION_1;
+use artery_abi::console::CAPABILITY_CONSOLE;
+use artery_abi::power::{CAPABILITY_POWER_SOURCE, PowerReport};
+use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
+use artery_abi::wait::CapabilityHandle;
+use artery_program::line::{Part, write};
+use artery_program::{Kernel, exit, kernel, require, time};
+use controlport::channel::send_service;
+use hsi2c::master::{Error as BusError, Master, Registers};
+use max77705d::decode::{self, Sample};
+
+const GAUGE_ADDRESS: u8 = 0x36;
+const CHARGER_ADDRESS: u8 = 0x66;
+const GAUGE_STATUS: u8 = 0x00;
+const GAUGE_REPSOC: u8 = 0x06;
+const CHARGER_INT_OK: u8 = 0xB2;
+const CHARGER_DETAILS_01: u8 = 0xB4;
+const POLL_MS: u64 = 5000;
+/// Exit statuses: the bus did not start, nothing listened for readiness, or the report was refused.
+const EXIT_BUS_NOT_STARTED: i32 = 10;
+const EXIT_NOT_LISTENING: i32 = 11;
+const EXIT_REPORT_REFUSED: i32 = 12;
+
+struct Region<'a> {
+    kernel: &'a mut Kernel,
+    window: &'a CapabilityHandle,
+}
+
+impl Registers for Region<'_> {
+    fn get(&mut self, offset: u32) -> Option<u32> {
+        let reply = self.kernel.region_read(self.window, u64::from(offset), 4);
+        (reply.status == 0).then_some(reply.result as u32)
+    }
+
+    fn put(&mut self, offset: u32, value: u32) -> bool {
+        self.kernel
+            .region_write(self.window, u64::from(offset), 4, u64::from(value))
+            .status
+            == 0
+    }
+}
+
+fn clock() -> u64 {
+    time::monotonic_ns().unwrap_or(u64::MAX)
+}
+
+fn bus<'a>(
+    kernel: &'a mut Kernel,
+    window: &'a CapabilityHandle,
+) -> Master<Region<'a>, fn() -> u64> {
+    Master::new(Region { kernel, window }, clock)
+}
+
+fn word<R: Registers, C: FnMut() -> u64>(
+    master: &mut Master<R, C>,
+    address: u8,
+    register: u8,
+) -> Result<u16, BusError> {
+    let mut bytes = [0u8; 2];
+    master.send(address, &[register], false)?;
+    master.receive(address, &mut bytes, true)?;
+    Ok(u16::from_le_bytes(bytes))
+}
+
+fn byte<R: Registers, C: FnMut() -> u64>(
+    master: &mut Master<R, C>,
+    address: u8,
+    register: u8,
+) -> Result<u8, BusError> {
+    let mut bytes = [0u8; 1];
+    master.send(address, &[register], false)?;
+    master.receive(address, &mut bytes, true)?;
+    Ok(bytes[0])
+}
+
+fn sample(kernel: &mut Kernel, window: &CapabilityHandle) -> Result<Sample, BusError> {
+    let mut master = bus(kernel, window);
+    Ok(Sample {
+        status: word(&mut master, GAUGE_ADDRESS, GAUGE_STATUS)?,
+        repsoc: word(&mut master, GAUGE_ADDRESS, GAUGE_REPSOC)?,
+        chgin_ok: byte(&mut master, CHARGER_ADDRESS, CHARGER_INT_OK)?,
+        chg_details: byte(&mut master, CHARGER_ADDRESS, CHARGER_DETAILS_01)?,
+    })
+}
+
+fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8], status: i32) -> ! {
+    write(kernel, console, &[Part::Text(message)]);
+    exit(kernel, status)
+}
+
+fn main() -> ! {
+    let mut kernel = kernel();
+    let console = require(&mut kernel, CAPABILITY_CONSOLE);
+    let window = require(&mut kernel, CAPABILITY_DT_REGION_1);
+    let power = require(&mut kernel, CAPABILITY_POWER_SOURCE);
+    let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
+
+    if bus(&mut kernel, &window).start().is_err() {
+        fail(
+            &mut kernel,
+            console,
+            b"max77705d: the bus did not start\n",
+            EXIT_BUS_NOT_STARTED,
+        );
+    }
+
+    let mut readings_failed = false;
+    let mut announced = false;
+    loop {
+        let report = match sample(&mut kernel, &window) {
+            Ok(sample) => {
+                readings_failed = false;
+                decode::report(sample)
+            }
+            Err(_) => {
+                if !readings_failed {
+                    write(
+                        &mut kernel,
+                        console,
+                        &[Part::Text(b"max77705d: the fuel gauge read failed\n")],
+                    );
+                }
+                readings_failed = true;
+                PowerReport::default()
+            }
+        };
+        if kernel.power_report(&power, &report).status != 0 {
+            fail(
+                &mut kernel,
+                console,
+                b"max77705d: the power report was refused\n",
+                EXIT_REPORT_REFUSED,
+            );
+        }
+        if !announced {
+            if !send_service(&mut kernel, &control, &ServiceMessage::ready()) {
+                fail(
+                    &mut kernel,
+                    console,
+                    b"max77705d: nothing was listening for readiness\n",
+                    EXIT_NOT_LISTENING,
+                );
+            }
+            announced = true;
+        }
+        let _ = kernel.wait_ms(POLL_MS);
+    }
+}
+
+artery_program::entry!(main);

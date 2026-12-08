@@ -1,0 +1,8 @@
+name = "max77705d"
+class = "power"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:samsung,exynos5-hsi2c@14360000"]
+grants = ["console", "dt-region-1", "power-source", "service-control"]
+firmware = []
