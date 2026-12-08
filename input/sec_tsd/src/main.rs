@@ -19,12 +19,14 @@ use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
 use artery_abi::input_source::SourceRecord;
 use artery_abi::kernel_state::KERNEL_STATE_INPUT_DRIVER_REASON_CAP;
+use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TIMEOUT_NONE,
     WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
 };
 use artery_program::line::{Part, write};
-use artery_program::{Kernel, exit, kernel, require, time};
+use artery_program::{Kernel, exit, granted, kernel, require, time};
+use controlport::channel::send_service;
 use eint::bank::{
     self, GPA0, GPA1, Level, PULL_NONE, Registers as PinRegisters, TRIGGER_LOW_LEVEL, set_pull,
     with_pin_field,
@@ -43,6 +45,10 @@ const TOUCH_BUS: BusPolicy = BusPolicy {
 };
 const CHIP_ID: [u8; 4] = *b"SE7a";
 const OPCODE_SENSE_ON: u8 = 0x10;
+const OPCODE_SET_TOUCHFUNCTION: u8 = 0x30;
+const OPCODE_CLEAR_EVENT_STACK: u8 = 0x62;
+/// Touch functions the stock probe turns on: touch, palm and wet (`SEC_TS_DEFAULT_ENABLE_BIT_SETFUNC`).
+const TOUCH_DEFAULT_ENABLE: u16 = 0x61;
 const OPCODE_DEVICE_ID: u8 = 0x22;
 const OPCODE_READ_ONE_EVENT: u8 = 0x60;
 const OPCODE_IMAGE_VERSION: u8 = 0xA3;
@@ -74,6 +80,9 @@ const DEVICE_ID_BYTES: usize = 5;
 const IMAGE_VERSION_BYTES: usize = 4;
 const EVENTS_PER_INTERRUPT: usize = 16;
 const CONTACTS: usize = 16;
+/// Move events logged before the per-contact rate limit applies, so a touch shows in the log.
+const FIRST_MOVES_LOGGED: u32 = 5;
+const UNDECODED_LOGGED: u32 = 2;
 const MOVE_LOG_INTERVAL_NS: u64 = 100_000_000;
 const TOUCH_PIN: u8 = 0;
 const FIRST_INTERRUPT_WAIT_MS: i64 = 1000;
@@ -299,16 +308,17 @@ fn hex_digits(value: u32) -> [u8; 8] {
     out
 }
 
-/// Logs a byte string as hex pairs after a label, without allocating.
+/// Logs a byte string as hex pairs after a label, then ends the line, without allocating.
 fn log_bytes(kernel: &mut Kernel, console: CapabilityHandle, label: &[u8], bytes: &[u8]) {
-    let mut parts = [const { Part::Text(b"") }; 17];
+    let mut parts = [const { Part::Text(b"") }; 18];
     parts[0] = Part::Text(label);
     let count = bytes.len().min(8);
     for (index, byte) in bytes[..count].iter().enumerate() {
         parts[1 + 2 * index] = Part::Text(b" ");
         parts[2 + 2 * index] = Part::Hex4(u16::from(*byte));
     }
-    write(kernel, console, &parts[..1 + 2 * count]);
+    parts[1 + 2 * count] = Part::Text(b"\n");
+    write(kernel, console, &parts[..2 + 2 * count]);
 }
 
 /// Controller registers read after the first event read, with their names for the log.
@@ -1504,9 +1514,35 @@ fn main() -> ! {
             Part::Text(b"\n"),
         ],
     );
+    if let Err(error) = command(&mut kernel, &window, OPCODE_CLEAR_EVENT_STACK) {
+        bus_refused(&mut kernel, console, &window, b"clear event stack", error);
+    }
+    let mut functions = [0u8; 2];
+    if let Err(error) = read_chip(
+        &mut kernel,
+        &window,
+        OPCODE_SET_TOUCHFUNCTION,
+        &mut functions,
+    ) {
+        bus_refused(
+            &mut kernel,
+            console,
+            &window,
+            b"read touch functions",
+            error,
+        );
+    }
+    let enabled = u16::from_le_bytes(functions) | TOUCH_DEFAULT_ENABLE;
+    let [low, high] = enabled.to_le_bytes();
+    if let Err(error) =
+        bus(&mut kernel, &window).send(CHIP_ADDRESS, &[OPCODE_SET_TOUCHFUNCTION, low, high], true)
+    {
+        bus_refused(&mut kernel, console, &window, b"set touch functions", error);
+    }
     if let Err(error) = command(&mut kernel, &window, OPCODE_SENSE_ON) {
         bus_refused(&mut kernel, console, &window, b"sense on", error);
     }
+    declare_ready(&mut kernel, console);
 
     let mut wait = CapabilityHandle::empty();
     if kernel.wait_create(&mut wait).status != 0 {
@@ -1570,10 +1606,31 @@ fn main() -> ! {
     }
 }
 
+/// Tells the supervisor the driver is sensing. The control grant is optional; without it the
+/// driver runs unsupervised and says so.
+fn declare_ready(kernel: &mut Kernel, console: CapabilityHandle) {
+    let Some(control) = granted(kernel, CAPABILITY_SERVICE_CONTROL) else {
+        write(
+            kernel,
+            console,
+            &[Part::Text(b"sec_ts: no service control; ready not sent\n")],
+        );
+        return;
+    };
+    if !send_service(kernel, &control, &ServiceMessage::ready()) {
+        write(
+            kernel,
+            console,
+            &[Part::Text(b"sec_ts: ready not sent to the supervisor\n")],
+        );
+    }
+}
+
 #[derive(Default)]
 struct Contacts {
     last_move_log: [u64; CONTACTS],
-    undecoded_logged: bool,
+    moves_logged: u32,
+    undecoded_logged: u32,
     failed_reads: u32,
 }
 
@@ -1599,17 +1656,17 @@ fn drain(
         }
         match event::decode(&record) {
             Some(touch) => report(kernel, console, source, contacts, touch),
-            None if !contacts.undecoded_logged => {
-                contacts.undecoded_logged = true;
-                write(
-                    kernel,
-                    console,
-                    &[Part::Text(
-                        b"sec_ts: an event of an unknown kind was skipped\n",
-                    )],
-                );
+            None => {
+                if contacts.undecoded_logged < UNDECODED_LOGGED {
+                    contacts.undecoded_logged += 1;
+                    log_bytes(
+                        kernel,
+                        console,
+                        b"sec_ts: unknown event skipped, bytes",
+                        &record,
+                    );
+                }
             }
-            None => {}
         }
     }
 }
@@ -1630,9 +1687,11 @@ fn report(
     };
     let now = clock();
     let logged = touch.action != Action::Move
+        || contacts.moves_logged < FIRST_MOVES_LOGGED
         || now.saturating_sub(contacts.last_move_log[slot]) >= MOVE_LOG_INTERVAL_NS;
     if logged {
         if touch.action == Action::Move {
+            contacts.moves_logged += 1;
             contacts.last_move_log[slot] = now;
         }
         write(
