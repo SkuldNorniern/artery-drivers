@@ -3,6 +3,19 @@
 version = 4
 
 [[package]]
+name = "aboxd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "hsi2c",
+ "usispi",
+]
+
+[[package]]
 name = "acpm"
 version = "0.0.1"
 
@@ -1444,6 +1457,10 @@ dependencies = [
  "artery-abi",
  "artery-program",
 ]
+
+[[package]]
+name = "usispi"
+version = "0.0.1"
 
 [[package]]
 name = "version_check"
