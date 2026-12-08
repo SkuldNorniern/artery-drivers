@@ -4,6 +4,7 @@
 use artery_panic as _;
 
 use acpm::channel::{DOORBELL_OFFSET, Error as AcpmError, MAILBOX_REGISTERS, Ring};
+use acpm::request::{response_status, response_value};
 use acpm::regulator::RailState;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
@@ -854,6 +855,10 @@ fn log_reply(
             Part::Text(&hex_digits(sequence)),
             Part::Text(b" 0x"),
             Part::Text(&hex_digits(value)),
+            Part::Text(b" dest 0x"),
+            Part::Text(&hex_digits(u32::from(response_value(value)))),
+            Part::Text(b" return 0x"),
+            Part::Text(&hex_digits(u32::from(response_status(value)))),
             Part::Text(b"\n"),
         ],
     );
