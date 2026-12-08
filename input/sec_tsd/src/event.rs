@@ -6,6 +6,7 @@ pub const RAW_EXTENT: u32 = 4096;
 
 const EVENT_COORDINATE: u8 = 0;
 const EVENT_STATUS: u8 = 1;
+const STATUS_ERROR: u8 = 1;
 /// Status id of the vendor event that reports a change of controller state, stock
 /// `SEC_TS_VENDOR_STATE_CHANGED`.
 const VENDOR_STATE_CHANGED: u8 = 0x61;
@@ -36,6 +37,12 @@ pub fn axis_records() -> [SourceRecord; 2] {
         min: 0,
         max,
     })
+}
+
+/// A status event that reports no fault: stock handles it without acting on the touch. The error
+/// type is the one that makes stock release every finger, so it is not informational.
+pub fn is_informational(record: &[u8; EVENT_BYTES]) -> bool {
+    record[0] & 0b11 == EVENT_STATUS && (record[0] >> 2) & 0xF != STATUS_ERROR
 }
 
 /// Names an event by its stock meaning, as `sec_ts_read_event` classifies it: the low two bits
@@ -126,6 +133,14 @@ mod tests {
             describe(&bytes),
             b"sec_ts: event status vendor state changed, bytes"
         );
+    }
+
+    #[test]
+    fn a_status_error_is_not_informational_and_a_state_report_is() {
+        assert!(is_informational(&record(0x1d, 0x61, 2, 2)));
+        assert!(is_informational(&record(0x09, 0x01, 0x01, 0)));
+        assert!(!is_informational(&record(0x05, 0x01, 0, 0)));
+        assert!(!is_informational(&record(0x44, 0, 0, 0)));
     }
 
     #[test]
