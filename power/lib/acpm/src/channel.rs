@@ -12,9 +12,11 @@ const FRAMEWORK_OFFSET: u64 = 0x7F00;
 /// the number of application channels.
 const FRAMEWORK_CHANNELS: u64 = 8;
 const FRAMEWORK_AP_MAX: u64 = 24;
-/// Size and field offsets of one `struct ipc_channel`. The `ap_tx` queue is written by the
-/// application and the `ap_rx` queue by the firmware.
-const ENTRY_BYTES: u64 = 64;
+/// Size of one `struct ipc_channel` in the firmware's table: four header words, the 13-word
+/// `channel_info`, and `ap_poll`. Entries are packed at this stride.
+const ENTRY_BYTES: u64 = 72;
+/// Field offsets inside one entry. The `ap_tx` queue is written by the application and the
+/// `ap_rx` queue by the firmware.
 const ENTRY_ID: u64 = 0;
 const ENTRY_AP_TX_REAR: u64 = 16;
 const ENTRY_AP_TX_FRONT: u64 = 20;
@@ -25,8 +27,11 @@ const ENTRY_AP_RX_BASE: u64 = 48;
 const ENTRY_QUEUE_LEN: u64 = 52;
 const ENTRY_ELEM_BYTES: u64 = 56;
 
-const MAILBOX_INTGR0: u64 = 0x08;
+/// Doorbell register offset in the mailbox window. The firmware rings a channel by a write of
+/// its bit, shifted into the upper half, to this register.
+pub const DOORBELL_OFFSET: u32 = 0x08;
 const MAILBOX_INTCR1: u64 = 0x20;
+const MAILBOX_INTSR1: u64 = 0x28;
 /// Sequence numbers run 1..=SEQ_LAST; the firmware echoes them in its reply.
 const SEQ_LAST: u32 = 63;
 /// Queue checks before the reply is given up on. A reply comes in microseconds.
@@ -48,13 +53,29 @@ pub trait Memory {
 pub enum Error {
     Memory,
     NoChannel,
-    BadTable,
+    /// A table or ring value failed the named check. `value` is what was read and `limit` is the
+    /// bound it failed against.
+    BadTable {
+        check: &'static str,
+        value: u32,
+        limit: u32,
+    },
     QueueFull,
     Timeout,
     /// The firmware answered with a nonzero status byte.
     Refused(u8),
     /// The requested voltage is not a step of the regulator.
     OutOfRange,
+}
+
+/// One ring as the firmware left it: where its pointer words are, and what they hold now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ring {
+    pub base: u32,
+    pub front: u32,
+    pub rear: u32,
+    pub len: u32,
+    pub elem: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -72,7 +93,7 @@ pub struct Channel<M> {
     tx: Queue,
     rx: Queue,
     seq: u32,
-    last: [u32; 2],
+    last: Option<[u32; 2]>,
     discarded: u32,
 }
 
@@ -97,8 +118,26 @@ fn queue<M: Memory>(
 ) -> Result<Queue, Error> {
     let len = word(memory, Region::Sram, entry + ENTRY_QUEUE_LEN)?;
     let elem = word(memory, Region::Sram, entry + ENTRY_ELEM_BYTES)?;
-    if len == 0 || elem < 8 || elem % 4 != 0 {
-        return Err(Error::BadTable);
+    if len == 0 {
+        return Err(Error::BadTable {
+            check: "queue length is zero",
+            value: 0,
+            limit: 1,
+        });
+    }
+    if elem < 8 {
+        return Err(Error::BadTable {
+            check: "queue element below 8 bytes",
+            value: elem,
+            limit: 8,
+        });
+    }
+    if elem % 4 != 0 {
+        return Err(Error::BadTable {
+            check: "queue element not a whole word",
+            value: elem,
+            limit: 4,
+        });
     }
     Ok(Queue {
         rear: u64::from(word(memory, Region::Sram, entry + rear)?),
@@ -147,7 +186,7 @@ impl<M: Memory> Channel<M> {
                 tx,
                 rx,
                 seq: 0,
-                last: [0; 2],
+                last: None,
                 discarded: 0,
             };
             channel.discard_queued_replies()?;
@@ -186,8 +225,19 @@ impl<M: Memory> Channel<M> {
         loop {
             let front = word(&mut self.memory, Region::Sram, rx.front)?;
             let rear = word(&mut self.memory, Region::Sram, rx.rear)?;
-            if front >= rx.len || rear >= rx.len {
-                return Err(Error::BadTable);
+            if front >= rx.len {
+                return Err(Error::BadTable {
+                    check: "reply queue front past its length",
+                    value: front,
+                    limit: rx.len,
+                });
+            }
+            if rear >= rx.len {
+                return Err(Error::BadTable {
+                    check: "reply queue rear past its length",
+                    value: rear,
+                    limit: rx.len,
+                });
             }
             if rear == front {
                 return Ok(());
@@ -198,9 +248,46 @@ impl<M: Memory> Channel<M> {
     }
 
     /// The two words of the reply to the last request, as the firmware wrote them, whether or
-    /// not the firmware refused it. Zero before the first request.
-    pub fn last_reply(&self) -> [u32; 2] {
+    /// not the firmware refused it. `None` when no reply was taken for the last request: none was
+    /// sent yet, or none arrived before the timeout.
+    pub fn last_reply(&self) -> Option<[u32; 2]> {
         self.last
+    }
+
+    /// The channel id, which is also its bit in the doorbell and interrupt registers.
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// The word written to the doorbell to ring this channel.
+    pub fn doorbell_word(&self) -> u32 {
+        (1 << self.id) << 16
+    }
+
+    /// The mailbox interrupt status word. Bit `id` is set when the firmware has posted a reply
+    /// for this channel.
+    pub fn interrupt_status(&mut self) -> Result<u32, Error> {
+        word(&mut self.memory, Region::Mailbox, MAILBOX_INTSR1)
+    }
+
+    /// The transmit ring as the firmware leaves it now.
+    pub fn tx_ring(&mut self) -> Result<Ring, Error> {
+        self.ring(self.tx)
+    }
+
+    /// The receive ring as the firmware leaves it now.
+    pub fn rx_ring(&mut self) -> Result<Ring, Error> {
+        self.ring(self.rx)
+    }
+
+    fn ring(&mut self, queue: Queue) -> Result<Ring, Error> {
+        Ok(Ring {
+            base: queue.base as u32,
+            front: word(&mut self.memory, Region::Sram, queue.front)?,
+            rear: word(&mut self.memory, Region::Sram, queue.rear)?,
+            len: queue.len,
+            elem: queue.elem as u32,
+        })
     }
 
     /// Sends one request with the next sequence number and returns the second word of its reply.
@@ -210,9 +297,11 @@ impl<M: Memory> Channel<M> {
         } else {
             self.seq + 1
         };
+        self.last = None;
         self.push([first | (self.seq << SEQ_SHIFT), second])?;
-        self.last = self.pop(self.seq)?;
-        Ok(self.last[1])
+        let reply = self.pop(self.seq)?;
+        self.last = Some(reply);
+        Ok(reply[1])
     }
 
     fn push(&mut self, words: [u32; 2]) -> Result<(), Error> {
@@ -232,7 +321,7 @@ impl<M: Memory> Channel<M> {
         store(
             &mut self.memory,
             Region::Mailbox,
-            MAILBOX_INTGR0,
+            u64::from(DOORBELL_OFFSET),
             (1 << self.id) << 16,
         )
     }
@@ -332,7 +421,7 @@ mod tests {
                     true
                 }
                 Region::Mailbox => {
-                    if offset == MAILBOX_INTGR0 {
+                    if offset == u64::from(DOORBELL_OFFSET) {
                         self.answer_head();
                     }
                     true
@@ -377,9 +466,9 @@ mod tests {
     fn the_last_reply_keeps_both_words_the_firmware_wrote() {
         let mut channel =
             Channel::open(Firmware::new(volts_selector), 2).unwrap_or_else(|_| panic!());
-        assert_eq!(channel.last_reply(), [0, 0]);
+        assert_eq!(channel.last_reply(), None);
         assert_eq!(channel.read(0, 0x6C), Ok(0x2C));
-        assert_eq!(channel.last_reply(), [1 << SEQ_SHIFT, 0x2C << 8]);
+        assert_eq!(channel.last_reply(), Some([1 << SEQ_SHIFT, 0x2C << 8]));
     }
 
     // A reply left in the queue by an earlier owner, with the sequence number this channel
@@ -410,7 +499,7 @@ mod tests {
     /// after the first is found at that stride and not at any other.
     #[test]
     fn a_channel_after_the_first_is_found_at_the_table_stride() {
-        const FIRMWARE_ENTRY_BYTES: u64 = 64;
+        const FIRMWARE_ENTRY_BYTES: u64 = 72;
         let mut firmware = Firmware::new(volts_selector);
         let first = TABLE;
         let second = TABLE + FIRMWARE_ENTRY_BYTES;
@@ -434,5 +523,96 @@ mod tests {
         let channel = Channel::open(firmware, 2).expect("channel 2 is the second table entry");
         assert_eq!(channel.tx.base, TX_BASE);
         assert_eq!(channel.rx.base, RX_BASE);
+    }
+
+    /// Words of the first three entries of the S9 channel table as the firmware wrote them, read
+    /// from the boot log: ids 0, 1 and 2, 18 words (72 bytes) each.
+    const S9_TABLE: [[u32; 18]; 3] = [
+        [
+            0x0, 0x1, 0x10, 0x1, 0x8108, 0x810c, 0x8110, 0, 0, 0, 0x8008, 0x800c, 0x8010, 0xf, 0x10,
+            0x1, 0xa410_0000, 0x1,
+        ],
+        [
+            0x1, 0x2, 0x10, 0x1, 0x8248, 0x824c, 0x8250, 0, 0, 0, 0x8208, 0x820c, 0x8210, 0x3, 0x10,
+            0x1, 0xa410_0000, 0x1,
+        ],
+        [
+            0x2, 0x4, 0x8, 0x1, 0x82e8, 0x82ec, 0x82f0, 0, 0, 0, 0x8288, 0x828c, 0x8290, 0x5, 0x10,
+            0x2, 0xa410_0000, 0x1,
+        ],
+    ];
+    const S9_CHANNEL_TABLE: u32 = 0x5bfc;
+
+    /// The SRAM and mailbox of the S9 firmware with its real channel table, recording every
+    /// mailbox write so a test can see the doorbell.
+    struct S9Window {
+        sram: Vec<u32>,
+        doorbells: Vec<(u64, u32)>,
+    }
+
+    impl S9Window {
+        fn new() -> Self {
+            let mut sram = vec![0u32; 0x3_0000 / 4];
+            let framework = (FRAMEWORK_OFFSET / 4) as usize;
+            sram[framework + (FRAMEWORK_CHANNELS / 4) as usize] = S9_CHANNEL_TABLE;
+            sram[framework + (FRAMEWORK_AP_MAX / 4) as usize] = 13;
+            for (index, entry) in S9_TABLE.iter().enumerate() {
+                let base = (S9_CHANNEL_TABLE as usize / 4) + index * (ENTRY_BYTES as usize / 4);
+                sram[base..base + entry.len()].copy_from_slice(entry);
+            }
+            Self {
+                sram,
+                doorbells: Vec::new(),
+            }
+        }
+
+        fn word(&self, offset: u64) -> u32 {
+            self.sram[(offset / 4) as usize]
+        }
+    }
+
+    impl Memory for &mut S9Window {
+        fn get(&mut self, region: Region, offset: u64) -> Option<u32> {
+            match region {
+                Region::Sram => Some(self.word(offset)),
+                Region::Mailbox => Some(0),
+            }
+        }
+
+        fn put(&mut self, region: Region, offset: u64, value: u32) -> bool {
+            match region {
+                Region::Sram => {
+                    self.sram[(offset / 4) as usize] = value;
+                }
+                Region::Mailbox => self.doorbells.push((offset, value)),
+            }
+            true
+        }
+    }
+
+    // A request is one 16-byte element at the transmit base, written before the transmit front
+    // moves past it and the doorbell is rung, with the sequence in the first word and the rest
+    // zero. A firmware that answers nothing leaves the request timed out, with no reply taken.
+    #[test]
+    fn a_read_request_is_written_where_the_stock_layout_puts_it() {
+        let mut window = S9Window::new();
+        let mut channel = Channel::open(&mut window, 2).unwrap_or_else(|_| panic!());
+        assert_eq!(
+            channel.tx_ring().map(|ring| (ring.base, ring.len, ring.elem)),
+            Ok((0x82f0, 5, 16))
+        );
+        assert_eq!(
+            channel.rx_ring().map(|ring| (ring.base, ring.len, ring.elem)),
+            Ok((0x8290, 5, 16))
+        );
+        assert_eq!(channel.read(0, 0x6C), Err(Error::Timeout));
+        assert_eq!(channel.last_reply(), None);
+        assert_eq!(window.word(0x82f0), (1 << SEQ_SHIFT) | 0x6C);
+        assert_eq!(window.word(0x82f4), 0);
+        assert_eq!(window.word(0x82f8), 0);
+        assert_eq!(window.word(0x82fc), 0);
+        assert_eq!(window.word(0x82ec), 1, "transmit front moved past the request");
+        assert_eq!(window.word(0x82e8), 0, "transmit rear is the firmware's to move");
+        assert_eq!(window.doorbells, vec![(u64::from(DOORBELL_OFFSET), 1 << 18)]);
     }
 }
