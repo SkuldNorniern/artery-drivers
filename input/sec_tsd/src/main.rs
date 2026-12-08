@@ -46,6 +46,9 @@ const EVENT_TYPE_STATUS: u8 = 2;
 const EVENT_ACK_BOOT_COMPLETE: u8 = 0x00;
 const BOOT_TRIES: u32 = 100;
 const BOOT_TRY_MS: u64 = 20;
+/// The stock tree's regulator-ramp-delay of both touch rails, 12 ms: the controller is not read
+/// before its supply has ramped.
+const RAIL_RAMP_MS: u64 = 12;
 /// Wait before the ungated device-id read: the first retry interval of the vendor probe.
 const PROBE_SETTLE_MS: u64 = 20;
 /// Polls the touch line may stay high before the boot wait gives up. The chip booted under the
@@ -705,51 +708,139 @@ fn acpm_reason(error: AcpmError) -> &'static [u8] {
         AcpmError::BadTable => b"channel table malformed",
         AcpmError::QueueFull => b"request queue full",
         AcpmError::Timeout => b"no reply from the firmware",
-        AcpmError::Refused(_) => b"firmware refused the read",
+        AcpmError::Refused(_) => b"firmware refused the request",
+        AcpmError::OutOfRange => b"voltage is not a regulator step",
     }
 }
 
-/// Reads LDO35 and LDO43 through the ACPM mailbox and logs their state, or the reason they could
-/// not be read. A refused read does not stop the touch path.
-fn log_touch_rails(
+/// Runs one step on the rail channel and returns its result. The channel borrows the kernel for
+/// the step only, so the caller can log between steps.
+fn with_rails<R>(
+    kernel: &mut Kernel,
+    mailbox: &CapabilityHandle,
+    sram: &CapabilityHandle,
+    step: impl FnOnce(&mut rails::Touch<'_>) -> R,
+) -> Result<R, AcpmError> {
+    let windows = rails::Windows {
+        kernel,
+        mailbox,
+        sram,
+    };
+    let mut channel = rails::open(windows)?;
+    Ok(step(&mut channel))
+}
+
+fn rails_refused(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], error: AcpmError) {
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: rails "),
+            Part::Text(step),
+            Part::Text(b", "),
+            Part::Text(acpm_reason(error)),
+            Part::Text(b"\n"),
+        ],
+    );
+    if let AcpmError::Refused(status) = error {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: firmware status "),
+                Part::Number(u32::from(status)),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
+}
+
+/// Brings both touch rails up in the order the controller needs. Each rail that does not read
+/// back at its stock voltage is enabled, then both are read back. A rail that is still wrong
+/// after the write turns both rails off and stops the bring-up, so no rail is left half set.
+fn bring_up_touch_rails(
     kernel: &mut Kernel,
     console: CapabilityHandle,
     mailbox: &CapabilityHandle,
     sram: &CapabilityHandle,
-) {
-    let windows = rails::Windows {
-        kernel: &mut *kernel,
-        mailbox,
-        sram,
-    };
-    match rails::read_touch_rails(windows) {
-        Ok((io, analog)) => {
-            log_rail(kernel, console, b"tsp_io LDO35", io);
-            log_rail(kernel, console, b"tsp_avdd LDO43", analog);
-        }
+) -> bool {
+    let rails = [rails::IO, rails::ANALOG];
+    let before = match with_rails(kernel, mailbox, sram, |channel| {
+        rails.map(|rail| rails::state(channel, rail))
+    }) {
+        Ok(states) => states,
         Err(error) => {
-            write(
-                kernel,
-                console,
-                &[
-                    Part::Text(b"sec_ts: rails not read, "),
-                    Part::Text(acpm_reason(error)),
-                    Part::Text(b"\n"),
-                ],
-            );
-            if let AcpmError::Refused(status) = error {
-                write(
-                    kernel,
-                    console,
-                    &[
-                        Part::Text(b"sec_ts: firmware status "),
-                        Part::Number(u32::from(status)),
-                        Part::Text(b"\n"),
-                    ],
-                );
-            }
+            rails_refused(kernel, console, b"not opened", error);
+            return false;
         }
+    };
+    for (rail, state) in rails.iter().zip(before) {
+        let state = match state {
+            Ok(state) => state,
+            Err(error) => {
+                rails_refused(kernel, console, b"not read", error);
+                return false;
+            }
+        };
+        log_rail(kernel, console, rail.name.as_bytes(), state);
+        if rails::at_target(state, *rail) {
+            continue;
+        }
+        let written = with_rails(kernel, mailbox, sram, |channel| {
+            rails::set(channel, *rail, true)
+        })
+        .and_then(|written| written);
+        if let Err(error) = written {
+            rails_refused(kernel, console, b"enable", error);
+            return false;
+        }
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: rail "),
+                Part::Text(rail.name.as_bytes()),
+                Part::Text(b" enable written\n"),
+            ],
+        );
     }
+    let after = with_rails(kernel, mailbox, sram, |channel| {
+        rails.map(|rail| rails::state(channel, rail))
+    });
+    let after = match after {
+        Ok(states) => states,
+        Err(error) => {
+            rails_refused(kernel, console, b"readback not opened", error);
+            return false;
+        }
+    };
+    let mut ready = true;
+    for (rail, state) in rails.iter().zip(after) {
+        let state = match state {
+            Ok(state) => state,
+            Err(error) => {
+                rails_refused(kernel, console, b"readback not read", error);
+                return false;
+            }
+        };
+        log_rail(kernel, console, rail.name.as_bytes(), state);
+        ready &= rails::at_target(state, *rail);
+    }
+    if !ready {
+        let _ = with_rails(kernel, mailbox, sram, |channel| {
+            for rail in rails {
+                let _ = rails::set(channel, rail, false);
+            }
+        });
+        write(
+            kernel,
+            console,
+            &[Part::Text(
+                b"sec_ts: touch rails did not read back at target; both turned off\n",
+            )],
+        );
+    }
+    ready
 }
 
 /// One device-id read with the line not consulted, logged whatever it returns. The boot wait
@@ -831,7 +922,14 @@ fn main() -> ! {
     }
 
     log_touch_pull(&mut kernel, console, &pins);
-    log_touch_rails(&mut kernel, console, &acpm_ipc, &acpm_sram);
+    if !bring_up_touch_rails(&mut kernel, console, &acpm_ipc, &acpm_sram) {
+        fail(
+            &mut kernel,
+            console,
+            b"sec_ts: touch rails not up; the controller is not probed\n",
+        );
+    }
+    let _ = kernel.wait_ms(RAIL_RAMP_MS);
     if !select_bus(&mut kernel, console, &usi, &bus_pins) {
         fail(
             &mut kernel,
