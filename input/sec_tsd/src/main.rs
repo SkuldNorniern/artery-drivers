@@ -50,6 +50,9 @@ const BOOT_TRY_MS: u64 = 20;
 /// before its supply has ramped. Stock `sec_ts_probe` waits 70 ms after enabling the rails
 /// (`sec_ts_delay(70)`, sec_ts.c ~2259) when they are not boot-on, which they are not here.
 const RAIL_RAMP_MS: u64 = 70;
+/// Wait between the two rail enables: stock `sec_ts_power` waits 1 ms after `tsp_io` (LDO35)
+/// is enabled and before `tsp_avdd` (LDO43) (sec_ts.c ~1690).
+const RAIL_STEP_MS: u64 = 1;
 /// Wait before the ungated device-id read: the first retry interval of the vendor probe.
 const PROBE_SETTLE_MS: u64 = 20;
 /// Polls the touch line may stay high before the boot wait gives up. The chip booted under the
@@ -804,6 +807,7 @@ fn bring_up_touch_rails(
                 Part::Text(b" enable written\n"),
             ],
         );
+        let _ = kernel.wait_ms(RAIL_STEP_MS);
     }
     let after = with_rails(kernel, mailbox, sram, |channel| {
         rails.map(|rail| rails::state(channel, rail))
