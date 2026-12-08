@@ -1,6 +1,7 @@
 const FIELD_WIDTH: u32 = 4;
 const CON_OFFSET: u64 = 0x00;
 const DAT_OFFSET: u64 = 0x04;
+const PUD_OFFSET: u64 = 0x08;
 const WKUP_CON_BASE: u64 = 0x700;
 const WKUP_MASK_BASE: u64 = 0x900;
 const WKUP_PEND_BASE: u64 = 0xA00;
@@ -8,6 +9,8 @@ const WKUP_PEND_BASE: u64 = 0xA00;
 pub const FUNCTION_EINT: u32 = 0xF;
 pub const TRIGGER_LOW_LEVEL: u32 = 0;
 pub const TRIGGER_BOTH_EDGES: u32 = 4;
+/// Pull values of the four-bit PUD field: none, pull-down and pull-up, as the vendor encodes them.
+pub const PULL_NONE: u32 = 0;
 
 pub trait Registers {
     fn get(&mut self, offset: u64) -> Option<u32>;
@@ -46,6 +49,10 @@ impl Bank {
 
     pub const fn dat(self) -> u64 {
         self.pctl + DAT_OFFSET
+    }
+
+    pub const fn pud(self) -> u64 {
+        self.pctl + PUD_OFFSET
     }
 
     pub const fn wakeup_con(self) -> u64 {
@@ -114,6 +121,13 @@ pub fn arm(registers: &mut impl Registers, bank: Bank, pin: u8, trigger: u32) ->
         && update(registers, bank.wakeup_mask(), |value| value & !(1 << pin))
 }
 
+/// Sets the pull of `pin`, leaving the other pins' fields of the bank's PUD register as they are.
+pub fn set_pull(registers: &mut impl Registers, bank: Bank, pin: u8, pull: u32) -> bool {
+    update(registers, bank.pud(), |value| {
+        with_pin_field(value, pin, pull)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +147,26 @@ mod tests {
         assert_eq!(GPA2.wakeup_mask(), 0x908);
         assert_eq!(GPA2.wakeup_pend(), 0xA08);
         assert_eq!(GPA1.wakeup_con(), 0x704);
+    }
+
+    // The PUD field of a pin is its own nibble in the bank's PUD register, eight pins to a word.
+    // Setting pull none on pin 0 must not change the pull of pin 1 next to it.
+    #[test]
+    fn setting_a_pull_writes_only_its_own_nibble_of_the_pud_register() {
+        struct Bus(BTreeMap<u64, u32>);
+        impl Registers for Bus {
+            fn get(&mut self, offset: u64) -> Option<u32> {
+                Some(*self.0.get(&offset).unwrap_or(&0x0000_0010))
+            }
+            fn put(&mut self, offset: u64, value: u32) -> bool {
+                self.0.insert(offset, value);
+                true
+            }
+        }
+        assert_eq!(GPA1.pud(), 0x048);
+        let mut bus = Bus(BTreeMap::new());
+        assert!(set_pull(&mut bus, GPA1, 0, PULL_NONE));
+        assert_eq!(bus.0[&GPA1.pud()], 0x0000_0010);
     }
 
     #[test]
