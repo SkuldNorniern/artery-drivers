@@ -76,8 +76,8 @@ pub fn open(windows: Windows<'_>) -> Result<Touch<'_>, Error> {
 }
 
 /// One request to the firmware: its outcome, and the two reply words the firmware wrote, which
-/// are kept for the log whether or not the outcome is an error. `reply` is `None` when no
-/// request was sent.
+/// are kept for the log whether or not the outcome is an error. `reply` is `None` when no reply
+/// was taken for the request.
 pub struct Exchange<T> {
     pub outcome: Result<T, Error>,
     pub reply: Option<[u32; 2]>,
@@ -89,7 +89,7 @@ pub fn state(channel: &mut Touch<'_>, rail: Rail) -> Exchange<RailState> {
         .map(|control| regulator::decode(control, rail.minimum_uv));
     Exchange {
         outcome,
-        reply: Some(channel.last_reply()),
+        reply: channel.last_reply(),
     }
 }
 
@@ -104,7 +104,7 @@ pub fn set(channel: &mut Touch<'_>, rail: Rail, on: bool) -> Exchange<()> {
     let outcome = channel.write(PMIC_TYPE, rail.register, control);
     Exchange {
         outcome,
-        reply: Some(channel.last_reply()),
+        reply: channel.last_reply(),
     }
 }
 

@@ -3,7 +3,7 @@
 
 use artery_panic as _;
 
-use acpm::channel::Error as AcpmError;
+use acpm::channel::{DOORBELL_OFFSET, Error as AcpmError, Ring};
 use acpm::regulator::RailState;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
@@ -749,7 +749,7 @@ fn acpm_reason(error: AcpmError) -> &'static [u8] {
     match error {
         AcpmError::Memory => b"window refused",
         AcpmError::NoChannel => b"channel 2 not in the firmware table",
-        AcpmError::BadTable => b"channel table malformed",
+        AcpmError::BadTable { .. } => b"channel table malformed",
         AcpmError::QueueFull => b"request queue full",
         AcpmError::Timeout => b"no reply from the firmware",
         AcpmError::Refused(_) => b"firmware refused the request",
@@ -786,6 +786,26 @@ fn rails_refused(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], er
             Part::Text(b"\n"),
         ],
     );
+    if let AcpmError::BadTable {
+        check,
+        value,
+        limit,
+    } = error
+    {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: table check "),
+                Part::Text(check.as_bytes()),
+                Part::Text(b" value 0x"),
+                Part::Text(&hex_digits(value)),
+                Part::Text(b" limit 0x"),
+                Part::Text(&hex_digits(limit)),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
     if let AcpmError::Refused(status) = error {
         write(
             kernel,
@@ -799,8 +819,8 @@ fn rails_refused(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], er
     }
 }
 
-/// Logs the two reply words the firmware wrote for one request, so a read that returns an
-/// unexpected value shows what the firmware sent. Nothing is logged when no request was sent.
+/// Logs the two reply words the firmware wrote for one request. A request with no reply taken
+/// from the queue is logged as `reply none`, never as zero words.
 fn log_reply(
     kernel: &mut Kernel,
     console: CapabilityHandle,
@@ -809,6 +829,17 @@ fn log_reply(
     reply: Option<[u32; 2]>,
 ) {
     let Some([sequence, value]) = reply else {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: rail "),
+                Part::Text(rail),
+                Part::Text(b" "),
+                Part::Text(op),
+                Part::Text(b" reply none\n"),
+            ],
+        );
         return;
     };
     write(
@@ -828,6 +859,39 @@ fn log_reply(
     );
 }
 
+/// Logs one ring of channel 2 as the firmware left it: base, front and rear pointers, and the
+/// queue length and element size.
+fn log_ring(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    name: &[u8],
+    ring: Result<Ring, AcpmError>,
+) {
+    let ring = match ring {
+        Ok(ring) => ring,
+        Err(error) => return rails_refused(kernel, console, b"ring not read", error),
+    };
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: channel 2 "),
+            Part::Text(name),
+            Part::Text(b" base 0x"),
+            Part::Text(&hex_digits(ring.base)),
+            Part::Text(b" front 0x"),
+            Part::Text(&hex_digits(ring.front)),
+            Part::Text(b" rear 0x"),
+            Part::Text(&hex_digits(ring.rear)),
+            Part::Text(b" len 0x"),
+            Part::Text(&hex_digits(ring.len)),
+            Part::Text(b" elem 0x"),
+            Part::Text(&hex_digits(ring.elem)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
 /// Brings both touch rails up in the order the controller needs. Each rail that does not read
 /// back at its stock voltage is enabled, then both are read back. A rail that is still wrong
 /// after the write turns both rails off and stops the bring-up, so no rail is left half set.
@@ -840,11 +904,15 @@ fn bring_up_touch_rails(
     let rails = [rails::IO, rails::ANALOG];
     let before = match with_rails(kernel, mailbox, sram, |channel| {
         (
-            rails.map(|rail| rails::state(channel, rail)),
+            channel.tx_ring(),
+            channel.rx_ring(),
+            channel.doorbell_word(),
             channel.discarded_replies(),
+            rails.map(|rail| rails::state(channel, rail)),
+            channel.interrupt_status(),
         )
     }) {
-        Ok((exchanges, discarded)) => {
+        Ok((tx, rx, doorbell, discarded, exchanges, status)) => {
             write(
                 kernel,
                 console,
@@ -852,6 +920,33 @@ fn bring_up_touch_rails(
                     Part::Text(b"sec_ts: acpm channel discarded "),
                     Part::Number(discarded),
                     Part::Text(b" queued replies at open\n"),
+                ],
+            );
+            log_ring(kernel, console, b"tx", tx);
+            log_ring(kernel, console, b"rx", rx);
+            match status {
+                Ok(status) => {
+                    write(
+                        kernel,
+                        console,
+                        &[
+                            Part::Text(b"sec_ts: channel 2 interrupt status 0x"),
+                            Part::Text(&hex_digits(status)),
+                            Part::Text(b" after the first request\n"),
+                        ],
+                    );
+                }
+                Err(error) => rails_refused(kernel, console, b"status not read", error),
+            }
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: channel 2 doorbell reg 0x"),
+                    Part::Text(&hex_digits(DOORBELL_OFFSET)),
+                    Part::Text(b" value 0x"),
+                    Part::Text(&hex_digits(doorbell)),
+                    Part::Text(b" per request\n"),
                 ],
             );
             exchanges
