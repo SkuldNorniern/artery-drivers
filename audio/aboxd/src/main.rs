@@ -4,6 +4,7 @@
 use artery_panic as _;
 
 use aboxd::madera;
+use aboxd::pins::{self, Register};
 use aboxd::rails::{self as codec, CODEC_1P2, CODEC_1P8, Windows};
 use acpm::channel::Error as AcpmError;
 use acpm::rail::{self, Rail};
@@ -15,7 +16,6 @@ use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::wait::CapabilityHandle;
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
-use eint::bank::with_pin_field;
 use hsi2c::master::{BusPolicy, Error as BusError, Master as I2cMaster, Registers as I2cRegisters};
 use usispi::master::{Error as SpiError, Master as SpiMaster, Registers as SpiRegisters};
 
@@ -39,26 +39,6 @@ const EXIT_CODEC_READ: i32 = 12;
 const EXIT_AMP_READ: i32 = 13;
 const EXIT_RAILS: i32 = 14;
 const EXIT_PINS: i32 = 15;
-/// Control and data registers of the pin banks, relative to their pinctrl block. Each bank is
-/// 0x20 apart in the block's bank order: gpp0 at 0x00 and gpg1 at 0xA0 in the 0x10430000 block,
-/// gpp4 at 0x00 in the 0x10830000 block. A control register holds one four-bit function field per
-/// pin; a data register holds one level bit per pin.
-const CODEC_PINS_GPP0_CON: u64 = 0x00;
-const CODEC_PINS_GPG1_CON: u64 = 0xA0;
-const CODEC_PINS_GPG1_DAT: u64 = 0xA4;
-const AMP_PINS_GPP4_CON: u64 = 0x00;
-/// The codec SPI pins are the clock, MOSI, MISO and chip select of the bus; `spi2-bus` and
-/// `spi2-cs-func` name them with function 2.
-const CODEC_SPI_PINS: [u8; 4] = [4, 5, 6, 7];
-const SPI_FUNCTION: u32 = 0x2;
-/// Codec reset is gpg1-0, the pin the codec node names in `reset-gpios`. Function 1 is output.
-const CODEC_RESET_PIN: u8 = 0;
-const OUTPUT_FUNCTION: u32 = 0x1;
-/// The amp I2C pins are gpp4-4 and gpp4-5, named by `hsi2c18-bus` with function 2.
-const AMP_I2C_PINS: [u8; 2] = [4, 5];
-const I2C_FUNCTION: u32 = 0x2;
-/// The codec rails are enabled in this order and each is given this long to settle. LDO34 has a
-/// 5 ms enable ramp in the stock device tree.
 const CODEC_RAILS: [Rail; 2] = [CODEC_1P8, CODEC_1P2];
 const RAIL_SETTLE_MS: u64 = 10;
 
@@ -217,55 +197,36 @@ fn bring_up_codec_rails(
     ready
 }
 
-fn read_register(kernel: &mut Kernel, window: &CapabilityHandle, offset: u64) -> Option<u32> {
-    let reply = kernel.region_read(window, offset, 4);
-    (reply.status == 0).then_some(reply.result as u32)
+/// The two pinctrl windows, adapted to the register access the pins module needs.
+struct Pinctrl<'a> {
+    kernel: &'a mut Kernel,
+    codec: &'a CapabilityHandle,
+    amp: &'a CapabilityHandle,
 }
 
-fn write_register(kernel: &mut Kernel, window: &CapabilityHandle, offset: u64, value: u32) -> bool {
-    kernel
-        .region_write(window, offset, 4, u64::from(value))
-        .status
-        == 0
+impl Pinctrl<'_> {
+    fn window(&self, register: Register) -> CapabilityHandle {
+        match register.block {
+            pins::Block::Codec => *self.codec,
+            pins::Block::Amp => *self.amp,
+        }
+    }
 }
 
-/// Sets the function field of each pin in a control register and reads the register back. The
-/// write is true only when the read-back holds exactly the value written.
-fn mux_pins(
-    kernel: &mut Kernel,
-    window: &CapabilityHandle,
-    control: u64,
-    pins: &[u8],
-    function: u32,
-) -> bool {
-    let Some(before) = read_register(kernel, window, control) else {
-        return false;
-    };
-    let value = pins
-        .iter()
-        .fold(before, |acc, pin| with_pin_field(acc, *pin, function));
-    write_register(kernel, window, control, value)
-        && read_register(kernel, window, control) == Some(value)
-}
+impl pins::Registers for Pinctrl<'_> {
+    fn get(&mut self, register: Register) -> Option<u32> {
+        let window = self.window(register);
+        let reply = self.kernel.region_read(&window, register.offset, 4);
+        (reply.status == 0).then_some(reply.result as u32)
+    }
 
-/// Drives the codec reset line high, which releases the codec as the stock state does. The level
-/// is set before the pin becomes an output, so it never drives low on the way.
-fn release_codec_reset(kernel: &mut Kernel, window: &CapabilityHandle) -> bool {
-    let Some(data) = read_register(kernel, window, CODEC_PINS_GPG1_DAT) else {
-        return false;
-    };
-    write_register(
-        kernel,
-        window,
-        CODEC_PINS_GPG1_DAT,
-        data | (1 << CODEC_RESET_PIN),
-    ) && mux_pins(
-        kernel,
-        window,
-        CODEC_PINS_GPG1_CON,
-        &[CODEC_RESET_PIN],
-        OUTPUT_FUNCTION,
-    )
+    fn put(&mut self, register: Register, value: u32) -> bool {
+        let window = self.window(register);
+        self.kernel
+            .region_write(&window, register.offset, 4, u64::from(value))
+            .status
+            == 0
+    }
 }
 
 fn report_pin_step(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], routed: bool) {
@@ -289,28 +250,38 @@ fn report_pin_step(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], 
 fn route_pins(
     kernel: &mut Kernel,
     console: CapabilityHandle,
-    codec_pins: &CapabilityHandle,
-    amp_pins: &CapabilityHandle,
+    codec: &CapabilityHandle,
+    amp: &CapabilityHandle,
 ) -> bool {
-    let spi = mux_pins(
-        kernel,
-        codec_pins,
-        CODEC_PINS_GPP0_CON,
-        &CODEC_SPI_PINS,
-        SPI_FUNCTION,
+    let spi = pins::mux(
+        &mut Pinctrl {
+            kernel: &mut *kernel,
+            codec,
+            amp,
+        },
+        pins::CODEC_GPP0_CON,
+        &pins::CODEC_SPI_PINS,
+        pins::SPI_FUNCTION,
     );
     report_pin_step(kernel, console, b"codec spi pins", spi);
-    let reset = release_codec_reset(kernel, codec_pins);
+    let reset = pins::release_codec_reset(&mut Pinctrl {
+        kernel: &mut *kernel,
+        codec,
+        amp,
+    });
     report_pin_step(kernel, console, b"codec reset", reset);
-    let amp = mux_pins(
-        kernel,
-        amp_pins,
-        AMP_PINS_GPP4_CON,
-        &AMP_I2C_PINS,
-        I2C_FUNCTION,
+    let amp_pins = pins::mux(
+        &mut Pinctrl {
+            kernel: &mut *kernel,
+            codec,
+            amp,
+        },
+        pins::AMP_GPP4_CON,
+        &pins::AMP_I2C_PINS,
+        pins::I2C_FUNCTION,
     );
-    report_pin_step(kernel, console, b"amp i2c pins", amp);
-    spi && reset && amp
+    report_pin_step(kernel, console, b"amp i2c pins", amp_pins);
+    spi && reset && amp_pins
 }
 
 fn hex_byte(value: u8) -> [u8; 2] {
