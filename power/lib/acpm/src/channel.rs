@@ -10,11 +10,14 @@ use crate::request::{
 const FRAMEWORK_OFFSET: u64 = 0x7F00;
 /// Field offsets of `struct acpm_framework` (fw_header/framework.h): the table of channels and
 /// the number of application channels.
+const FRAMEWORK_PLUGINS: u64 = 0;
+const FRAMEWORK_PLUGIN_COUNT: u64 = 4;
 const FRAMEWORK_CHANNELS: u64 = 8;
 const FRAMEWORK_AP_MAX: u64 = 24;
 /// Size of one `struct ipc_channel` in the firmware's table: four header words, the 13-word
 /// `channel_info`, and `ap_poll`. Entries are packed at this stride.
 const ENTRY_BYTES: u64 = 72;
+const PLUGIN_BYTES: u64 = 48;
 /// Field offsets inside one entry. The `ap_tx` queue is written by the application and the
 /// `ap_rx` queue by the firmware.
 const ENTRY_ID: u64 = 0;
@@ -80,6 +83,26 @@ pub enum Error {
 
 /// Ring slots a snapshot holds. The S9 channel 2 ring has five.
 pub const RING_SNAPSHOT_SLOTS: usize = 8;
+
+/// Plugin table slots read; a firmware reporting more plugins than this is refused.
+pub const PLUGIN_SLOTS: usize = 16;
+
+/// One plugin of the firmware, from `struct plugin`. `name` is the first 16 bytes at `fw_name`.
+#[derive(Clone, Copy, Default)]
+pub struct Plugin {
+    pub id: u32,
+    pub base: u32,
+    pub is_attached: u32,
+    pub size: u32,
+    pub stay_attached: u32,
+    pub fw_name: u32,
+    pub name: [u32; 4],
+}
+
+pub struct Plugins {
+    pub count: u32,
+    pub entries: [Plugin; PLUGIN_SLOTS],
+}
 
 /// The receive ring at one instant: the pointer words and the first four words of each slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +277,42 @@ impl<M: Memory> Channel<M> {
     /// The first eight words of the firmware's framework header, as the firmware wrote them.
     pub fn framework(&mut self) -> Result<[u32; 8], Error> {
         sram_words(&mut self.memory, FRAMEWORK_OFFSET)
+    }
+
+    /// The firmware's plugin table, read from the framework header's plugin pointer and count.
+    pub fn plugins(&mut self) -> Result<Plugins, Error> {
+        let table = u64::from(word(
+            &mut self.memory,
+            Region::Sram,
+            FRAMEWORK_OFFSET + FRAMEWORK_PLUGINS,
+        )?);
+        let count = word(
+            &mut self.memory,
+            Region::Sram,
+            FRAMEWORK_OFFSET + FRAMEWORK_PLUGIN_COUNT,
+        )?;
+        if count as usize > PLUGIN_SLOTS {
+            return Err(Error::BadTable {
+                check: "plugin count past the table slots",
+                value: count,
+                limit: PLUGIN_SLOTS as u32,
+            });
+        }
+        let mut entries = [Plugin::default(); PLUGIN_SLOTS];
+        for (index, slot) in entries.iter_mut().enumerate().take(count as usize) {
+            let at = table + index as u64 * PLUGIN_BYTES;
+            let fw_name = word(&mut self.memory, Region::Sram, at + 44)?;
+            *slot = Plugin {
+                id: word(&mut self.memory, Region::Sram, at)?,
+                base: word(&mut self.memory, Region::Sram, at + 4)?,
+                is_attached: word(&mut self.memory, Region::Sram, at + 32)? & 0xFF,
+                size: word(&mut self.memory, Region::Sram, at + 36)?,
+                stay_attached: word(&mut self.memory, Region::Sram, at + 40)? & 0xFF,
+                fw_name,
+                name: sram_words(&mut self.memory, u64::from(fw_name))?,
+            };
+        }
+        Ok(Plugins { count, entries })
     }
 
     /// Reads one PMIC register.
