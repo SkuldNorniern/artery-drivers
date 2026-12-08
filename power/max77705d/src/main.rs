@@ -11,7 +11,7 @@ use artery_abi::wait::CapabilityHandle;
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
 use controlport::channel::send_service;
-use hsi2c::master::{Error as BusError, Master, Registers};
+use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use max77705d::decode::{self, Sample};
 
 const GAUGE_ADDRESS: u8 = 0x36;
@@ -49,11 +49,18 @@ fn clock() -> u64 {
     time::monotonic_ns().unwrap_or(u64::MAX)
 }
 
+/// The fuel gauge shares the PMIC bus, `hsi2c@14360000`, whose device tree node sets neither
+/// `samsung,reset-before-trans` nor `samsung,stop-after-trans`.
+const FUEL_GAUGE_BUS: BusPolicy = BusPolicy {
+    reset_before_message: false,
+    stop_after_message: false,
+};
+
 fn bus<'a>(
     kernel: &'a mut Kernel,
     window: &'a CapabilityHandle,
 ) -> Master<Region<'a>, fn() -> u64> {
-    Master::new(Region { kernel, window }, clock)
+    Master::new(Region { kernel, window }, clock, FUEL_GAUGE_BUS)
 }
 
 fn word<R: Registers, C: FnMut() -> u64>(
