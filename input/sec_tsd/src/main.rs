@@ -3,7 +3,7 @@
 
 use artery_panic as _;
 
-use acpm::channel::{DOORBELL_OFFSET, Error as AcpmError, Ring};
+use acpm::channel::{DOORBELL_OFFSET, Error as AcpmError, MAILBOX_REGISTERS, Ring};
 use acpm::regulator::RailState;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
@@ -859,6 +859,75 @@ fn log_reply(
     );
 }
 
+/// Channel 2 as the first request left it, read in the same window as the request: the transmit
+/// ring and its first element, the mailbox right after the doorbell and now, and the interrupt
+/// status.
+struct AfterRequest {
+    tx: Result<Ring, AcpmError>,
+    element: Result<[u32; 4], AcpmError>,
+    mailbox: Result<[u32; 6], AcpmError>,
+    doorbell_mailbox: [u32; 6],
+    status: Result<u32, AcpmError>,
+}
+
+fn log_after_request(kernel: &mut Kernel, console: CapabilityHandle, after: AfterRequest) {
+    log_ring(kernel, console, b"tx after request", after.tx);
+    match after.element {
+        Ok(words) => {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: channel 2 tx element 0 words 0x"),
+                    Part::Text(&hex_digits(words[0])),
+                    Part::Text(b" 0x"),
+                    Part::Text(&hex_digits(words[1])),
+                    Part::Text(b" 0x"),
+                    Part::Text(&hex_digits(words[2])),
+                    Part::Text(b" 0x"),
+                    Part::Text(&hex_digits(words[3])),
+                    Part::Text(b"\n"),
+                ],
+            );
+        }
+        Err(error) => rails_refused(kernel, console, b"element not read", error),
+    }
+    match after.status {
+        Ok(status) => {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: channel 2 interrupt status 0x"),
+                    Part::Text(&hex_digits(status)),
+                    Part::Text(b" after the first request\n"),
+                ],
+            );
+        }
+        Err(error) => rails_refused(kernel, console, b"status not read", error),
+    }
+    match after.mailbox {
+        Ok(now) => {
+            for (index, (name, _)) in MAILBOX_REGISTERS.iter().enumerate() {
+                write(
+                    kernel,
+                    console,
+                    &[
+                        Part::Text(b"sec_ts: mailbox "),
+                        Part::Text(name.as_bytes()),
+                        Part::Text(b" at doorbell 0x"),
+                        Part::Text(&hex_digits(after.doorbell_mailbox[index])),
+                        Part::Text(b" after timeout 0x"),
+                        Part::Text(&hex_digits(now[index])),
+                        Part::Text(b"\n"),
+                    ],
+                );
+            }
+        }
+        Err(error) => rails_refused(kernel, console, b"mailbox not read", error),
+    }
+}
+
 /// Logs one ring of channel 2 as the firmware left it: base, front and rear pointers, and the
 /// queue length and element size.
 fn log_ring(
@@ -903,16 +972,21 @@ fn bring_up_touch_rails(
 ) -> bool {
     let rails = [rails::IO, rails::ANALOG];
     let before = match with_rails(kernel, mailbox, sram, |channel| {
-        (
-            channel.tx_ring(),
-            channel.rx_ring(),
-            channel.doorbell_word(),
-            channel.discarded_replies(),
-            rails.map(|rail| rails::state(channel, rail)),
-            channel.interrupt_status(),
-        )
+        let tx = channel.tx_ring();
+        let rx = channel.rx_ring();
+        let doorbell = channel.doorbell_word();
+        let discarded = channel.discarded_replies();
+        let exchanges = rails.map(|rail| rails::state(channel, rail));
+        let after = AfterRequest {
+            tx: channel.tx_ring(),
+            element: channel.tx_element(0),
+            mailbox: channel.mailbox(),
+            doorbell_mailbox: channel.doorbell_mailbox(),
+            status: channel.interrupt_status(),
+        };
+        (tx, rx, doorbell, discarded, exchanges, after)
     }) {
-        Ok((tx, rx, doorbell, discarded, exchanges, status)) => {
+        Ok((tx, rx, doorbell, discarded, exchanges, after)) => {
             write(
                 kernel,
                 console,
@@ -924,20 +998,7 @@ fn bring_up_touch_rails(
             );
             log_ring(kernel, console, b"tx", tx);
             log_ring(kernel, console, b"rx", rx);
-            match status {
-                Ok(status) => {
-                    write(
-                        kernel,
-                        console,
-                        &[
-                            Part::Text(b"sec_ts: channel 2 interrupt status 0x"),
-                            Part::Text(&hex_digits(status)),
-                            Part::Text(b" after the first request\n"),
-                        ],
-                    );
-                }
-                Err(error) => rails_refused(kernel, console, b"status not read", error),
-            }
+            log_after_request(kernel, console, after);
             write(
                 kernel,
                 console,
