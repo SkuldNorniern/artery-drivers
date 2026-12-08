@@ -21,8 +21,8 @@ use artery_abi::input_source::SourceRecord;
 use artery_abi::kernel_state::KERNEL_STATE_INPUT_DRIVER_REASON_CAP;
 use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
 use artery_abi::wait::{
-    CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TIMEOUT_NONE,
-    WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
+    CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
+    WaitRegistration,
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, granted, kernel, require, time};
@@ -83,6 +83,11 @@ const CONTACTS: usize = 16;
 /// Move events logged before the per-contact rate limit applies, so a touch shows in the log.
 const FIRST_MOVES_LOGGED: u32 = 5;
 const UNDECODED_LOGGED: u32 = 2;
+/// Interval of the IRQ and touch-line report, and the delay after sensing before the one-time
+/// FIFO poll.
+const REPORT_INTERVAL_NS: u64 = 2_000_000_000;
+const FIFO_POLL_AFTER_NS: u64 = 10_000_000_000;
+const NANOS_PER_MILLI: u64 = 1_000_000;
 const MOVE_LOG_INTERVAL_NS: u64 = 100_000_000;
 const TOUCH_PIN: u8 = 0;
 const FIRST_INTERRUPT_WAIT_MS: i64 = 1000;
@@ -1566,14 +1571,22 @@ fn main() -> ! {
     let mut contacts = Contacts::default();
     let mut interrupts_seen = false;
     let mut polling = false;
+    let mut irqs: u32 = 0;
+    let sensed_at = clock();
+    let first_deadline = sensed_at + FIRST_INTERRUPT_WAIT_MS as u64 * NANOS_PER_MILLI;
+    let mut next_report = sensed_at + REPORT_INTERVAL_NS;
+    let mut fifo_polled = false;
     loop {
         let mut events = [WaitEvent::empty(); 1];
+        let until_report = (next_report.saturating_sub(clock()) / NANOS_PER_MILLI).max(1) as i64;
         let timeout = if polling {
-            POLL_INTERVAL_MS
+            POLL_INTERVAL_MS.min(until_report)
         } else if interrupts_seen {
-            WAIT_TIMEOUT_NONE
+            until_report
         } else {
-            FIRST_INTERRUPT_WAIT_MS
+            (first_deadline.saturating_sub(clock()) / NANOS_PER_MILLI)
+                .max(1)
+                .min(until_report as u64) as i64
         };
         let reply = kernel.wait(&wait, &mut events, timeout);
         if reply.status != 0 {
@@ -1581,9 +1594,10 @@ fn main() -> ! {
         }
         let woke = reply.result != 0 && events[0].status == WAIT_STATUS_READY;
         if woke {
+            irqs += 1;
             interrupts_seen = true;
             polling = false;
-        } else if !interrupts_seen && !polling {
+        } else if !interrupts_seen && !polling && clock() >= first_deadline {
             polling = true;
             write(
                 &mut kernel,
@@ -1603,6 +1617,87 @@ fn main() -> ! {
                 b"sec_ts: the touch interrupt could not be acknowledged\n",
             );
         }
+        if clock() >= next_report {
+            next_report += REPORT_INTERVAL_NS;
+            log_irq_state(&mut kernel, console, &pins, irqs);
+        }
+        if !fifo_polled && clock() >= sensed_at + FIFO_POLL_AFTER_NS {
+            fifo_polled = true;
+            poll_fifo(&mut kernel, console, &window, &source, &mut contacts);
+        }
+    }
+}
+
+/// Logs the IRQs the driver has woken on, the touch line level and the wakeup pend and mask
+/// words of GPA1, which carry the touch pin's EINT bit.
+fn log_irq_state(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    pins: &CapabilityHandle,
+    irqs: u32,
+) {
+    let line = touch_line(kernel, pins);
+    let (mask, pend) = {
+        let mut window = Window {
+            kernel: &mut *kernel,
+            window: pins,
+        };
+        (
+            window.get(GPA1.wakeup_mask()),
+            window.get(GPA1.wakeup_pend()),
+        )
+    };
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: irq count "),
+            Part::Number(irqs),
+            Part::Text(b" touch line "),
+            Part::Text(match line {
+                Some(Level::High) => b"high",
+                Some(Level::Low) => b"low",
+                None => b"unknown",
+            }),
+            Part::Text(b" eint mask 0x"),
+            Part::Text(&hex_text(mask)),
+            Part::Text(b" pend 0x"),
+            Part::Text(&hex_text(pend)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
+/// One event read, made whether or not an interrupt came: logs the left event count, which the
+/// stock driver reads from the last byte, and the event's meaning and bytes.
+fn poll_fifo(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    window: &CapabilityHandle,
+    source: &CapabilityHandle,
+    contacts: &mut Contacts,
+) {
+    let mut record = [0u8; EVENT_BYTES];
+    if read_chip(kernel, window, OPCODE_READ_ONE_EVENT, &mut record).is_err() {
+        write(
+            kernel,
+            console,
+            &[Part::Text(b"sec_ts: fifo poll refused\n")],
+        );
+        return;
+    }
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: fifo poll left 0x"),
+            Part::Text(&hex_digits(u32::from(record[7] & 0x3F))),
+            Part::Text(b"\n"),
+        ],
+    );
+    log_bytes(kernel, console, event::describe(&record), &record);
+    if let Some(touch) = event::decode(&record) {
+        report(kernel, console, source, contacts, touch);
     }
 }
 
@@ -1659,12 +1754,7 @@ fn drain(
             None => {
                 if contacts.undecoded_logged < UNDECODED_LOGGED {
                     contacts.undecoded_logged += 1;
-                    log_bytes(
-                        kernel,
-                        console,
-                        b"sec_ts: unknown event skipped, bytes",
-                        &record,
-                    );
+                    log_bytes(kernel, console, event::describe(&record), &record);
                 }
             }
         }

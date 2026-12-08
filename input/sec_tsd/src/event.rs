@@ -5,6 +5,10 @@ pub const EVENT_BYTES: usize = 8;
 pub const RAW_EXTENT: u32 = 4096;
 
 const EVENT_COORDINATE: u8 = 0;
+const EVENT_STATUS: u8 = 1;
+/// Status id of the vendor event that reports a change of controller state, stock
+/// `SEC_TS_VENDOR_STATE_CHANGED`.
+const VENDOR_STATE_CHANGED: u8 = 0x61;
 const ACTION_PRESS: u8 = 1;
 const ACTION_MOVE: u8 = 2;
 const ACTION_RELEASE: u8 = 3;
@@ -32,6 +36,27 @@ pub fn axis_records() -> [SourceRecord; 2] {
         min: 0,
         max,
     })
+}
+
+/// Names an event by its stock meaning, as `sec_ts_read_event` classifies it: the low two bits
+/// of the first byte give the event id, and for a status event bits 2..6 give its type.
+pub fn describe(record: &[u8; EVENT_BYTES]) -> &'static [u8] {
+    match record[0] & 0b11 {
+        EVENT_COORDINATE => b"sec_ts: event coordinate, bytes",
+        EVENT_STATUS => match (record[0] >> 2) & 0xF {
+            0 => b"sec_ts: event status command driven, bytes",
+            1 => b"sec_ts: event status error, bytes",
+            2 => b"sec_ts: event status info, bytes",
+            3 => b"sec_ts: event status user input, bytes",
+            6 => b"sec_ts: event status sponge info, bytes",
+            7 if record[1] == VENDOR_STATE_CHANGED => {
+                b"sec_ts: event status vendor state changed, bytes"
+            }
+            7 => b"sec_ts: event status vendor info, bytes",
+            _ => b"sec_ts: event status other, bytes",
+        },
+        _ => b"sec_ts: event other kind, bytes",
+    }
 }
 
 pub fn decode(bytes: &[u8]) -> Option<Touch> {
@@ -92,6 +117,15 @@ mod tests {
     fn a_record_that_is_not_eight_bytes_is_refused() {
         assert_eq!(decode(&[0x44; 7]), None);
         assert_eq!(decode(&[0x44; 9]), None);
+    }
+
+    #[test]
+    fn a_vendor_state_change_is_named_by_the_status_it_reports() {
+        let bytes = [0x1d, 0x61, 0x02, 0x02, 0x03, 0, 0, 0];
+        assert_eq!(
+            describe(&bytes),
+            b"sec_ts: event status vendor state changed, bytes"
+        );
     }
 
     #[test]
