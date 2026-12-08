@@ -14,7 +14,7 @@ const FRAMEWORK_CHANNELS: u64 = 8;
 const FRAMEWORK_AP_MAX: u64 = 24;
 /// Size and field offsets of one `struct ipc_channel`. The `ap_tx` queue is written by the
 /// application and the `ap_rx` queue by the firmware.
-const ENTRY_BYTES: u64 = 72;
+const ENTRY_BYTES: u64 = 64;
 const ENTRY_ID: u64 = 0;
 const ENTRY_AP_TX_REAR: u64 = 16;
 const ENTRY_AP_TX_FRONT: u64 = 20;
@@ -404,5 +404,35 @@ mod tests {
         firmware.set(RX_FRONT, 1);
         let mut channel = Channel::open(firmware, 2).unwrap_or_else(|_| panic!());
         assert_eq!(channel.read(0, 0x6C), Ok(0x2C));
+    }
+
+    /// The firmware packs its channel table at the size of `struct ipc_channel`, so a channel
+    /// after the first is found at that stride and not at any other.
+    #[test]
+    fn a_channel_after_the_first_is_found_at_the_table_stride() {
+        const FIRMWARE_ENTRY_BYTES: u64 = 64;
+        let mut firmware = Firmware::new(volts_selector);
+        let first = TABLE;
+        let second = TABLE + FIRMWARE_ENTRY_BYTES;
+        for field in [
+            ENTRY_ID,
+            ENTRY_AP_TX_REAR,
+            ENTRY_AP_TX_FRONT,
+            ENTRY_AP_TX_BASE,
+            ENTRY_AP_RX_REAR,
+            ENTRY_AP_RX_FRONT,
+            ENTRY_AP_RX_BASE,
+            ENTRY_QUEUE_LEN,
+            ENTRY_ELEM_BYTES,
+        ] {
+            let value = firmware.at(first + field);
+            firmware.set(second + field, value);
+            firmware.set(first + field, 0);
+        }
+        firmware.set(FRAMEWORK_OFFSET + FRAMEWORK_AP_MAX, 2);
+
+        let channel = Channel::open(firmware, 2).expect("channel 2 is the second table entry");
+        assert_eq!(channel.tx.base, TX_BASE);
+        assert_eq!(channel.rx.base, RX_BASE);
     }
 }
