@@ -83,6 +83,19 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_gpios_report_the_consumer_volume_usages_on_their_own_pins() {
+        let of = |name: &str| {
+            let key = KEYS
+                .iter()
+                .find(|key| key.name == name)
+                .unwrap_or_else(|| panic!("{name} is in the table"));
+            (key.bank, key.pin, key.page, key.usage)
+        };
+        assert_eq!(of("VOLUP"), (GPA0, 3, INPUT_PAGE_CONSUMER, 0xE9));
+        assert_eq!(of("VOLDOWN"), (GPA0, 4, INPUT_PAGE_CONSUMER, 0xEA));
+    }
+
+    #[test]
     fn every_key_usage_is_accepted_by_the_input_source_codespaces() {
         for key in KEYS {
             assert!(key_codespace(key.page, key.usage).is_some(), "{}", key.name);
