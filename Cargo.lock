@@ -622,6 +622,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "artery-syscall",
+ "controlport",
  "eint",
 ]
 
@@ -1248,6 +1249,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "artery-syscall",
+ "controlport",
  "eint",
  "hsi2c",
 ]
