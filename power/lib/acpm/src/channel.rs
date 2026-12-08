@@ -32,6 +32,16 @@ const ENTRY_ELEM_BYTES: u64 = 56;
 pub const DOORBELL_OFFSET: u32 = 0x08;
 const MAILBOX_INTCR1: u64 = 0x20;
 const MAILBOX_INTSR1: u64 = 0x28;
+
+/// The mailbox registers the diagnostic reads, with their names as the stock header gives them.
+pub const MAILBOX_REGISTERS: [(&str, u64); 6] = [
+    ("INTGR0", 0x08),
+    ("INTSR0", 0x14),
+    ("INTMSR0", 0x18),
+    ("INTGR1", 0x1C),
+    ("INTSR1", 0x28),
+    ("INTMSR1", 0x2C),
+];
 /// Sequence numbers run 1..=SEQ_LAST; the firmware echoes them in its reply.
 const SEQ_LAST: u32 = 63;
 /// Queue checks before the reply is given up on. A reply comes in microseconds.
@@ -95,6 +105,7 @@ pub struct Channel<M> {
     seq: u32,
     last: Option<[u32; 2]>,
     discarded: u32,
+    doorbell_mailbox: [u32; 6],
 }
 
 fn word<M: Memory>(memory: &mut M, region: Region, offset: u64) -> Result<u32, Error> {
@@ -188,6 +199,7 @@ impl<M: Memory> Channel<M> {
                 seq: 0,
                 last: None,
                 discarded: 0,
+                doorbell_mailbox: [0; 6],
             };
             channel.discard_queued_replies()?;
             return Ok(channel);
@@ -264,6 +276,31 @@ impl<M: Memory> Channel<M> {
         (1 << self.id) << 16
     }
 
+    /// The mailbox registers in `MAILBOX_REGISTERS` order, read right after the doorbell of the
+    /// last request was written.
+    pub fn doorbell_mailbox(&self) -> [u32; 6] {
+        self.doorbell_mailbox
+    }
+
+    /// The mailbox registers in `MAILBOX_REGISTERS` order, as they are now.
+    pub fn mailbox(&mut self) -> Result<[u32; 6], Error> {
+        let mut registers = [0; 6];
+        for (value, (_, offset)) in registers.iter_mut().zip(MAILBOX_REGISTERS) {
+            *value = word(&mut self.memory, Region::Mailbox, offset)?;
+        }
+        Ok(registers)
+    }
+
+    /// The first four words of transmit element `index`, as the firmware leaves them.
+    pub fn tx_element(&mut self, index: u32) -> Result<[u32; 4], Error> {
+        let slot = self.tx.base + u64::from(index) * self.tx.elem;
+        let mut words = [0; 4];
+        for (offset, value) in words.iter_mut().enumerate() {
+            *value = word(&mut self.memory, Region::Sram, slot + 4 * offset as u64)?;
+        }
+        Ok(words)
+    }
+
     /// The mailbox interrupt status word. Bit `id` is set when the firmware has posted a reply
     /// for this channel.
     pub fn interrupt_status(&mut self) -> Result<u32, Error> {
@@ -299,6 +336,7 @@ impl<M: Memory> Channel<M> {
         };
         self.last = None;
         self.push([first | (self.seq << SEQ_SHIFT), second])?;
+        self.doorbell_mailbox = self.mailbox()?;
         let reply = self.pop(self.seq)?;
         self.last = Some(reply);
         Ok(reply[1])
