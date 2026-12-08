@@ -1,3 +1,4 @@
+role power
 # The console the readings are logged on when the bus or the report fails.
 required console console read,write
 # The register window of the controller on the bus the PMIC and its fuel gauge share.

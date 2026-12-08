@@ -1,6 +1,6 @@
 name = "max77705d"
 class = "power"
-role = "other"
+role = "power"
 arch = ["aarch64"]
 interface = "none"
 match = ["dt:samsung,exynos5-hsi2c@14360000"]
