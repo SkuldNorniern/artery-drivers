@@ -18,6 +18,11 @@ const FRAMEWORK_AP_MAX: u64 = 24;
 /// `channel_info`, and `ap_poll`. Entries are packed at this stride.
 const ENTRY_BYTES: u64 = 72;
 const PLUGIN_BYTES: u64 = 48;
+const NAME_BYTES: u64 = 16;
+
+/// The length of the ACPM SRAM window the driver is granted. Firmware pointers are offsets into it,
+/// and a read past it, or at an offset the bus does not back, is never made.
+pub const SRAM_WINDOW_BYTES: u64 = 0x3_0000;
 /// Field offsets inside one entry. The `ap_tx` queue is written by the application and the
 /// `ap_rx` queue by the firmware.
 const ENTRY_ID: u64 = 0;
@@ -87,7 +92,8 @@ pub const RING_SNAPSHOT_SLOTS: usize = 8;
 /// Plugin table slots read; a firmware reporting more plugins than this is refused.
 pub const PLUGIN_SLOTS: usize = 16;
 
-/// One plugin of the firmware, from `struct plugin`. `name` is the first 16 bytes at `fw_name`.
+/// One plugin of the firmware, from `struct plugin`. `name` holds the first 16 bytes at `fw_name`,
+/// and is `None` when the plugin names no firmware (a zero `fw_name`).
 #[derive(Clone, Copy, Default)]
 pub struct Plugin {
     pub id: u32,
@@ -96,7 +102,7 @@ pub struct Plugin {
     pub size: u32,
     pub stay_attached: u32,
     pub fw_name: u32,
-    pub name: [u32; 4],
+    pub name: Option<[u32; 4]>,
 }
 
 pub struct Plugins {
@@ -298,10 +304,28 @@ impl<M: Memory> Channel<M> {
                 limit: PLUGIN_SLOTS as u32,
             });
         }
+        if table + u64::from(count) * PLUGIN_BYTES > SRAM_WINDOW_BYTES {
+            return Err(Error::BadTable {
+                check: "plugin table past the SRAM window",
+                value: table as u32,
+                limit: SRAM_WINDOW_BYTES as u32,
+            });
+        }
         let mut entries = [Plugin::default(); PLUGIN_SLOTS];
         for (index, slot) in entries.iter_mut().enumerate().take(count as usize) {
             let at = table + index as u64 * PLUGIN_BYTES;
             let fw_name = word(&mut self.memory, Region::Sram, at + 44)?;
+            let name = match u64::from(fw_name) {
+                0 => None,
+                offset if offset + NAME_BYTES > SRAM_WINDOW_BYTES => {
+                    return Err(Error::BadTable {
+                        check: "plugin name past the SRAM window",
+                        value: fw_name,
+                        limit: SRAM_WINDOW_BYTES as u32,
+                    });
+                }
+                offset => Some(sram_words(&mut self.memory, offset)?),
+            };
             *slot = Plugin {
                 id: word(&mut self.memory, Region::Sram, at)?,
                 base: word(&mut self.memory, Region::Sram, at + 4)?,
@@ -309,7 +333,7 @@ impl<M: Memory> Channel<M> {
                 size: word(&mut self.memory, Region::Sram, at + 36)?,
                 stay_attached: word(&mut self.memory, Region::Sram, at + 40)? & 0xFF,
                 fw_name,
-                name: sram_words(&mut self.memory, u64::from(fw_name))?,
+                name,
             };
         }
         Ok(Plugins { count, entries })
@@ -687,6 +711,40 @@ mod tests {
         firmware.set(RX_FRONT, 1);
         let mut channel = Channel::open(firmware, 2).unwrap_or_else(|_| panic!());
         assert_eq!(channel.read(0, 0x6C), Ok(0x2C));
+    }
+
+    const PLUGIN_TABLE: u64 = 0x800;
+
+    fn firmware_with_one_plugin(fw_name: u32) -> Firmware {
+        let mut firmware = Firmware::new(volts_selector);
+        firmware.set(FRAMEWORK_OFFSET + FRAMEWORK_PLUGINS, PLUGIN_TABLE as u32);
+        firmware.set(FRAMEWORK_OFFSET + FRAMEWORK_PLUGIN_COUNT, 1);
+        firmware.set(PLUGIN_TABLE + 44, fw_name);
+        firmware
+    }
+
+    // A plugin whose name would be read past the SRAM window is refused before the read is made.
+    #[test]
+    fn a_plugin_name_past_the_sram_window_is_refused() {
+        let firmware = firmware_with_one_plugin((SRAM_WINDOW_BYTES - 4) as u32);
+        let mut channel = Channel::open(firmware, 2).unwrap_or_else(|_| panic!());
+        assert!(matches!(
+            channel.plugins(),
+            Err(Error::BadTable {
+                check: "plugin name past the SRAM window",
+                ..
+            })
+        ));
+    }
+
+    // A plugin that names no firmware reports no name, and its zero pointer is never read.
+    #[test]
+    fn a_plugin_with_no_firmware_name_reports_no_name() {
+        let mut channel =
+            Channel::open(firmware_with_one_plugin(0), 2).unwrap_or_else(|_| panic!());
+        let plugins = channel.plugins().unwrap_or_else(|_| panic!());
+        assert_eq!(plugins.count, 1);
+        assert_eq!(plugins.entries[0].name, None);
     }
 
     /// The firmware packs its channel table at the size of `struct ipc_channel`, so a channel

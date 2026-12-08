@@ -1120,23 +1120,34 @@ fn log_plugins(kernel: &mut Kernel, console: CapabilityHandle, owner: u32, plugi
                 Part::Text(b"\n"),
             ],
         );
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: plugin slot "),
-                Part::Number(index as u32),
-                Part::Text(b" name words 0x"),
-                Part::Text(&hex_digits(plugin.name[0])),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(plugin.name[1])),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(plugin.name[2])),
-                Part::Text(b" 0x"),
-                Part::Text(&hex_digits(plugin.name[3])),
-                Part::Text(b"\n"),
-            ],
-        );
+        let _ = match plugin.name {
+            None => write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: plugin slot "),
+                    Part::Number(index as u32),
+                    Part::Text(b" names no firmware\n"),
+                ],
+            ),
+            Some(name) => write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: plugin slot "),
+                    Part::Number(index as u32),
+                    Part::Text(b" name words 0x"),
+                    Part::Text(&hex_digits(name[0])),
+                    Part::Text(b" 0x"),
+                    Part::Text(&hex_digits(name[1])),
+                    Part::Text(b" 0x"),
+                    Part::Text(&hex_digits(name[2])),
+                    Part::Text(b" 0x"),
+                    Part::Text(&hex_digits(name[3])),
+                    Part::Text(b"\n"),
+                ],
+            ),
+        };
     }
 }
 
