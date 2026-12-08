@@ -8,9 +8,11 @@ use acpm::regulator::{self, LDO35_CONTROL, LDO43_CONTROL, RailState};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 
-/// The S2MPS18 PMIC, as the ACPM firmware addresses it (`TYPE_S2MPS18` of the vendor driver).
+/// The S2MPS18 as the ACPM type field: its I2C address, the `reg = <0x00>` of its stock
+/// device-tree node. The vendor `s2mps18_core.c` passes `i2c->addr` as the type.
 const PMIC_TYPE: u8 = 0;
-/// The IPC channel of the S2MPS18, the `acpm-ipc-channel` of its device-tree node.
+/// The ACPM IPC channel: the `acpm-ipc-channel = <0x02>` of the same node, which the vendor
+/// `acpm_ipc_request_channel` resolves.
 const CHANNEL: u32 = 2;
 
 /// A touch rail as the stock device tree describes it: its control register, the regulator
