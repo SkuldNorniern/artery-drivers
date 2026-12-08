@@ -4,8 +4,12 @@
 use artery_panic as _;
 
 use aboxd::madera;
+use aboxd::rails::{self as codec, CODEC_1P2, CODEC_1P8, Windows};
+use acpm::channel::Error as AcpmError;
+use acpm::rail::{self, Rail};
 use artery_abi::capability::{
     CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2, CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4,
+    CAPABILITY_DT_REGION_5, CAPABILITY_DT_REGION_6,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::wait::CapabilityHandle;
@@ -32,6 +36,11 @@ const EXIT_SPI_MODE: i32 = 10;
 const EXIT_I2C_MODE: i32 = 11;
 const EXIT_CODEC_READ: i32 = 12;
 const EXIT_AMP_READ: i32 = 13;
+const EXIT_RAILS: i32 = 14;
+/// The codec rails are enabled in this order and each is given this long to settle. LDO34 has a
+/// 5 ms enable ramp in the stock device tree.
+const CODEC_RAILS: [Rail; 2] = [CODEC_1P8, CODEC_1P2];
+const RAIL_SETTLE_MS: u64 = 10;
 
 struct Region<'a> {
     kernel: &'a mut Kernel,
@@ -99,6 +108,95 @@ fn read_amp_revisions(kernel: &mut Kernel, window: &CapabilityHandle) -> Result<
     Ok(revisions)
 }
 
+fn acpm_text(error: AcpmError) -> &'static [u8] {
+    match error {
+        AcpmError::Memory => b"window refused",
+        AcpmError::NoChannel => b"channel 2 not in the firmware table",
+        AcpmError::BadTable { .. } => b"channel table malformed",
+        AcpmError::QueueFull => b"request queue full",
+        AcpmError::Timeout => b"no reply from the firmware",
+        AcpmError::Refused(_) => b"firmware refused the request",
+        AcpmError::OutOfRange => b"voltage is not a regulator step",
+    }
+}
+
+fn rail_step<R>(
+    kernel: &mut Kernel,
+    mailbox: &CapabilityHandle,
+    sram: &CapabilityHandle,
+    step: impl FnOnce(&mut codec::Codec<'_>) -> Result<R, AcpmError>,
+) -> Result<R, AcpmError> {
+    let windows = Windows {
+        kernel,
+        mailbox,
+        sram,
+    };
+    let mut channel = codec::open(windows)?;
+    step(&mut channel)
+}
+
+fn rail_refused(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    ldo: Rail,
+    step: &[u8],
+    error: AcpmError,
+) {
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"aboxd: "),
+            Part::Text(ldo.name.as_bytes()),
+            Part::Text(b" "),
+            Part::Text(step),
+            Part::Text(b" refused: "),
+            Part::Text(acpm_text(error)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
+/// Sets each codec rail to its stock voltage when it is not already there, then reads all of
+/// them back. The rails are powered before the codec is reached over SPI.
+fn bring_up_codec_rails(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    mailbox: &CapabilityHandle,
+    sram: &CapabilityHandle,
+) -> bool {
+    for ldo in CODEC_RAILS {
+        let state = match rail_step(kernel, mailbox, sram, |channel| rail::state(channel, ldo)) {
+            Ok(state) => state,
+            Err(error) => {
+                rail_refused(kernel, console, ldo, b"read", error);
+                return false;
+            }
+        };
+        if rail::at_target(state, ldo) {
+            continue;
+        }
+        if let Err(error) = rail_step(kernel, mailbox, sram, |channel| {
+            rail::set(channel, ldo, true)
+        }) {
+            rail_refused(kernel, console, ldo, b"enable", error);
+            return false;
+        }
+        let _ = kernel.wait_ms(RAIL_SETTLE_MS);
+    }
+    let mut ready = true;
+    for ldo in CODEC_RAILS {
+        match rail_step(kernel, mailbox, sram, |channel| rail::state(channel, ldo)) {
+            Ok(state) => ready &= rail::at_target(state, ldo),
+            Err(error) => {
+                rail_refused(kernel, console, ldo, b"readback", error);
+                return false;
+            }
+        }
+    }
+    ready
+}
+
 fn hex_byte(value: u8) -> [u8; 2] {
     let digits = b"0123456789abcdef";
     [
@@ -114,6 +212,17 @@ fn main() -> ! {
     let codec_usi = require(&mut kernel, CAPABILITY_DT_REGION_2);
     let amp = require(&mut kernel, CAPABILITY_DT_REGION_3);
     let amp_usi = require(&mut kernel, CAPABILITY_DT_REGION_4);
+
+    let mailbox = require(&mut kernel, CAPABILITY_DT_REGION_5);
+    let sram = require(&mut kernel, CAPABILITY_DT_REGION_6);
+    if !bring_up_codec_rails(&mut kernel, console, &mailbox, &sram) {
+        fail(
+            &mut kernel,
+            console,
+            b"aboxd: codec rails not at target\n",
+            EXIT_RAILS,
+        );
+    }
 
     if !select_function(&mut kernel, &codec_usi, USI_MODE_SPI) {
         fail(

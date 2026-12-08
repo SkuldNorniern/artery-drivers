@@ -6,6 +6,7 @@ version = 4
 name = "aboxd"
 version = "0.0.1"
 dependencies = [
+ "acpm",
  "artery-abi",
  "artery-pack",
  "artery-panic",
