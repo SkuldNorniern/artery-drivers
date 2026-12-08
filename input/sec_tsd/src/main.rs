@@ -3,9 +3,11 @@
 
 use artery_panic as _;
 
-use acpm::channel::{DOORBELL_OFFSET, Error as AcpmError, MAILBOX_REGISTERS, Ring};
-use acpm::request::{response_status, response_value};
+use acpm::channel::{
+    DOORBELL_OFFSET, Error as AcpmError, MAILBOX_REGISTERS, RING_SNAPSHOT_SLOTS, Ring, RxSnapshot,
+};
 use acpm::regulator::RailState;
+use acpm::request::{response_status, response_value};
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
     CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2,
@@ -828,9 +830,10 @@ fn log_reply(
     rail: &[u8],
     op: &[u8],
     reply: Option<[u32; 2]>,
+    rx: Result<RxSnapshot, AcpmError>,
 ) {
-    let Some([sequence, value]) = reply else {
-        write(
+    match reply {
+        None => write(
             kernel,
             console,
             &[
@@ -840,28 +843,87 @@ fn log_reply(
                 Part::Text(op),
                 Part::Text(b" reply none\n"),
             ],
-        );
-        return;
+        ),
+        Some([sequence, value]) => write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: rail "),
+                Part::Text(rail),
+                Part::Text(b" "),
+                Part::Text(op),
+                Part::Text(b" reply 0x"),
+                Part::Text(&hex_digits(sequence)),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(value)),
+                Part::Text(b" dest 0x"),
+                Part::Text(&hex_digits(u32::from(response_value(value)))),
+                Part::Text(b" return 0x"),
+                Part::Text(&hex_digits(u32::from(response_status(value)))),
+                Part::Text(b"\n"),
+            ],
+        ),
+    };
+    log_rx_ring(kernel, console, rail, op, rx);
+}
+
+/// Logs the receive ring as it stands: both pointers, then each slot's first four words.
+fn log_rx_ring(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    rail: &[u8],
+    op: &[u8],
+    rx: Result<RxSnapshot, AcpmError>,
+) {
+    let snapshot = match rx {
+        Ok(snapshot) => snapshot,
+        Err(error) => return rails_refused(kernel, console, b"rx ring not read", error),
     };
     write(
         kernel,
         console,
         &[
-            Part::Text(b"sec_ts: rail "),
+            Part::Text(b"sec_ts: rx ring "),
             Part::Text(rail),
             Part::Text(b" "),
             Part::Text(op),
-            Part::Text(b" reply 0x"),
-            Part::Text(&hex_digits(sequence)),
-            Part::Text(b" 0x"),
-            Part::Text(&hex_digits(value)),
-            Part::Text(b" dest 0x"),
-            Part::Text(&hex_digits(u32::from(response_value(value)))),
-            Part::Text(b" return 0x"),
-            Part::Text(&hex_digits(u32::from(response_status(value)))),
+            Part::Text(b" front 0x"),
+            Part::Text(&hex_digits(snapshot.front)),
+            Part::Text(b" rear 0x"),
+            Part::Text(&hex_digits(snapshot.rear)),
+            Part::Text(b" len 0x"),
+            Part::Text(&hex_digits(snapshot.len)),
             Part::Text(b"\n"),
         ],
     );
+    for (index, words) in snapshot
+        .elements
+        .iter()
+        .enumerate()
+        .take(snapshot.len.min(RING_SNAPSHOT_SLOTS as u32) as usize)
+    {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: rx ring "),
+                Part::Text(rail),
+                Part::Text(b" "),
+                Part::Text(op),
+                Part::Text(b" slot "),
+                Part::Number(index as u32),
+                Part::Text(b" words 0x"),
+                Part::Text(&hex_digits(words[0])),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(words[1])),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(words[2])),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(words[3])),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
 }
 
 /// Channel 2 as the first request left it, read in the same window as the request: the transmit
@@ -981,6 +1043,7 @@ fn bring_up_touch_rails(
         let rx = channel.rx_ring();
         let doorbell = channel.doorbell_word();
         let discarded = channel.discarded_replies();
+        let rx_before = channel.rx_snapshot();
         let exchanges = rails.map(|rail| rails::state(channel, rail));
         let after = AfterRequest {
             tx: channel.tx_ring(),
@@ -989,9 +1052,9 @@ fn bring_up_touch_rails(
             doorbell_mailbox: channel.doorbell_mailbox(),
             status: channel.interrupt_status(),
         };
-        (tx, rx, doorbell, discarded, exchanges, after)
+        (tx, rx, doorbell, discarded, rx_before, exchanges, after)
     }) {
-        Ok((tx, rx, doorbell, discarded, exchanges, after)) => {
+        Ok((tx, rx, doorbell, discarded, rx_before, exchanges, after)) => {
             write(
                 kernel,
                 console,
@@ -1003,6 +1066,13 @@ fn bring_up_touch_rails(
             );
             log_ring(kernel, console, b"tx", tx);
             log_ring(kernel, console, b"rx", rx);
+            log_rx_ring(
+                kernel,
+                console,
+                b"touch",
+                b"before first request",
+                rx_before,
+            );
             log_after_request(kernel, console, after);
             write(
                 kernel,
@@ -1029,6 +1099,7 @@ fn bring_up_touch_rails(
             rail.name.as_bytes(),
             b"read",
             exchange.reply,
+            exchange.rx,
         );
         let state = match exchange.outcome {
             Ok(state) => state,
@@ -1056,6 +1127,7 @@ fn bring_up_touch_rails(
             rail.name.as_bytes(),
             b"write",
             written.reply,
+            written.rx,
         );
         if let Err(error) = written.outcome {
             rails_refused(kernel, console, b"enable", error);
@@ -1090,6 +1162,7 @@ fn bring_up_touch_rails(
             rail.name.as_bytes(),
             b"readback",
             exchange.reply,
+            exchange.rx,
         );
         let state = match exchange.outcome {
             Ok(state) => state,
@@ -1113,6 +1186,7 @@ fn bring_up_touch_rails(
                         rail.name.as_bytes(),
                         b"write off",
                         exchange.reply,
+                        exchange.rx,
                     );
                 }
             }

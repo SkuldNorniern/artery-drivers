@@ -3,7 +3,7 @@
 //! and read back. The window handles come from the grants of the mailbox and the SRAM board
 //! windows.
 
-use acpm::channel::{Channel, Error, Memory, Region};
+use acpm::channel::{Channel, Error, Memory, Region, RxSnapshot};
 use acpm::regulator::{self, LDO35_CONTROL, LDO43_CONTROL, RailState};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
@@ -81,6 +81,7 @@ pub fn open(windows: Windows<'_>) -> Result<Touch<'_>, Error> {
 pub struct Exchange<T> {
     pub outcome: Result<T, Error>,
     pub reply: Option<[u32; 2]>,
+    pub rx: Result<RxSnapshot, Error>,
 }
 
 pub fn state(channel: &mut Touch<'_>, rail: Rail) -> Exchange<RailState> {
@@ -90,6 +91,7 @@ pub fn state(channel: &mut Touch<'_>, rail: Rail) -> Exchange<RailState> {
     Exchange {
         outcome,
         reply: channel.last_reply(),
+        rx: channel.rx_snapshot(),
     }
 }
 
@@ -99,12 +101,14 @@ pub fn set(channel: &mut Touch<'_>, rail: Rail, on: bool) -> Exchange<()> {
         return Exchange {
             outcome: Err(Error::OutOfRange),
             reply: None,
+            rx: channel.rx_snapshot(),
         };
     };
     let outcome = channel.write(PMIC_TYPE, rail.register, control);
     Exchange {
         outcome,
         reply: channel.last_reply(),
+        rx: channel.rx_snapshot(),
     }
 }
 
