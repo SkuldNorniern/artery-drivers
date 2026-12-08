@@ -75,16 +75,37 @@ pub fn open(windows: Windows<'_>) -> Result<Touch<'_>, Error> {
     Channel::open(windows, CHANNEL)
 }
 
-pub fn state(channel: &mut Touch<'_>, rail: Rail) -> Result<RailState, Error> {
-    let control = channel.read(PMIC_TYPE, rail.register)?;
-    Ok(regulator::decode(control, rail.minimum_uv))
+/// One request to the firmware: its outcome, and the two reply words the firmware wrote, which
+/// are kept for the log whether or not the outcome is an error. `reply` is `None` when no
+/// request was sent.
+pub struct Exchange<T> {
+    pub outcome: Result<T, Error>,
+    pub reply: Option<[u32; 2]>,
+}
+
+pub fn state(channel: &mut Touch<'_>, rail: Rail) -> Exchange<RailState> {
+    let outcome = channel
+        .read(PMIC_TYPE, rail.register)
+        .map(|control| regulator::decode(control, rail.minimum_uv));
+    Exchange {
+        outcome,
+        reply: Some(channel.last_reply()),
+    }
 }
 
 /// Sets the rail to its target voltage and enables it, or disables it and keeps the voltage.
-pub fn set(channel: &mut Touch<'_>, rail: Rail, on: bool) -> Result<(), Error> {
-    let control =
-        regulator::control(rail.target_uv, rail.minimum_uv, on).ok_or(Error::OutOfRange)?;
-    channel.write(PMIC_TYPE, rail.register, control)
+pub fn set(channel: &mut Touch<'_>, rail: Rail, on: bool) -> Exchange<()> {
+    let Some(control) = regulator::control(rail.target_uv, rail.minimum_uv, on) else {
+        return Exchange {
+            outcome: Err(Error::OutOfRange),
+            reply: None,
+        };
+    };
+    let outcome = channel.write(PMIC_TYPE, rail.register, control);
+    Exchange {
+        outcome,
+        reply: Some(channel.last_reply()),
+    }
 }
 
 /// Whether the rail reads back enabled at its target voltage.

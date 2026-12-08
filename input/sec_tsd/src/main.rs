@@ -759,6 +759,35 @@ fn rails_refused(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], er
     }
 }
 
+/// Logs the two reply words the firmware wrote for one request, so a read that returns an
+/// unexpected value shows what the firmware sent. Nothing is logged when no request was sent.
+fn log_reply(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    rail: &[u8],
+    op: &[u8],
+    reply: Option<[u32; 2]>,
+) {
+    let Some([sequence, value]) = reply else {
+        return;
+    };
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: rail "),
+            Part::Text(rail),
+            Part::Text(b" "),
+            Part::Text(op),
+            Part::Text(b" reply 0x"),
+            Part::Text(&hex_digits(sequence)),
+            Part::Text(b" 0x"),
+            Part::Text(&hex_digits(value)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
 /// Brings both touch rails up in the order the controller needs. Each rail that does not read
 /// back at its stock voltage is enabled, then both are read back. A rail that is still wrong
 /// after the write turns both rails off and stops the bring-up, so no rail is left half set.
@@ -772,14 +801,21 @@ fn bring_up_touch_rails(
     let before = match with_rails(kernel, mailbox, sram, |channel| {
         rails.map(|rail| rails::state(channel, rail))
     }) {
-        Ok(states) => states,
+        Ok(exchanges) => exchanges,
         Err(error) => {
             rails_refused(kernel, console, b"not opened", error);
             return false;
         }
     };
-    for (rail, state) in rails.iter().zip(before) {
-        let state = match state {
+    for (rail, exchange) in rails.iter().zip(before) {
+        log_reply(
+            kernel,
+            console,
+            rail.name.as_bytes(),
+            b"read",
+            exchange.reply,
+        );
+        let state = match exchange.outcome {
             Ok(state) => state,
             Err(error) => {
                 rails_refused(kernel, console, b"not read", error);
@@ -790,11 +826,23 @@ fn bring_up_touch_rails(
         if rails::at_target(state, *rail) {
             continue;
         }
-        let written = with_rails(kernel, mailbox, sram, |channel| {
+        let written = match with_rails(kernel, mailbox, sram, |channel| {
             rails::set(channel, *rail, true)
-        })
-        .and_then(|written| written);
-        if let Err(error) = written {
+        }) {
+            Ok(exchange) => exchange,
+            Err(error) => {
+                rails_refused(kernel, console, b"enable", error);
+                return false;
+            }
+        };
+        log_reply(
+            kernel,
+            console,
+            rail.name.as_bytes(),
+            b"write",
+            written.reply,
+        );
+        if let Err(error) = written.outcome {
             rails_refused(kernel, console, b"enable", error);
             return false;
         }
@@ -813,15 +861,22 @@ fn bring_up_touch_rails(
         rails.map(|rail| rails::state(channel, rail))
     });
     let after = match after {
-        Ok(states) => states,
+        Ok(exchanges) => exchanges,
         Err(error) => {
             rails_refused(kernel, console, b"readback not opened", error);
             return false;
         }
     };
     let mut ready = true;
-    for (rail, state) in rails.iter().zip(after) {
-        let state = match state {
+    for (rail, exchange) in rails.iter().zip(after) {
+        log_reply(
+            kernel,
+            console,
+            rail.name.as_bytes(),
+            b"readback",
+            exchange.reply,
+        );
+        let state = match exchange.outcome {
             Ok(state) => state,
             Err(error) => {
                 rails_refused(kernel, console, b"readback not read", error);
@@ -832,11 +887,22 @@ fn bring_up_touch_rails(
         ready &= rails::at_target(state, *rail);
     }
     if !ready {
-        let _ = with_rails(kernel, mailbox, sram, |channel| {
-            for rail in rails {
-                let _ = rails::set(channel, rail, false);
+        match with_rails(kernel, mailbox, sram, |channel| {
+            rails.map(|rail| rails::set(channel, rail, false))
+        }) {
+            Ok(exchanges) => {
+                for (rail, exchange) in rails.iter().zip(exchanges) {
+                    log_reply(
+                        kernel,
+                        console,
+                        rail.name.as_bytes(),
+                        b"write off",
+                        exchange.reply,
+                    );
+                }
             }
-        });
+            Err(error) => rails_refused(kernel, console, b"off not opened", error),
+        }
         write(
             kernel,
             console,
