@@ -73,6 +73,7 @@ pub struct Channel<M> {
     rx: Queue,
     seq: u32,
     last: [u32; 2],
+    discarded: u32,
 }
 
 fn word<M: Memory>(memory: &mut M, region: Region, offset: u64) -> Result<u32, Error> {
@@ -140,14 +141,17 @@ impl<M: Memory> Channel<M> {
                 ENTRY_AP_RX_FRONT,
                 ENTRY_AP_RX_BASE,
             )?;
-            return Ok(Self {
+            let mut channel = Self {
                 memory,
                 id,
                 tx,
                 rx,
                 seq: 0,
                 last: [0; 2],
-            });
+                discarded: 0,
+            };
+            channel.discard_queued_replies()?;
+            return Ok(channel);
         }
         Err(Error::NoChannel)
     }
@@ -167,6 +171,29 @@ impl<M: Memory> Channel<M> {
         match response_status(reply) {
             0 => Ok(()),
             status => Err(Error::Refused(status)),
+        }
+    }
+
+    /// Replies that were queued before this channel was opened and were discarded at open. A reply
+    /// matches a request by its sequence number, and this channel numbers its requests from 1, so
+    /// a reply left by an earlier owner could otherwise be taken as the answer to a new request.
+    pub fn discarded_replies(&self) -> u32 {
+        self.discarded
+    }
+
+    fn discard_queued_replies(&mut self) -> Result<(), Error> {
+        let rx = self.rx;
+        loop {
+            let front = word(&mut self.memory, Region::Sram, rx.front)?;
+            let rear = word(&mut self.memory, Region::Sram, rx.rear)?;
+            if front >= rx.len || rear >= rx.len {
+                return Err(Error::BadTable);
+            }
+            if rear == front {
+                return Ok(());
+            }
+            store(&mut self.memory, Region::Sram, rx.rear, (rear + 1) % rx.len)?;
+            self.discarded += 1;
         }
     }
 
@@ -355,8 +382,20 @@ mod tests {
         assert_eq!(channel.last_reply(), [1 << SEQ_SHIFT, 0x2C << 8]);
     }
 
-    // A reply left in the queue by an earlier request is consumed and skipped, so the value
-    // returned is never a previous request's answer.
+    // A reply left in the queue by an earlier owner, with the sequence number this channel
+    // is about to use, is discarded at open and never returned as the answer.
+    #[test]
+    fn a_reply_queued_before_open_with_the_next_sequence_is_not_the_answer() {
+        let mut firmware = Firmware::new(volts_selector);
+        firmware.set(RX_BASE, 1 << SEQ_SHIFT);
+        firmware.set(RX_BASE + 4, 0);
+        firmware.set(RX_FRONT, 1);
+        let mut channel = Channel::open(firmware, 2).unwrap_or_else(|_| panic!());
+        assert_eq!(channel.discarded_replies(), 1);
+        assert_eq!(channel.read(0, 0x6C), Ok(0x2C));
+    }
+
+    // A reply left in the queue by an earlier request
     #[test]
     fn a_stale_reply_ahead_of_the_answer_is_skipped() {
         let mut firmware = Firmware::new(volts_selector);
