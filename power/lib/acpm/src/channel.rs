@@ -72,6 +72,7 @@ pub struct Channel<M> {
     tx: Queue,
     rx: Queue,
     seq: u32,
+    last: [u32; 2],
 }
 
 fn word<M: Memory>(memory: &mut M, region: Region, offset: u64) -> Result<u32, Error> {
@@ -145,6 +146,7 @@ impl<M: Memory> Channel<M> {
                 tx,
                 rx,
                 seq: 0,
+                last: [0; 2],
             });
         }
         Err(Error::NoChannel)
@@ -168,6 +170,12 @@ impl<M: Memory> Channel<M> {
         }
     }
 
+    /// The two words of the reply to the last request, as the firmware wrote them, whether or
+    /// not the firmware refused it. Zero before the first request.
+    pub fn last_reply(&self) -> [u32; 2] {
+        self.last
+    }
+
     /// Sends one request with the next sequence number and returns the second word of its reply.
     fn exchange(&mut self, [first, second]: [u32; 2]) -> Result<u32, Error> {
         self.seq = if self.seq >= SEQ_LAST {
@@ -176,8 +184,8 @@ impl<M: Memory> Channel<M> {
             self.seq + 1
         };
         self.push([first | (self.seq << SEQ_SHIFT), second])?;
-        let [_, reply] = self.pop(self.seq)?;
-        Ok(reply)
+        self.last = self.pop(self.seq)?;
+        Ok(self.last[1])
     }
 
     fn push(&mut self, words: [u32; 2]) -> Result<(), Error> {
@@ -334,6 +342,17 @@ mod tests {
             Channel::open(Firmware::new(volts_selector), 2).unwrap_or_else(|_| panic!());
         assert_eq!(channel.read(0, 0x6C), Ok(0x2C));
         assert_eq!(channel.read(0, 0x74), Ok(0x30));
+    }
+
+    // The reply words of the last request are kept whole, so a caller can log what the firmware
+    // wrote even when the status refuses the request.
+    #[test]
+    fn the_last_reply_keeps_both_words_the_firmware_wrote() {
+        let mut channel =
+            Channel::open(Firmware::new(volts_selector), 2).unwrap_or_else(|_| panic!());
+        assert_eq!(channel.last_reply(), [0, 0]);
+        assert_eq!(channel.read(0, 0x6C), Ok(0x2C));
+        assert_eq!(channel.last_reply(), [1 << SEQ_SHIFT, 0x2C << 8]);
     }
 
     // A reply left in the queue by an earlier request is consumed and skipped, so the value
