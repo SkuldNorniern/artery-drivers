@@ -29,6 +29,20 @@ pub fn decode(control: u8, minimum_uv: u32) -> RailState {
     }
 }
 
+/// Enable field value that turns a rail on in normal mode (bits 7..6 = 0b11).
+pub const ON: u8 = 0xC0;
+
+/// The control value that sets a rail to `target_uv` and enables or disables it. `None` when
+/// `target_uv` is below the regulator minimum or is not a 25 mV step above it.
+pub fn control(target_uv: u32, minimum_uv: u32, on: bool) -> Option<u8> {
+    let steps = target_uv.checked_sub(minimum_uv)? / STEP_UV;
+    if target_uv.checked_sub(minimum_uv)? % STEP_UV != 0 || steps > u32::from(SELECTOR_MASK) {
+        return None;
+    }
+    let enable = if on { ON } else { 0 };
+    Some(enable | steps as u8)
+}
+
 /// LDO35 has the 0.7 V minimum range of the S2MPS18 LDO table.
 pub fn decode_ldo35(control: u8) -> RailState {
     decode(control, LDO_MIN1_UV)
@@ -42,6 +56,29 @@ pub fn decode_ldo43(control: u8) -> RailState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The touch rails of the stock tree: LDO35 is 1.8 V and LDO43 is 3.0 V, both with the
+    // regulator minimum of their range.
+    #[test]
+    fn the_touch_rails_are_set_to_the_voltages_the_stock_tree_gives() {
+        assert_eq!(control(1_800_000, LDO_MIN1_UV, true), Some(0xEC));
+        assert_eq!(control(3_000_000, LDO_MIN3_UV, true), Some(0xF0));
+        assert_eq!(decode_ldo35(0xEC).microvolts, 1_800_000);
+        assert!(decode_ldo35(0xEC).enabled);
+        assert_eq!(decode_ldo43(0xF0).microvolts, 3_000_000);
+    }
+
+    // A voltage off the 25 mV grid, or below the minimum, has no control value to write.
+    #[test]
+    fn a_voltage_off_the_grid_or_below_the_minimum_has_no_control_value() {
+        assert_eq!(control(1_810_000, LDO_MIN1_UV, true), None);
+        assert_eq!(control(1_000_000, LDO_MIN3_UV, true), None);
+    }
+
+    #[test]
+    fn a_disabled_control_value_keeps_the_selector_and_clears_the_enable_bits() {
+        assert_eq!(control(1_800_000, LDO_MIN1_UV, false), Some(0x2C));
+    }
 
     // The enable bits are 7..6 of the control register: any nonzero mode is on.
     #[test]

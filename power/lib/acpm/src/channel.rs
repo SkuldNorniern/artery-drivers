@@ -2,7 +2,9 @@
 //! SRAM window, and the doorbell and interrupt clear are registers of the ACPM mailbox window.
 //! The firmware's table gives the pointers, so no address is built into this crate.
 
-use crate::request::{SEQ_MASK, SEQ_SHIFT, read_words, response_status, response_value};
+use crate::request::{
+    SEQ_MASK, SEQ_SHIFT, read_words, response_status, response_value, write_words,
+};
 
 /// Offset of the framework table in the SRAM window (`initdata-base` of the DT node).
 const FRAMEWORK_OFFSET: u64 = 0x7F00;
@@ -51,6 +53,8 @@ pub enum Error {
     Timeout,
     /// The firmware answered with a nonzero status byte.
     Refused(u8),
+    /// The requested voltage is not a step of the regulator.
+    OutOfRange,
 }
 
 #[derive(Clone, Copy)]
@@ -146,20 +150,34 @@ impl<M: Memory> Channel<M> {
         Err(Error::NoChannel)
     }
 
-    /// Reads one PMIC register. This is the only request the channel carries.
+    /// Reads one PMIC register.
     pub fn read(&mut self, pmic_type: u8, register: u8) -> Result<u8, Error> {
+        let reply = self.exchange(read_words(pmic_type, register))?;
+        match response_status(reply) {
+            0 => Ok(response_value(reply)),
+            status => Err(Error::Refused(status)),
+        }
+    }
+
+    /// Writes `value` to one PMIC register. The firmware's status byte decides the result.
+    pub fn write(&mut self, pmic_type: u8, register: u8, value: u8) -> Result<(), Error> {
+        let reply = self.exchange(write_words(pmic_type, register, value))?;
+        match response_status(reply) {
+            0 => Ok(()),
+            status => Err(Error::Refused(status)),
+        }
+    }
+
+    /// Sends one request with the next sequence number and returns the second word of its reply.
+    fn exchange(&mut self, [first, second]: [u32; 2]) -> Result<u32, Error> {
         self.seq = if self.seq >= SEQ_LAST {
             1
         } else {
             self.seq + 1
         };
-        let [first, second] = read_words(pmic_type, register);
         self.push([first | (self.seq << SEQ_SHIFT), second])?;
         let [_, reply] = self.pop(self.seq)?;
-        match response_status(reply) {
-            0 => Ok(response_value(reply)),
-            status => Err(Error::Refused(status)),
-        }
+        Ok(reply)
     }
 
     fn push(&mut self, words: [u32; 2]) -> Result<(), Error> {
