@@ -4,7 +4,8 @@
 use artery_panic as _;
 
 use acpm::channel::{
-    DOORBELL_OFFSET, Error as AcpmError, MAILBOX_REGISTERS, RING_SNAPSHOT_SLOTS, Ring, RxSnapshot,
+    DOORBELL_OFFSET, Error as AcpmError, MAILBOX_REGISTERS, Plugins, RING_SNAPSHOT_SLOTS, Ring,
+    RxSnapshot,
 };
 use acpm::regulator::RailState;
 use acpm::request::{response_status, response_value};
@@ -1038,15 +1039,20 @@ fn log_channel_table(
     sram: &CapabilityHandle,
 ) {
     let table = with_rails(kernel, mailbox, sram, |channel| {
-        (channel.table_entry(), channel.framework())
+        (
+            channel.table_entry(),
+            channel.framework(),
+            channel.plugins(),
+        )
     });
-    let (entry, framework) = match table {
-        Ok((Ok(entry), Ok(framework))) => (entry, framework),
-        Ok((Err(error), _)) | Ok((_, Err(error))) => {
+    let (entry, framework, plugins) = match table {
+        Ok((Ok(entry), Ok(framework), Ok(plugins))) => (entry, framework, plugins),
+        Ok((Err(error), _, _)) | Ok((_, Err(error), _)) | Ok((_, _, Err(error))) => {
             return rails_refused(kernel, console, b"table not read", error);
         }
         Err(error) => return rails_refused(kernel, console, b"table not opened", error),
     };
+    log_plugins(kernel, console, entry[2], &plugins);
     for (index, word) in entry.iter().enumerate() {
         write(
             kernel,
@@ -1069,6 +1075,65 @@ fn log_channel_table(
                 Part::Number(index as u32),
                 Part::Text(b" 0x"),
                 Part::Text(&hex_digits(*word)),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
+}
+
+fn log_plugins(kernel: &mut Kernel, console: CapabilityHandle, owner: u32, plugins: &Plugins) {
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"sec_ts: plugin count 0x"),
+            Part::Text(&hex_digits(plugins.count)),
+            Part::Text(b" channel 2 owner 0x"),
+            Part::Text(&hex_digits(owner)),
+            Part::Text(b"\n"),
+        ],
+    );
+    for (index, plugin) in plugins
+        .entries
+        .iter()
+        .enumerate()
+        .take(plugins.count as usize)
+    {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: plugin slot "),
+                Part::Number(index as u32),
+                Part::Text(b" id 0x"),
+                Part::Text(&hex_digits(plugin.id)),
+                Part::Text(b" attached 0x"),
+                Part::Text(&hex_digits(plugin.is_attached)),
+                Part::Text(b" stay 0x"),
+                Part::Text(&hex_digits(plugin.stay_attached)),
+                Part::Text(b" base 0x"),
+                Part::Text(&hex_digits(plugin.base)),
+                Part::Text(b" size 0x"),
+                Part::Text(&hex_digits(plugin.size)),
+                Part::Text(b" fw_name 0x"),
+                Part::Text(&hex_digits(plugin.fw_name)),
+                Part::Text(b"\n"),
+            ],
+        );
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"sec_ts: plugin slot "),
+                Part::Number(index as u32),
+                Part::Text(b" name words 0x"),
+                Part::Text(&hex_digits(plugin.name[0])),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(plugin.name[1])),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(plugin.name[2])),
+                Part::Text(b" 0x"),
+                Part::Text(&hex_digits(plugin.name[3])),
                 Part::Text(b"\n"),
             ],
         );
