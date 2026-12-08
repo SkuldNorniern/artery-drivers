@@ -112,6 +112,7 @@ struct Queue {
 pub struct Channel<M> {
     memory: M,
     id: u32,
+    entry: u64,
     tx: Queue,
     rx: Queue,
     seq: u32,
@@ -171,6 +172,14 @@ fn queue<M: Memory>(
     })
 }
 
+fn sram_words<M: Memory, const N: usize>(memory: &mut M, offset: u64) -> Result<[u32; N], Error> {
+    let mut words = [0; N];
+    for (index, slot) in words.iter_mut().enumerate() {
+        *slot = word(memory, Region::Sram, offset + index as u64 * 4)?;
+    }
+    Ok(words)
+}
+
 /// The sequence number of the last request written to the transmit queue. The firmware never
 /// touches transmit slots, so the value survives a reopen and the next request continues from it.
 fn last_sequence<M: Memory>(memory: &mut M, tx: Queue) -> Result<u32, Error> {
@@ -223,6 +232,7 @@ impl<M: Memory> Channel<M> {
             let mut channel = Self {
                 memory,
                 id,
+                entry,
                 tx,
                 rx,
                 seq,
@@ -234,6 +244,16 @@ impl<M: Memory> Channel<M> {
             return Ok(channel);
         }
         Err(Error::NoChannel)
+    }
+
+    /// The 18 words of this channel's table entry, as the firmware wrote them.
+    pub fn table_entry(&mut self) -> Result<[u32; 18], Error> {
+        sram_words(&mut self.memory, self.entry)
+    }
+
+    /// The first eight words of the firmware's framework header, as the firmware wrote them.
+    pub fn framework(&mut self) -> Result<[u32; 8], Error> {
+        sram_words(&mut self.memory, FRAMEWORK_OFFSET)
     }
 
     /// Reads one PMIC register.
