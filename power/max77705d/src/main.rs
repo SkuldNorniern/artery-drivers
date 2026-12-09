@@ -16,7 +16,7 @@ use hsi2c::register::{CTL, USI_CON, USI_MODE_I2C};
 use max77705d::decode::{self, Sample};
 
 const GAUGE_ADDRESS: u8 = 0x36;
-const CHARGER_ADDRESS: u8 = 0x66;
+const CHARGER_ADDRESS: u8 = 0x69;
 const GAUGE_STATUS: u8 = 0x00;
 const GAUGE_REPSOC: u8 = 0x06;
 const CHARGER_INT_OK: u8 = 0xB2;
