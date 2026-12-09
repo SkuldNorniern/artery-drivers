@@ -12,7 +12,7 @@ use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
 use controlport::channel::send_service;
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
-use hsi2c::register::{CTL, USI_CON, USI_MODE_I2C};
+use hsi2c::register::{CTL, FIFO_STATUS, INT_STATUS, TRANS_STATUS, USI_CON, USI_MODE_I2C};
 use max77705d::decode::{self, Sample};
 
 const GAUGE_ADDRESS: u8 = 0x36;
@@ -156,6 +156,56 @@ fn select_i2c_mode(kernel: &mut Kernel, console: CapabilityHandle, usi: &Capabil
     );
 }
 
+fn bus_error_name(error: BusError) -> &'static [u8] {
+    match error {
+        BusError::Length => b"length",
+        BusError::Register => b"register",
+        BusError::Clock => b"clock",
+        BusError::AddressNoAck => b"address NACK",
+        BusError::DataNoAck => b"data NACK",
+        BusError::Aborted => b"aborted",
+        BusError::Timeout => b"timeout",
+    }
+}
+
+/// Logs why a fuel gauge read failed, then the controller's transfer and FIFO status. INT_STATUS
+/// is cleared by the event check that reports the failure, so its word is printed as the
+/// controller left it.
+fn report_failure(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    window: &CapabilityHandle,
+    error: BusError,
+) {
+    let (int_status, trans_status, fifo_status) = {
+        let mut region = Region {
+            kernel: &mut *kernel,
+            window,
+        };
+        (
+            region.get(INT_STATUS),
+            region.get(TRANS_STATUS),
+            region.get(FIFO_STATUS),
+        )
+    };
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"max77705d: the fuel gauge read failed: "),
+            Part::Text(bus_error_name(error)),
+            Part::Text(b"\n"),
+            Part::Text(b"max77705d: hsi2c INT_STATUS "),
+            Part::Number(int_status.unwrap_or(u32::MAX)),
+            Part::Text(b" TRANS_STATUS "),
+            Part::Number(trans_status.unwrap_or(u32::MAX)),
+            Part::Text(b" FIFO_STATUS "),
+            Part::Number(fifo_status.unwrap_or(u32::MAX)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
 fn main() -> ! {
     let mut kernel = kernel();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
@@ -185,13 +235,9 @@ fn main() -> ! {
                 readings_failed = false;
                 decode::report(sample)
             }
-            Err(_) => {
+            Err(error) => {
                 if !readings_failed {
-                    write(
-                        &mut kernel,
-                        console,
-                        &[Part::Text(b"max77705d: the fuel gauge read failed\n")],
-                    );
+                    report_failure(&mut kernel, console, &window, error);
                 }
                 readings_failed = true;
                 PowerReport::default()
