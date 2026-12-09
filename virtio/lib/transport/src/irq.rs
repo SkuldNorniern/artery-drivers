@@ -36,6 +36,17 @@ impl Completions {
     pub fn until<T: SyscallTransport>(
         &self,
         kernel: &mut UserKernelBridge<T>,
+        done: impl FnMut() -> bool,
+        settle: impl FnMut(),
+    ) -> bool {
+        self.until_within(kernel, LIMIT_NS, done, settle)
+    }
+
+    /// Like `until`, but gives up after `limit_ns` instead of the default limit.
+    pub fn until_within<T: SyscallTransport>(
+        &self,
+        kernel: &mut UserKernelBridge<T>,
+        limit_ns: u64,
         mut done: impl FnMut() -> bool,
         mut settle: impl FnMut(),
     ) -> bool {
@@ -49,7 +60,7 @@ impl Completions {
             let Some(now) = monotonic_ns(kernel) else {
                 return false;
             };
-            let remaining = LIMIT_NS.saturating_sub(now.saturating_sub(start));
+            let remaining = limit_ns.saturating_sub(now.saturating_sub(start));
             if remaining == 0 {
                 return false;
             }
@@ -72,7 +83,7 @@ impl Completions {
     }
 }
 
-fn monotonic_ns<T: SyscallTransport>(kernel: &mut UserKernelBridge<T>) -> Option<u64> {
+pub fn monotonic_ns<T: SyscallTransport>(kernel: &mut UserKernelBridge<T>) -> Option<u64> {
     let mut clock = KernelClockInfo::zeroed();
     (kernel.clock_uptime(&raw mut clock).status == 0).then_some(clock.monotonic_ns)
 }
