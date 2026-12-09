@@ -23,6 +23,7 @@ usbgrant = { path = "usb/lib/usbgrant" }
 hsi2c = { path = "i2c/lib/hsi2c" }
 eint = { path = "input/lib/eint" }
 acpm = { path = "power/lib/acpm" }
+powerport = { path = "../Artery/powerport" }
 usispi = { path = "spi/lib/usispi" }
 rtlusb = { path = "wifi/lib/rtlusb" }
 softmac = { path = "wifi/lib/softmac" }

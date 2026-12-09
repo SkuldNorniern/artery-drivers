@@ -15,7 +15,7 @@ test = false
 bench = false
 
 [dependencies]
-acpm.workspace = true
+powerport.workspace = true
 artery-abi.workspace = true
 artery-panic.workspace = true
 artery-program.workspace = true

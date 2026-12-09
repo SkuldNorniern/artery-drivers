@@ -5,18 +5,18 @@ use artery_panic as _;
 
 use aboxd::madera;
 use aboxd::pins::{self, Register};
-use aboxd::rails::{self as codec, CODEC_1P2, CODEC_1P8, Windows};
-use acpm::channel::Error as AcpmError;
-use acpm::rail::{self, Rail};
 use artery_abi::capability::{
     CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2, CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4,
-    CAPABILITY_DT_REGION_5, CAPABILITY_DT_REGION_6, CAPABILITY_DT_REGION_7, CAPABILITY_DT_REGION_8,
+    CAPABILITY_DT_REGION_5, CAPABILITY_DT_REGION_6,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
+use artery_abi::service::capability_service_connector;
 use artery_abi::wait::CapabilityHandle;
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
 use hsi2c::master::{BusPolicy, Error as BusError, Master as I2cMaster, Registers as I2cRegisters};
+use powerport::client::{exchange, open_session};
+use powerport::message::{Rail, Reply, Request};
 use usispi::master::{Error as SpiError, Master as SpiMaster, Registers as SpiRegisters};
 
 /// Function bits of the USI control register, one per port function.
@@ -39,8 +39,11 @@ const EXIT_CODEC_READ: i32 = 12;
 const EXIT_AMP_READ: i32 = 13;
 const EXIT_RAILS: i32 = 14;
 const EXIT_PINS: i32 = 15;
-const CODEC_RAILS: [Rail; 2] = [CODEC_1P8, CODEC_1P2];
-const RAIL_SETTLE_MS: u64 = 10;
+/// The first connector slot, which the supervisor wires to the power service.
+const POWER_CONNECTOR: u32 = match capability_service_connector(1) {
+    Some(capability) => capability,
+    None => panic!("the first connector slot has no capability"),
+};
 
 struct Region<'a> {
     kernel: &'a mut Kernel,
@@ -108,93 +111,66 @@ fn read_amp_revisions(kernel: &mut Kernel, window: &CapabilityHandle) -> Result<
     Ok(revisions)
 }
 
-fn acpm_text(error: AcpmError) -> &'static [u8] {
-    match error {
-        AcpmError::Memory => b"window refused",
-        AcpmError::NoChannel => b"channel 2 not in the firmware table",
-        AcpmError::BadTable { .. } => b"channel table malformed",
-        AcpmError::QueueFull => b"request queue full",
-        AcpmError::Timeout => b"no reply from the firmware",
-        AcpmError::Refused(_) => b"firmware refused the request",
-        AcpmError::OutOfRange => b"voltage is not a regulator step",
+/// Asks the power service for one rail step and returns the rail state it reports. `None` when the
+/// service refused or did not answer, after the refusal is logged.
+fn rail_step(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    session: &CapabilityHandle,
+    step: &[u8],
+    request: Request,
+) -> Option<bool> {
+    match exchange(kernel, session, request) {
+        Some(Reply::Set { on, .. } | Reply::State { on, .. }) => Some(on),
+        reply => {
+            let reason = match reply {
+                Some(Reply::Refused(refusal)) => refusal.text(),
+                _ => b"no answer from powerd",
+            };
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"aboxd: codec rails "),
+                    Part::Text(step),
+                    Part::Text(b" refused: "),
+                    Part::Text(reason),
+                    Part::Text(b"\n"),
+                ],
+            );
+            None
+        }
     }
 }
 
-fn rail_step<R>(
-    kernel: &mut Kernel,
-    mailbox: &CapabilityHandle,
-    sram: &CapabilityHandle,
-    step: impl FnOnce(&mut codec::Codec<'_>) -> Result<R, AcpmError>,
-) -> Result<R, AcpmError> {
-    let windows = Windows {
-        kernel,
-        mailbox,
-        sram,
-    };
-    let mut channel = codec::open(windows)?;
-    step(&mut channel)
-}
-
-fn rail_refused(
-    kernel: &mut Kernel,
-    console: CapabilityHandle,
-    ldo: Rail,
-    step: &[u8],
-    error: AcpmError,
-) {
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"aboxd: "),
-            Part::Text(ldo.name.as_bytes()),
-            Part::Text(b" "),
-            Part::Text(step),
-            Part::Text(b" refused: "),
-            Part::Text(acpm_text(error)),
-            Part::Text(b"\n"),
-        ],
-    );
-}
-
-/// Sets each codec rail to its stock voltage when it is not already there, then reads all of
-/// them back. The rails are powered before the codec is reached over SPI.
+/// Asks the power service for the codec rails, which it enables in order, and reads both back.
 fn bring_up_codec_rails(
     kernel: &mut Kernel,
     console: CapabilityHandle,
-    mailbox: &CapabilityHandle,
-    sram: &CapabilityHandle,
+    session: &CapabilityHandle,
 ) -> bool {
-    for ldo in CODEC_RAILS {
-        let state = match rail_step(kernel, mailbox, sram, |channel| rail::state(channel, ldo)) {
-            Ok(state) => state,
-            Err(error) => {
-                rail_refused(kernel, console, ldo, b"read", error);
-                return false;
-            }
-        };
-        if rail::at_target(state, ldo) {
-            continue;
-        }
-        if let Err(error) = rail_step(kernel, mailbox, sram, |channel| {
-            rail::set(channel, ldo, true)
-        }) {
-            rail_refused(kernel, console, ldo, b"enable", error);
-            return false;
-        }
-        let _ = kernel.wait_ms(RAIL_SETTLE_MS);
-    }
-    let mut ready = true;
-    for ldo in CODEC_RAILS {
-        match rail_step(kernel, mailbox, sram, |channel| rail::state(channel, ldo)) {
-            Ok(state) => ready &= rail::at_target(state, ldo),
-            Err(error) => {
-                rail_refused(kernel, console, ldo, b"readback", error);
-                return false;
-            }
-        }
-    }
-    ready
+    let enabled = rail_step(
+        kernel,
+        console,
+        session,
+        b"enable",
+        Request::Set {
+            rail: Rail::CodecLdo34,
+            on: true,
+        },
+    ) == Some(true);
+    enabled
+        && [Rail::CodecLdo33, Rail::CodecLdo34]
+            .into_iter()
+            .all(|rail| {
+                rail_step(
+                    kernel,
+                    console,
+                    session,
+                    b"readback",
+                    Request::State { rail },
+                ) == Some(true)
+            })
 }
 
 /// The two pinctrl windows, adapted to the register access the pins module needs.
@@ -300,10 +276,17 @@ fn main() -> ! {
     let amp = require(&mut kernel, CAPABILITY_DT_REGION_3);
     let amp_usi = require(&mut kernel, CAPABILITY_DT_REGION_4);
 
-    let mailbox = require(&mut kernel, CAPABILITY_DT_REGION_5);
-    let sram = require(&mut kernel, CAPABILITY_DT_REGION_6);
-    let codec_pins = require(&mut kernel, CAPABILITY_DT_REGION_7);
-    let amp_pins = require(&mut kernel, CAPABILITY_DT_REGION_8);
+    let codec_pins = require(&mut kernel, CAPABILITY_DT_REGION_5);
+    let amp_pins = require(&mut kernel, CAPABILITY_DT_REGION_6);
+    let power = require(&mut kernel, POWER_CONNECTOR);
+    let Some(power_session) = open_session(&mut kernel, &power) else {
+        fail(
+            &mut kernel,
+            console,
+            b"aboxd: power service did not open a session\n",
+            EXIT_RAILS,
+        );
+    };
     if !route_pins(&mut kernel, console, &codec_pins, &amp_pins) {
         fail(
             &mut kernel,
@@ -312,7 +295,7 @@ fn main() -> ! {
             EXIT_PINS,
         );
     }
-    if !bring_up_codec_rails(&mut kernel, console, &mailbox, &sram) {
+    if !bring_up_codec_rails(&mut kernel, console, &power_session) {
         fail(
             &mut kernel,
             console,
