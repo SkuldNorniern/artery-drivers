@@ -7,12 +7,11 @@ use artery_abi::power::{
 const STATUS_BATTERY_ABSENT: u16 = 1 << 3;
 /// CHGIN_OK in the charger's interrupt-OK register: the input is above the charger threshold.
 const CHGIN_OK: u8 = 1 << 6;
-/// CHG_DTLS in the charger's details register, and the codes of the charge phases it names.
+/// CHG_DTLS in the CHG_DETAILS_01 register (0xB4). The code the charger shows while the battery
+/// is full on input, from the stock kernel's logs: 0x38 with MODE(0x4) in 1298 samples. Other codes
+/// are not mapped to a state, since the same code (0x33) reads both Full and Charging.
 const CHG_DTLS_MASK: u8 = 0x0F;
-const DTLS_CONSTANT_CURRENT: u8 = 1;
-const DTLS_CONSTANT_VOLTAGE: u8 = 2;
-const DTLS_END_OF_CHARGE: u8 = 3;
-const DTLS_DONE: u8 = 4;
+const DTLS_FULL: u8 = 0x8;
 
 /// One read of the fuel gauge and the charger, before it is turned into a report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,9 +47,8 @@ pub fn charge(battery: bool, input_ok: bool, details: u8) -> u8 {
     }
     match (input_ok, details & CHG_DTLS_MASK) {
         (false, _) => CHARGE_DISCHARGING,
-        (true, DTLS_CONSTANT_CURRENT | DTLS_CONSTANT_VOLTAGE) => CHARGE_CHARGING,
-        (true, DTLS_END_OF_CHARGE | DTLS_DONE) => CHARGE_FULL,
-        (true, _) => CHARGE_UNKNOWN,
+        (true, DTLS_FULL) => CHARGE_FULL,
+        (true, _) => CHARGE_CHARGING,
     }
 }
 
@@ -97,15 +95,22 @@ mod tests {
 
     #[test]
     fn an_unplugged_charger_never_reads_as_charging() {
-        assert_eq!(
-            charge(true, false, DTLS_CONSTANT_CURRENT),
-            CHARGE_DISCHARGING
-        );
+        assert_eq!(charge(true, false, 0x32), CHARGE_DISCHARGING);
     }
 
     #[test]
-    fn a_full_battery_on_input_reads_as_full() {
-        assert_eq!(charge(true, true, DTLS_DONE), CHARGE_FULL);
+    fn the_charger_registers_of_a_full_battery_on_usb_read_as_full() {
+        // CHG_DETAILS_00 0xE0, CHG_DETAILS_01 0x38, CHG_DETAILS_02 0x00; CHGIN_OK 0xDF on 0xB2.
+        let report = report(Sample {
+            status: 0,
+            repsoc: 0x6300,
+            vcell: 0xD8B4,
+            current: 0,
+            chgin_ok: 0xDF,
+            chg_details: 0x38,
+        });
+        assert_eq!(report.charge, CHARGE_FULL);
+        assert_ne!(report.flags & POWER_AC_ONLINE, 0);
     }
 
     #[test]
@@ -116,7 +121,7 @@ mod tests {
             vcell: 0,
             current: 0,
             chgin_ok: CHGIN_OK,
-            chg_details: DTLS_CONSTANT_CURRENT,
+            chg_details: 0x32,
         });
         assert_eq!(report.flags & POWER_BATTERY_PRESENT, 0);
         assert_eq!(report.battery_percent, 0);
