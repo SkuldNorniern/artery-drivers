@@ -6,7 +6,6 @@ version = 4
 name = "aboxd"
 version = "0.0.1"
 dependencies = [
- "acpm",
  "artery-abi",
  "artery-pack",
  "artery-panic",
@@ -14,12 +13,9 @@ dependencies = [
  "artery-syscall",
  "eint",
  "hsi2c",
+ "powerport",
  "usispi",
 ]
-
-[[package]]
-name = "acpm"
-version = "0.0.1"
 
 [[package]]
 name = "aead"
@@ -990,6 +986,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "powerport"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
+ "controlport",
+]
+
+[[package]]
 name = "primefield"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1245,7 +1250,6 @@ dependencies = [
 name = "sec_tsd"
 version = "0.0.1"
 dependencies = [
- "acpm",
  "artery-abi",
  "artery-pack",
  "artery-panic",
@@ -1254,6 +1258,7 @@ dependencies = [
  "controlport",
  "eint",
  "hsi2c",
+ "powerport",
 ]
 
 [[package]]
