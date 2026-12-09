@@ -6,8 +6,8 @@ required dt-region-3 mmio-region/dt read,write dt=samsung,exynos-usi-v2@1041101c
 required dt-region-4 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@10430000
 required dt-region-5 mmio-region/dt read board=peric0-usi03
 required dt-region-6 mmio-region/dt read board=cmu-peric0
-required dt-region-7 mmio-region/dt read,write board=acpm-ipc
-required dt-region-8 mmio-region/dt read,write board=acpm-sram
 required dt-irq-1 interrupt/dt wait dt=samsung,exynos9810-pinctrl@14050000 index=8
 required input-driver input-source write
 optional service-control channel/endpoint read,write,wait
+# The power service that brings the touch rails up. The rails are not written from here.
+required service-connector channel/endpoint read,write,wait

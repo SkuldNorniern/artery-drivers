@@ -3,19 +3,18 @@
 
 use artery_panic as _;
 
-use acpm::channel::Error as AcpmError;
-use acpm::rail;
-use acpm::regulator::RailState;
 use artery_abi::capability::CAPABILITY_INPUT_DRIVER;
 use artery_abi::capability::{
     CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2,
-    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4, CAPABILITY_DT_REGION_7, CAPABILITY_DT_REGION_8,
+    CAPABILITY_DT_REGION_3, CAPABILITY_DT_REGION_4,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
 use artery_abi::input_source::SourceRecord;
 use artery_abi::kernel_state::KERNEL_STATE_INPUT_DRIVER_REASON_CAP;
-use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
+use artery_abi::service::{
+    CAPABILITY_SERVICE_CONTROL, ServiceMessage, capability_service_connector,
+};
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
     WaitRegistration,
@@ -26,9 +25,9 @@ use controlport::channel::send_service;
 use eint::bank::{self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use hsi2c::register as bus_reg;
+use powerport::client::{exchange, open_session};
+use powerport::message::{Rail, Reply, Request};
 use sec_tsd::event::{self, Action, EVENT_BYTES, Touch};
-
-mod rails;
 
 const CHIP_ADDRESS: u8 = 0x48;
 /// The touch bus node carries `samsung,reset-before-trans` and `samsung,stop-after-trans`.
@@ -53,9 +52,11 @@ const BOOT_TRY_MS: u64 = 20;
 /// before its supply has ramped. Stock `sec_ts_probe` waits 70 ms after enabling the rails
 /// (`sec_ts_delay(70)`, sec_ts.c ~2259) when they are not boot-on, which they are not here.
 const RAIL_RAMP_MS: u64 = 70;
-/// Wait between the two rail enables: stock `sec_ts_power` waits 1 ms after `tsp_io` (LDO35)
-/// is enabled and before `tsp_avdd` (LDO43) (sec_ts.c ~1690).
-const RAIL_STEP_MS: u64 = 1;
+/// The first connector slot, which the supervisor wires to the power service.
+const POWER_CONNECTOR: u32 = match capability_service_connector(1) {
+    Some(capability) => capability,
+    None => panic!("the first connector slot has no capability"),
+};
 /// Wait before the ungated device-id read: the first retry interval of the vendor probe.
 const PROBE_SETTLE_MS: u64 = 20;
 /// Polls the touch line may stay high before the boot wait gives up. The chip booted under the
@@ -363,186 +364,81 @@ fn await_boot(
     Err(last)
 }
 
-fn log_rail(kernel: &mut Kernel, console: CapabilityHandle, name: &[u8], rail: RailState) {
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: rail "),
-            Part::Text(name),
-            Part::Text(if rail.enabled {
-                &b" on "[..]
-            } else {
-                &b" off "[..]
-            }),
-            Part::Number(rail.microvolts),
-            Part::Text(b" uV selector "),
-            Part::Number(u32::from(rail.selector)),
-            Part::Text(b"\n"),
-        ],
-    );
-}
-
-/// The reason an ACPM read was not answered, for the log.
-fn acpm_reason(error: AcpmError) -> &'static [u8] {
-    match error {
-        AcpmError::Memory => b"window refused",
-        AcpmError::NoChannel => b"channel 2 not in the firmware table",
-        AcpmError::BadTable { .. } => b"channel table malformed",
-        AcpmError::QueueFull => b"request queue full",
-        AcpmError::Timeout => b"no reply from the firmware",
-        AcpmError::Refused(_) => b"firmware refused the request",
-        AcpmError::OutOfRange => b"voltage is not a regulator step",
-    }
-}
-
-/// Runs one step on the rail channel and returns its result. The channel borrows the kernel for
-/// the step only, so the caller can log between steps.
-fn with_rails<R>(
+/// Asks the power service for one rail step and returns the rail state it reports. `None` when the
+/// service refused or did not answer, after the refusal is logged.
+fn rail_step(
     kernel: &mut Kernel,
-    mailbox: &CapabilityHandle,
-    sram: &CapabilityHandle,
-    step: impl FnOnce(&mut rails::Touch<'_>) -> R,
-) -> Result<R, AcpmError> {
-    let windows = rails::Windows {
-        kernel,
-        mailbox,
-        sram,
-    };
-    let mut channel = rails::open(windows)?;
-    Ok(step(&mut channel))
-}
-
-fn rails_refused(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], error: AcpmError) {
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"sec_ts: rails "),
-            Part::Text(step),
-            Part::Text(b", "),
-            Part::Text(acpm_reason(error)),
-            Part::Text(b"\n"),
-        ],
-    );
-    if let AcpmError::BadTable {
-        check,
-        value,
-        limit,
-    } = error
-    {
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: table check "),
-                Part::Text(check.as_bytes()),
-                Part::Text(b" value 0x"),
-                Part::Text(&hex_digits(value)),
-                Part::Text(b" limit 0x"),
-                Part::Text(&hex_digits(limit)),
-                Part::Text(b"\n"),
-            ],
-        );
-    }
-    if let AcpmError::Refused(status) = error {
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"sec_ts: firmware status "),
-                Part::Number(u32::from(status)),
-                Part::Text(b"\n"),
-            ],
-        );
+    console: CapabilityHandle,
+    session: &CapabilityHandle,
+    step: &[u8],
+    request: Request,
+) -> Option<bool> {
+    match exchange(kernel, session, request) {
+        Some(Reply::Set { on, .. } | Reply::State { on, .. }) => Some(on),
+        reply => {
+            let reason = match reply {
+                Some(Reply::Refused(refusal)) => refusal.text(),
+                _ => b"no answer from powerd",
+            };
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"sec_ts: rails "),
+                    Part::Text(step),
+                    Part::Text(b": "),
+                    Part::Text(reason),
+                    Part::Text(b"\n"),
+                ],
+            );
+            None
+        }
     }
 }
 
+/// Asks the power service for the touch rails, which it enables in order, then reads both back.
+/// When either does not read back on, both are turned off.
 fn bring_up_touch_rails(
     kernel: &mut Kernel,
     console: CapabilityHandle,
-    mailbox: &CapabilityHandle,
-    sram: &CapabilityHandle,
+    session: &CapabilityHandle,
 ) -> bool {
-    let rails = [rails::IO, rails::ANALOG];
-    let before = match with_rails(kernel, mailbox, sram, |channel| {
-        rails.map(|rail| rail::state(channel, rail))
-    }) {
-        Ok(states) => states,
-        Err(error) => {
-            rails_refused(kernel, console, b"not opened", error);
-            return false;
-        }
-    };
-    for (rail, state) in rails.iter().zip(before) {
-        let state = match state {
-            Ok(state) => state,
-            Err(error) => {
-                rails_refused(kernel, console, b"not read", error);
-                return false;
-            }
-        };
-        log_rail(kernel, console, rail.name.as_bytes(), state);
-        if rail::at_target(state, *rail) {
-            continue;
-        }
-        match with_rails(kernel, mailbox, sram, |channel| {
-            rail::set(channel, *rail, true)
-        }) {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) | Err(error) => {
-                rails_refused(kernel, console, b"enable", error);
-                return false;
-            }
-        }
-        write(
+    let enabled = rail_step(
+        kernel,
+        console,
+        session,
+        b"enable",
+        Request::Set {
+            rail: Rail::TouchAvdd,
+            on: true,
+        },
+    ) == Some(true);
+    let ready = enabled
+        && [Rail::TouchIo, Rail::TouchAvdd].into_iter().all(|rail| {
+            rail_step(
+                kernel,
+                console,
+                session,
+                b"readback",
+                Request::State { rail },
+            ) == Some(true)
+        });
+    if !ready {
+        rail_step(
             kernel,
             console,
-            &[
-                Part::Text(b"sec_ts: rail "),
-                Part::Text(rail.name.as_bytes()),
-                Part::Text(b" enable written\n"),
-            ],
+            session,
+            b"off",
+            Request::Set {
+                rail: Rail::TouchIo,
+                on: false,
+            },
         );
-        let _ = kernel.wait_ms(RAIL_STEP_MS);
-    }
-    let after = match with_rails(kernel, mailbox, sram, |channel| {
-        rails.map(|rail| rail::state(channel, rail))
-    }) {
-        Ok(states) => states,
-        Err(error) => {
-            rails_refused(kernel, console, b"readback not opened", error);
-            return false;
-        }
-    };
-    let mut ready = true;
-    for (rail, state) in rails.iter().zip(after) {
-        let state = match state {
-            Ok(state) => state,
-            Err(error) => {
-                rails_refused(kernel, console, b"readback not read", error);
-                return false;
-            }
-        };
-        log_rail(kernel, console, rail.name.as_bytes(), state);
-        ready &= rail::at_target(state, *rail);
-    }
-    if !ready {
-        if let Err(error) = with_rails(kernel, mailbox, sram, |channel| {
-            for rail in rails {
-                rail::set(channel, rail, false)?;
-            }
-            Ok::<(), AcpmError>(())
-        })
-        .and_then(|outcome| outcome)
-        {
-            rails_refused(kernel, console, b"off", error);
-        }
         write(
             kernel,
             console,
             &[Part::Text(
-                b"sec_ts: touch rails did not read back at target; both turned off\n",
+                b"sec_ts: touch rails did not read back on; both turned off\n",
             )],
         );
     }
@@ -586,8 +482,14 @@ fn main() -> ! {
     let pins = require(&mut kernel, CAPABILITY_DT_REGION_2);
     let usi = require(&mut kernel, CAPABILITY_DT_REGION_3);
     let bus_pins = require(&mut kernel, CAPABILITY_DT_REGION_4);
-    let acpm_ipc = require(&mut kernel, CAPABILITY_DT_REGION_7);
-    let acpm_sram = require(&mut kernel, CAPABILITY_DT_REGION_8);
+    let power = require(&mut kernel, POWER_CONNECTOR);
+    let Some(power_session) = open_session(&mut kernel, &power) else {
+        fail(
+            &mut kernel,
+            console,
+            b"sec_ts: power service did not open a session\n",
+        );
+    };
 
     for record in event::axis_records() {
         let Ok(bytes) = record.to_bytes() else {
@@ -628,7 +530,7 @@ fn main() -> ! {
         );
     }
 
-    if !bring_up_touch_rails(&mut kernel, console, &acpm_ipc, &acpm_sram) {
+    if !bring_up_touch_rails(&mut kernel, console, &power_session) {
         fail(
             &mut kernel,
             console,
