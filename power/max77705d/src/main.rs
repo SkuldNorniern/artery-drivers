@@ -3,7 +3,7 @@
 
 use artery_panic as _;
 
-use artery_abi::capability::CAPABILITY_DT_REGION_1;
+use artery_abi::capability::{CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2};
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::power::{CAPABILITY_POWER_SOURCE, PowerReport};
 use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
@@ -12,6 +12,7 @@ use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require, time};
 use controlport::channel::send_service;
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
+use hsi2c::register::{CTL, USI_CON, USI_MODE_I2C};
 use max77705d::decode::{self, Sample};
 
 const GAUGE_ADDRESS: u8 = 0x36;
@@ -100,14 +101,74 @@ fn fail(kernel: &mut Kernel, console: CapabilityHandle, message: &[u8], status: 
     exit(kernel, status)
 }
 
+fn report_bus(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    window: &CapabilityHandle,
+    label: &[u8],
+) {
+    let (ctl, usi) = {
+        let mut region = Region {
+            kernel: &mut *kernel,
+            window,
+        };
+        (region.get(CTL), region.get(USI_CON))
+    };
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"max77705d: "),
+            Part::Text(label),
+            Part::Text(b" CTL "),
+            Part::Number(ctl.unwrap_or(u32::MAX)),
+            Part::Text(b" USI_CON "),
+            Part::Number(usi.unwrap_or(u32::MAX)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
+fn select_i2c_mode(kernel: &mut Kernel, console: CapabilityHandle, usi: &CapabilityHandle) {
+    let (written, before, after) = {
+        let mut conf = Region {
+            kernel: &mut *kernel,
+            window: usi,
+        };
+        let before = conf.get(0);
+        let written = conf.put(0, USI_MODE_I2C);
+        (written, before, conf.get(0))
+    };
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"max77705d: usi conf before "),
+            Part::Number(before.unwrap_or(u32::MAX)),
+            Part::Text(if written {
+                b" written, reads "
+            } else {
+                b" write refused, reads "
+            }),
+            Part::Number(after.unwrap_or(u32::MAX)),
+            Part::Text(b"\n"),
+        ],
+    );
+}
+
 fn main() -> ! {
     let mut kernel = kernel();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
     let window = require(&mut kernel, CAPABILITY_DT_REGION_1);
+    let usi = require(&mut kernel, CAPABILITY_DT_REGION_2);
     let power = require(&mut kernel, CAPABILITY_POWER_SOURCE);
     let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
 
-    if bus(&mut kernel, &window).start().is_err() {
+    select_i2c_mode(&mut kernel, console, &usi);
+    report_bus(&mut kernel, console, &window, b"before start");
+    let started = bus(&mut kernel, &window).start();
+    report_bus(&mut kernel, console, &window, b"after start");
+    if started.is_err() {
         fail(
             &mut kernel,
             console,

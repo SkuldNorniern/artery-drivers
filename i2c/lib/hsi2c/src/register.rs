@@ -1,5 +1,7 @@
 pub const CTL: u32 = 0x00;
 pub const USI_CON: u32 = 0xC4;
+/// Mode word of a USI v2 block's configuration register, selecting I2C as its protocol.
+pub const USI_MODE_I2C: u32 = 1 << 2;
 pub const FIFO_CTL: u32 = 0x04;
 pub const TRAILIG_CTL: u32 = 0x08;
 pub const INT_ENABLE: u32 = 0x20;
