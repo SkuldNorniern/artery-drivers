@@ -6,9 +6,9 @@ required dt-region-1 mmio-region/dt read,write dt=samsung,exynos5-hsi2c@14360000
 # The conf word of the USI block that selects the protocol of the bus above. Its I2C mode is
 # written before the bus starts.
 required dt-region-2 mmio-region/dt read,write dt=samsung,exynos-usi-v2@14212030
-# The pin controller of the bank that holds the bus pins. Read only, so the log shows the pin
-# function words the bus runs on.
-required dt-region-3 mmio-region/dt read dt=samsung,exynos9810-pinctrl@14220000
+# The pin controller block that holds the bus pins gpm14 and gpm15. The driver writes only the two
+# named control registers in it and reads the rest for the log.
+required dt-region-3 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@14220000
 # The battery authority. Battery state is reported through it, and only the driver that holds it
 # can report, so no other program can change what the kernel believes about the battery.
 required power-source power-source read,write

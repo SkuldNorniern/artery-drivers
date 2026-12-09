@@ -211,7 +211,7 @@ fn report_failure(
 /// Logs the pin controller block four words to a line, so the function field of each bus pin can
 /// be read against the bank layout. Only reads are made.
 fn dump_pinctrl(kernel: &mut Kernel, console: CapabilityHandle, pins: &CapabilityHandle) {
-    const WORDS: u32 = 64;
+    const WORDS: u32 = 128;
     const PER_LINE: u32 = 4;
     for line_start in (0..WORDS).step_by(PER_LINE as usize) {
         let words: [u32; PER_LINE as usize] = {
@@ -235,6 +235,68 @@ fn dump_pinctrl(kernel: &mut Kernel, console: CapabilityHandle, pins: &Capabilit
     }
 }
 
+/// Control registers of the two bus pins, gpm14 and gpm15, in the pin controller block. Each bank
+/// has one pin and a 0x20 stride, so gpm14 is bank 12 and gpm15 is bank 13. These are the only
+/// offsets the driver writes.
+const NAMED_CONTROL: [u32; 2] = [0x180, 0x1a0];
+const BANK_STRIDE_CHECK: [u32; 3] = [0x04, 0x08, 0x0c];
+const I2C_FUNCTION_BUS: u32 = 0x2;
+
+/// Sets the function of each bus pin to I2C. A named control register is written only when its
+/// bank words have the layout the dump showed, and the write is read back before it counts.
+fn mux_bus_pins(kernel: &mut Kernel, console: CapabilityHandle, pins: &CapabilityHandle) {
+    for offset in NAMED_CONTROL {
+        let (before, layout, after) = {
+            let mut region = Region {
+                kernel: &mut *kernel,
+                window: pins,
+            };
+            let before = region.get(offset);
+            let layout = before.is_some_and(|value| value <= 1)
+                && BANK_STRIDE_CHECK.iter().all(|extra| {
+                    let word = region.get(offset + extra);
+                    if *extra == 0x0c {
+                        word == Some(2)
+                    } else {
+                        word.is_some_and(|word| word <= 1)
+                    }
+                });
+            let after = match (before, layout) {
+                (Some(value), true) => {
+                    let muxed = (value & !0xF) | I2C_FUNCTION_BUS;
+                    if region.put(offset, muxed) {
+                        region.get(offset)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            (before, layout, after)
+        };
+        let verified = after.is_some_and(|value| value & 0xF == I2C_FUNCTION_BUS);
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"max77705d: pin control +"),
+                Part::Hex4(offset as u16),
+                Part::Text(b" before "),
+                Part::Number(before.unwrap_or(u32::MAX)),
+                Part::Text(if !layout {
+                    &b" refused, bank layout unexpected"[..]
+                } else if verified {
+                    &b" set to i2c, reads "[..]
+                } else {
+                    &b" write not verified, reads "[..]
+                }),
+                Part::Number(after.unwrap_or(u32::MAX)),
+                Part::Text(b"\n"),
+            ],
+        );
+    }
+}
+
 fn main() -> ! {
     let mut kernel = kernel();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
@@ -245,6 +307,7 @@ fn main() -> ! {
     let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
 
     dump_pinctrl(&mut kernel, console, &pins);
+    mux_bus_pins(&mut kernel, console, &pins);
     select_i2c_mode(&mut kernel, console, &usi);
     report_bus(&mut kernel, console, &window, b"before start");
     let started = bus(&mut kernel, &window).start();
