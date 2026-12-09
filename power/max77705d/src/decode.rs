@@ -40,6 +40,15 @@ pub fn percent(repsoc: u16) -> u8 {
     ((repsoc >> 8).min(100)) as u8
 }
 
+/// Current in milliamps from the signed current register. The register counts 1.5625 uV across the
+/// sense resistor, so one step is 1.5625e6 / R_uohm microamps, with R in micro-ohms.
+#[must_use]
+pub fn current_ma(raw: u16, rsense_micro_ohm: u32) -> i32 {
+    let steps = i64::from(raw as i16);
+    let microamps = steps * 1_562_500 / i64::from(rsense_micro_ohm);
+    (microamps / 1000) as i32
+}
+
 #[must_use]
 pub fn charge(battery: bool, input_ok: bool, details: u8) -> u8 {
     if !battery {
@@ -111,6 +120,21 @@ mod tests {
         });
         assert_eq!(report.charge, CHARGE_FULL);
         assert_ne!(report.flags & POWER_AC_ONLINE, 0);
+    }
+
+    #[test]
+    fn a_register_word_of_ten_milliamps_at_twenty_milliohms_reads_as_under_one_milliamp() {
+        assert_eq!(current_ma(10, 20_000), 0);
+    }
+
+    #[test]
+    fn a_current_register_of_two_hundred_fifty_six_steps_reads_as_twenty_milliamps() {
+        assert_eq!(current_ma(256, 20_000), 20);
+    }
+
+    #[test]
+    fn the_current_register_is_signed_so_a_negative_word_reads_as_discharge() {
+        assert_eq!(current_ma(0xFF00, 20_000), -20);
     }
 
     #[test]

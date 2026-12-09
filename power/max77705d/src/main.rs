@@ -30,6 +30,10 @@ const GAUGE_CURRENT: u8 = 0x0A;
 const CHARGER_INT_OK: u8 = 0xB2;
 const CHARGER_DETAILS_01: u8 = 0xB4;
 const POLL_MS: u64 = 5000;
+/// Sense resistor of the fuel gauge, from `fuelgauge,fg_resistor = <2>` in the S9 device tree. The
+/// DT gives no unit; 10 milliohms per code is assumed here until a TWRP reading confirms it.
+const FG_RESISTOR_CODE: u32 = 2;
+const FG_RSENSE_MICRO_OHM: u32 = FG_RESISTOR_CODE * 10_000;
 /// Exit statuses: the bus did not start, nothing listened for readiness, or the report was refused.
 const EXIT_BUS_NOT_STARTED: i32 = 10;
 const EXIT_NOT_LISTENING: i32 = 11;
@@ -280,13 +284,14 @@ fn mux_bus_pins(kernel: &mut Kernel, console: CapabilityHandle, pins: &Capabilit
 }
 
 /// Logs the first reading the driver takes, so the battery state can be compared with the stock
-/// kernel's reading. The current is the raw register word, since its scale is not in the sources.
+/// kernel's reading.
 fn report_first_sample(
     kernel: &mut Kernel,
     console: CapabilityHandle,
     sample: Sample,
     report: &PowerReport,
 ) {
+    let milliamps = decode::current_ma(sample.current, FG_RSENSE_MICRO_OHM);
     let state: &[u8] = match report.charge {
         CHARGE_CHARGING => b"charging",
         CHARGE_DISCHARGING => b"discharging",
@@ -301,8 +306,9 @@ fn report_first_sample(
             Part::Number(u32::from(report.battery_percent)),
             Part::Text(b"% vcell "),
             Part::Number(decode::vcell_mv(sample.vcell)),
-            Part::Text(b" mV current raw "),
-            Part::Number(u32::from(sample.current)),
+            Part::Text(b" mV current "),
+            Part::Text(if milliamps < 0 { b"-" } else { b"" }),
+            Part::Number(milliamps.unsigned_abs()),
             Part::Text(b" charger "),
             Part::Text(state),
             Part::Text(b"\n"),
