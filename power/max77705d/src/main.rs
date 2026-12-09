@@ -7,7 +7,9 @@ use artery_abi::capability::{
     CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2, CAPABILITY_DT_REGION_3,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
-use artery_abi::power::{CAPABILITY_POWER_SOURCE, PowerReport};
+use artery_abi::power::{
+    CAPABILITY_POWER_SOURCE, CHARGE_CHARGING, CHARGE_DISCHARGING, CHARGE_FULL, PowerReport,
+};
 use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::line::{Part, write};
@@ -21,6 +23,8 @@ const GAUGE_ADDRESS: u8 = 0x36;
 const CHARGER_ADDRESS: u8 = 0x69;
 const GAUGE_STATUS: u8 = 0x00;
 const GAUGE_REPSOC: u8 = 0x06;
+const GAUGE_VCELL: u8 = 0x09;
+const GAUGE_CURRENT: u8 = 0x0A;
 const CHARGER_INT_OK: u8 = 0xB2;
 const CHARGER_DETAILS_01: u8 = 0xB4;
 const POLL_MS: u64 = 5000;
@@ -93,6 +97,8 @@ fn sample(kernel: &mut Kernel, window: &CapabilityHandle) -> Result<Sample, BusE
     Ok(Sample {
         status: word(&mut master, GAUGE_ADDRESS, GAUGE_STATUS)?,
         repsoc: word(&mut master, GAUGE_ADDRESS, GAUGE_REPSOC)?,
+        vcell: word(&mut master, GAUGE_ADDRESS, GAUGE_VCELL)?,
+        current: word(&mut master, GAUGE_ADDRESS, GAUGE_CURRENT)?,
         chgin_ok: byte(&mut master, CHARGER_ADDRESS, CHARGER_INT_OK)?,
         chg_details: byte(&mut master, CHARGER_ADDRESS, CHARGER_DETAILS_01)?,
     })
@@ -295,11 +301,17 @@ fn main() -> ! {
 
     let mut readings_failed = false;
     let mut announced = false;
+    let mut first_sample_logged = false;
     loop {
         let report = match sample(&mut kernel, &window) {
             Ok(sample) => {
                 readings_failed = false;
-                decode::report(sample)
+                let report = decode::report(sample);
+                if !first_sample_logged {
+                    report_first_sample(&mut kernel, console, sample, &report);
+                    first_sample_logged = true;
+                }
+                report
             }
             Err(error) => {
                 if !readings_failed {

@@ -19,8 +19,20 @@ const DTLS_DONE: u8 = 4;
 pub struct Sample {
     pub status: u16,
     pub repsoc: u16,
+    pub vcell: u16,
+    pub current: u16,
     pub chgin_ok: u8,
     pub chg_details: u8,
+}
+
+/// Cell voltage in millivolts from the VCELL register. The register holds two 12-bit fields in
+/// 78.125 uV steps: the low field counts directly, and the field in the top nibble counts in 16x
+/// units, as the vendor driver converts it.
+#[must_use]
+pub fn vcell_mv(raw: u16) -> u32 {
+    let low = u32::from(raw & 0x0FFF) * 78_125 / 1_000_000;
+    let high = u32::from((raw & 0xF000) >> 4) * 78_125 / 1_000_000;
+    low + (high << 4)
 }
 
 /// The state of charge counts in 1/256 percent, so the whole percent is the high byte.
@@ -79,6 +91,11 @@ mod tests {
     }
 
     #[test]
+    fn the_cell_voltage_register_converts_to_millivolts_as_the_vendor_driver_does() {
+        assert_eq!(vcell_mv(0xD8B4), 4334);
+    }
+
+    #[test]
     fn an_unplugged_charger_never_reads_as_charging() {
         assert_eq!(
             charge(true, false, DTLS_CONSTANT_CURRENT),
@@ -96,6 +113,8 @@ mod tests {
         let report = report(Sample {
             status: STATUS_BATTERY_ABSENT,
             repsoc: 0x6400,
+            vcell: 0,
+            current: 0,
             chgin_ok: CHGIN_OK,
             chg_details: DTLS_CONSTANT_CURRENT,
         });
