@@ -185,26 +185,6 @@ impl Modern {
                 notify_bar.add(notify.1 as usize),
             )
         };
-        common_window.write8(DEVICE_STATUS, 0);
-        common_window.write8(DEVICE_STATUS, STATUS_ACKNOWLEDGE);
-        common_window.write8(DEVICE_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
-        common_window.write32(DEVICE_FEATURE_SELECT, 0);
-        let offered_low = common_window.read32(DEVICE_FEATURE);
-        common_window.write32(DEVICE_FEATURE_SELECT, 1);
-        if common_window.read32(DEVICE_FEATURE) & FEATURE_VERSION_1_HIGH == 0 {
-            return Err(Error::NotVersion1);
-        }
-        common_window.write32(DRIVER_FEATURE_SELECT, 0);
-        common_window.write32(DRIVER_FEATURE, offered_low & wanted_low);
-        common_window.write32(DRIVER_FEATURE_SELECT, 1);
-        common_window.write32(DRIVER_FEATURE, FEATURE_VERSION_1_HIGH);
-        common_window.write8(
-            DEVICE_STATUS,
-            STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK,
-        );
-        if common_window.read8(DEVICE_STATUS) & STATUS_FEATURES_OK == 0 {
-            return Err(Error::FeaturesRefused);
-        }
         let modern = Self {
             common: common_window,
             device: device_window,
@@ -212,7 +192,36 @@ impl Modern {
             notify: notify_base,
             notify_multiplier: notify.2,
         };
+        let offered_low = modern.negotiate(wanted_low)?;
         Ok((modern, offered_low))
+    }
+
+    /// The feature handshake from status 0 to FEATURES_OK. Open runs it once; a reset runs it
+    /// again. Returns the device's offer of low feature bits.
+    pub fn negotiate(&self, wanted_low: u32) -> Result<u32, Error> {
+        self.common.write8(DEVICE_STATUS, 0);
+        self.common.write8(DEVICE_STATUS, STATUS_ACKNOWLEDGE);
+        self.common
+            .write8(DEVICE_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
+        self.common.write32(DEVICE_FEATURE_SELECT, 0);
+        let offered_low = self.common.read32(DEVICE_FEATURE);
+        self.common.write32(DEVICE_FEATURE_SELECT, 1);
+        if self.common.read32(DEVICE_FEATURE) & FEATURE_VERSION_1_HIGH == 0 {
+            return Err(Error::NotVersion1);
+        }
+        self.common.write32(DRIVER_FEATURE_SELECT, 0);
+        self.common
+            .write32(DRIVER_FEATURE, offered_low & wanted_low);
+        self.common.write32(DRIVER_FEATURE_SELECT, 1);
+        self.common.write32(DRIVER_FEATURE, FEATURE_VERSION_1_HIGH);
+        self.common.write8(
+            DEVICE_STATUS,
+            STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK,
+        );
+        if self.common.read8(DEVICE_STATUS) & STATUS_FEATURES_OK == 0 {
+            return Err(Error::FeaturesRefused);
+        }
+        Ok(offered_low)
     }
 
     /// Sets up queue 0 and returns its doorbell. The queue must hold at least `size` entries.
@@ -242,5 +251,10 @@ impl Modern {
 
     pub fn reset(&self) {
         self.common.write8(DEVICE_STATUS, 0);
+    }
+
+    /// Reads the device status back. The device has finished a reset when this reads 0.
+    pub fn status(&self) -> u8 {
+        self.common.read8(DEVICE_STATUS)
     }
 }
