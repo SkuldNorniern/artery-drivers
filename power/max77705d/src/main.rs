@@ -208,33 +208,6 @@ fn report_failure(
     );
 }
 
-/// Logs the pin controller block four words to a line, so the function field of each bus pin can
-/// be read against the bank layout. Only reads are made.
-fn dump_pinctrl(kernel: &mut Kernel, console: CapabilityHandle, pins: &CapabilityHandle) {
-    const WORDS: u32 = 128;
-    const PER_LINE: u32 = 4;
-    for line_start in (0..WORDS).step_by(PER_LINE as usize) {
-        let words: [u32; PER_LINE as usize] = {
-            let mut region = Region {
-                kernel: &mut *kernel,
-                window: pins,
-            };
-            core::array::from_fn(|i| region.get((line_start + i as u32) * 4).unwrap_or(u32::MAX))
-        };
-        let mut parts: [Part; 17] = core::array::from_fn(|_| Part::Text(b""));
-        parts[0] = Part::Text(b"max77705d: pinctrl +");
-        parts[1] = Part::Hex4((line_start * 4) as u16);
-        parts[2] = Part::Text(b":");
-        for (i, word) in words.iter().enumerate() {
-            parts[3 + i * 3] = Part::Hex4((word >> 16) as u16);
-            parts[4 + i * 3] = Part::Hex4(*word as u16);
-            parts[5 + i * 3] = Part::Text(b" ");
-        }
-        parts[16] = Part::Text(b"\n");
-        write(kernel, console, &parts);
-    }
-}
-
 /// Control registers of the two bus pins, gpm14 and gpm15, in the pin controller block. Each bank
 /// has one pin and a 0x20 stride, so gpm14 is bank 12 and gpm15 is bank 13. These are the only
 /// offsets the driver writes.
@@ -306,7 +279,6 @@ fn main() -> ! {
     let power = require(&mut kernel, CAPABILITY_POWER_SOURCE);
     let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
 
-    dump_pinctrl(&mut kernel, console, &pins);
     mux_bus_pins(&mut kernel, console, &pins);
     select_i2c_mode(&mut kernel, console, &usi);
     report_bus(&mut kernel, console, &window, b"before start");
