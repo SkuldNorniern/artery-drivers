@@ -1,6 +1,8 @@
 use crate::register as reg;
 
-const WAIT_NS: u64 = 10_000_000;
+/// The longest a transfer may take before the controller is given up, the vendor's per transfer
+/// timeout (EXYNOS5_I2C_TIMEOUT, 1000 ms).
+const WAIT_NS: u64 = 1_000_000_000;
 const FIFO_TRIGGER_MAX: usize = 8;
 
 pub trait Registers {
@@ -90,7 +92,8 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         let mut filled = 0;
         let mut peak = 0;
         let mut done = false;
-        while filled < out.len() || !done {
+        loop {
+            let expired = (self.clock)() >= deadline;
             done |= self.events()? & reg::TRANS_DONE != 0;
             let level =
                 (self.get(reg::FIFO_STATUS)? & reg::RX_FIFO_LEVEL_MASK) >> reg::RX_FIFO_LEVEL_SHIFT;
@@ -99,14 +102,16 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
                 out[filled] = self.get(reg::RX_DATA)? as u8;
                 filled += 1;
             }
+            if filled == out.len() && done {
+                return Ok(peak);
+            }
             if done && filled < out.len() && level == 0 {
                 return Err(Error::Aborted);
             }
-            if (self.clock)() >= deadline {
+            if expired {
                 return Err(Error::Timeout);
             }
         }
-        Ok(peak)
     }
 
     fn prepare(&mut self) -> Result<(), Error> {
@@ -143,14 +148,20 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         self.put(reg::AUTO_CONF, value | reg::MASTER_RUN)
     }
 
+    /// The expiry is sampled before the status is read. A transfer that completes after the
+    /// deadline passed is seen by the read that follows, so it is never reported as a timeout
+    /// that it was not.
     fn finish(&mut self) -> Result<(), Error> {
         let deadline = (self.clock)().saturating_add(WAIT_NS);
-        while self.events()? & reg::TRANS_DONE == 0 {
-            if (self.clock)() >= deadline {
+        loop {
+            let expired = (self.clock)() >= deadline;
+            if self.events()? & reg::TRANS_DONE != 0 {
+                return Ok(());
+            }
+            if expired {
                 return Err(Error::Timeout);
             }
         }
-        Ok(())
     }
 
     /// Takes the latched transfer events and acknowledges them, so each event is seen once.
@@ -186,7 +197,9 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::collections::VecDeque;
+    use std::rc::Rc;
     use std::vec::Vec;
 
     const SLOTS: usize = 0x80 / 4;
@@ -202,6 +215,9 @@ mod tests {
         sent: Vec<u8>,
         pending: VecDeque<u8>,
         auto_conf: Vec<u32>,
+        /// When set, the transfer completes only once the clock has been read this many times,
+        /// so the test controls exactly when the done event lands.
+        late_done: Option<(Rc<Cell<u32>>, u32)>,
     }
 
     impl Registers for &mut Device {
@@ -210,6 +226,15 @@ mod tests {
             let value = match offset {
                 reg::FIFO_STATUS => (self.pending.len() as u32) << reg::RX_FIFO_LEVEL_SHIFT,
                 reg::RX_DATA => u32::from(self.pending.pop_front()?),
+                reg::INT_STATUS => {
+                    let mut value = *self.registers.get(index)?;
+                    if let Some((clock_reads, after)) = &self.late_done
+                        && clock_reads.get() >= *after
+                    {
+                        value |= reg::TRANS_DONE;
+                    }
+                    value
+                }
                 _ => *self.registers.get(index)?,
             };
             Some(value)
@@ -230,6 +255,9 @@ mod tests {
                 }
                 reg::AUTO_CONF if value & reg::MASTER_RUN != 0 => {
                     self.auto_conf.push(value);
+                    if self.late_done.is_some() {
+                        return true;
+                    }
                     let event = if self.absent {
                         reg::NO_DEV
                     } else if self.nacks {
@@ -252,12 +280,51 @@ mod tests {
         }
     }
 
+    /// Counts its reads in `reads`, and returns the start time on the first read and a time past
+    /// the deadline on every read after it.
+    fn clock_expiring_after_first_read(reads: Rc<Cell<u32>>) -> impl FnMut() -> u64 {
+        move || {
+            reads.set(reads.get() + 1);
+            if reads.get() == 1 { 0 } else { WAIT_NS }
+        }
+    }
+
     fn clock() -> impl FnMut() -> u64 {
         let mut now = 0;
         move || {
             now += 1_000;
             now
         }
+    }
+
+    #[test]
+    fn a_transfer_that_completes_as_its_wait_expires_is_not_reported_as_timed_out() {
+        let reads = Rc::new(Cell::new(0));
+        let mut device = Device {
+            late_done: Some((reads.clone(), 2)),
+            ..Device::default()
+        };
+        let mut master = Master::new(
+            &mut device,
+            clock_expiring_after_first_read(reads),
+            BusPolicy::default(),
+        );
+        assert_eq!(master.send(0x48, &[0x22], true), Ok(()));
+    }
+
+    #[test]
+    fn a_transfer_that_never_completes_is_reported_as_a_timeout_once_its_wait_expires() {
+        let reads = Rc::new(Cell::new(0));
+        let mut device = Device {
+            late_done: Some((reads.clone(), u32::MAX)),
+            ..Device::default()
+        };
+        let mut master = Master::new(
+            &mut device,
+            clock_expiring_after_first_read(reads),
+            BusPolicy::default(),
+        );
+        assert_eq!(master.send(0x48, &[0x22], true), Err(Error::Timeout));
     }
 
     #[test]
