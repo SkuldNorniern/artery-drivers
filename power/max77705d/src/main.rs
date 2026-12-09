@@ -3,6 +3,8 @@
 
 use artery_panic as _;
 
+use core::array;
+
 use artery_abi::capability::{
     CAPABILITY_DT_REGION_1, CAPABILITY_DT_REGION_2, CAPABILITY_DT_REGION_3,
 };
@@ -221,10 +223,13 @@ const NAMED_CONTROL: [u32; 2] = [0x180, 0x1a0];
 const BANK_STRIDE_CHECK: [u32; 3] = [0x04, 0x08, 0x0c];
 const I2C_FUNCTION_BUS: u32 = 0x2;
 
-/// Sets the function of each bus pin to I2C. A named control register is written only when its
-/// bank words have the layout the dump showed, and the write is read back before it counts.
+/// Sets the function of each bus pin to I2C and logs both pins on one line. A named control
+/// register is written only when its bank words have the layout the dump showed, and the write is
+/// read back before it counts.
 fn mux_bus_pins(kernel: &mut Kernel, console: CapabilityHandle, pins: &CapabilityHandle) {
-    for offset in NAMED_CONTROL {
+    let mut parts: [Part; 1 + NAMED_CONTROL.len() * 6 + 1] = array::from_fn(|_| Part::Text(b""));
+    parts[0] = Part::Text(b"max77705d: bus pins");
+    for (index, offset) in NAMED_CONTROL.into_iter().enumerate() {
         let (before, layout, after) = {
             let mut region = Region {
                 kernel: &mut *kernel,
@@ -254,26 +259,55 @@ fn mux_bus_pins(kernel: &mut Kernel, console: CapabilityHandle, pins: &Capabilit
             (before, layout, after)
         };
         let verified = after.is_some_and(|value| value & 0xF == I2C_FUNCTION_BUS);
-        write(
-            kernel,
-            console,
-            &[
-                Part::Text(b"max77705d: pin control +"),
-                Part::Hex4(offset as u16),
-                Part::Text(b" before "),
-                Part::Number(before.unwrap_or(u32::MAX)),
-                Part::Text(if !layout {
-                    &b" refused, bank layout unexpected"[..]
-                } else if verified {
-                    &b" set to i2c, reads "[..]
-                } else {
-                    &b" write not verified, reads "[..]
-                }),
-                Part::Number(after.unwrap_or(u32::MAX)),
-                Part::Text(b"\n"),
-            ],
-        );
+        let status: &[u8] = if !layout {
+            b" refused, bank layout unexpected"
+        } else if verified {
+            b" set to i2c, reads "
+        } else {
+            b" write not verified, reads "
+        };
+        let base = 1 + index * 6;
+        parts[base] = Part::Text(b" +");
+        parts[base + 1] = Part::Hex4(offset as u16);
+        parts[base + 2] = Part::Text(b" before ");
+        parts[base + 3] = Part::Number(before.unwrap_or(u32::MAX));
+        parts[base + 4] = Part::Text(status);
+        parts[base + 5] = Part::Number(after.unwrap_or(u32::MAX));
     }
+    let last = parts.len() - 1;
+    parts[last] = Part::Text(b"\n");
+    write(kernel, console, &parts);
+}
+
+/// Logs the first reading the driver takes, so the battery state can be compared with the stock
+/// kernel's reading. The current is the raw register word, since its scale is not in the sources.
+fn report_first_sample(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    sample: Sample,
+    report: &PowerReport,
+) {
+    let state: &[u8] = match report.charge {
+        CHARGE_CHARGING => b"charging",
+        CHARGE_DISCHARGING => b"discharging",
+        CHARGE_FULL => b"full",
+        _ => b"unknown",
+    };
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"max77705d: soc "),
+            Part::Number(u32::from(report.battery_percent)),
+            Part::Text(b"% vcell "),
+            Part::Number(decode::vcell_mv(sample.vcell)),
+            Part::Text(b" mV current raw "),
+            Part::Number(u32::from(sample.current)),
+            Part::Text(b" charger "),
+            Part::Text(state),
+            Part::Text(b"\n"),
+        ],
+    );
 }
 
 fn main() -> ! {
