@@ -4,5 +4,5 @@ role = "audio"
 arch = ["aarch64"]
 interface = "none"
 match = ["dt:samsung,exynos-spi@10470000", "dt:samsung,exynos-usi-v2@1041100c", "dt:samsung,exynos5-hsi2c@108C0000", "dt:samsung,exynos-usi-v2@10811024", "dt:samsung,exynos9810-pinctrl@10430000", "dt:samsung,exynos9810-pinctrl@10830000"]
-grants = ["console", "dt-region-1", "dt-region-2", "dt-region-3", "dt-region-4", "dt-region-5", "dt-region-6", "service-connector"]
+grants = ["console", "dt-region-1", "dt-region-2", "dt-region-3", "dt-region-4", "dt-region-5", "dt-region-6", "service-control", "service-connector"]
 firmware = []

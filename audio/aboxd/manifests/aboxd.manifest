@@ -6,5 +6,6 @@ required dt-region-3 mmio-region/dt read,write dt=samsung,exynos5-hsi2c@108C0000
 required dt-region-4 mmio-region/dt read,write dt=samsung,exynos-usi-v2@10811024
 required dt-region-5 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@10430000
 required dt-region-6 mmio-region/dt read,write dt=samsung,exynos9810-pinctrl@10830000
+optional service-control channel/endpoint read,write,wait
 # The power service that brings the codec rails up. The rails are not written from here.
 required service-connector channel/endpoint read,write,wait
