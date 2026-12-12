@@ -10,7 +10,7 @@ pub trait Registers {
 pub enum Error {
     Register,
     PacketLength,
-    /// The FIFO did not report data within the poll limit.
+    /// The FIFO did not report data before the deadline.
     Timeout,
     /// The receive buffer and the transmit buffer differ in length.
     Length,
@@ -18,14 +18,17 @@ pub enum Error {
 
 /// Bytes moved per FIFO word. The FIFO takes and returns 32-bit words, least significant byte first.
 const WORD_BYTES: usize = 4;
+/// The longest a FIFO word may take to report data, the vendor's PIO timeout bound.
+const WAIT_NS: u64 = 1_000_000_000;
 
-pub struct Master<R> {
+pub struct Master<R, C> {
     regs: R,
+    clock: C,
 }
 
-impl<R: Registers> Master<R> {
-    pub fn new(regs: R) -> Self {
-        Self { regs }
+impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
+    pub fn new(regs: R, clock: C) -> Self {
+        Self { regs, clock }
     }
 
     /// Pulses the command reset bit. The bit is set and then cleared, so the controller is left
@@ -47,9 +50,9 @@ impl<R: Registers> Master<R> {
     }
 
     /// Moves `tx` out and `rx` in, one FIFO word at a time. Each word is started with ACT when the
-    /// controller is idle and RESUME when it is paused, then the transfer polls STATUS1 for data,
-    /// at most `poll_limit` reads.
-    pub fn transfer(&mut self, tx: &[u8], rx: &mut [u8], poll_limit: u32) -> Result<(), Error> {
+    /// controller is idle and RESUME when it is paused, then the transfer polls STATUS1 for data
+    /// until the deadline of `WAIT_NS`.
+    pub fn transfer(&mut self, tx: &[u8], rx: &mut [u8]) -> Result<(), Error> {
         if tx.len() != rx.len() {
             return Err(Error::Length);
         }
@@ -65,20 +68,26 @@ impl<R: Registers> Master<R> {
             };
             let command = self.get(reg::CMD)?;
             self.put(reg::CMD, command | start)?;
-            self.wait_for_data(poll_limit)?;
+            self.wait_for_data()?;
             let received = self.get(reg::RX_DATA)?.to_le_bytes();
             rx_chunk.copy_from_slice(&received[..rx_chunk.len()]);
         }
         Ok(())
     }
 
-    fn wait_for_data(&mut self, poll_limit: u32) -> Result<(), Error> {
-        for _ in 0..poll_limit {
+    /// The expiry is sampled before STATUS1 is read, so data that lands at the deadline is still
+    /// taken rather than reported as a timeout.
+    fn wait_for_data(&mut self) -> Result<(), Error> {
+        let deadline = (self.clock)().saturating_add(WAIT_NS);
+        loop {
+            let expired = (self.clock)() >= deadline;
             if self.get(reg::STATUS1)? != 0 {
                 return Ok(());
             }
+            if expired {
+                return Err(Error::Timeout);
+            }
         }
-        Err(Error::Timeout)
     }
 
     fn get(&mut self, offset: u32) -> Result<u32, Error> {
@@ -97,6 +106,16 @@ impl<R: Registers> Master<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clock that advances 1 ms on every read, so a FIFO that never reports data passes the
+    /// deadline after about a thousand reads.
+    fn ticking_clock() -> impl FnMut() -> u64 {
+        let mut now = 0;
+        move || {
+            now += 1_000_000;
+            now
+        }
+    }
 
     /// A controller that loops every started word back: the FIFO latches the transmitted word,
     /// STATUS1 turns nonzero when a start is written, and RX_DATA returns the latched word.
@@ -155,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_reset_pulse_leaves_the_command_reset_bit_clear_at_the_end() {
-        let mut master = Master::new(Loopback::new());
+        let mut master = Master::new(Loopback::new(), ticking_clock());
         master.reset().expect("the reset pulse completes");
         assert_eq!(master.regs.regs[Loopback::slot(reg::CMD)] & reg::CMD_RST, 0);
     }
@@ -164,7 +183,7 @@ mod tests {
     fn a_reset_pulse_reports_a_refused_write() {
         let mut model = Loopback::new();
         model.refuse_writes = true;
-        let mut master = Master::new(model);
+        let mut master = Master::new(model, ticking_clock());
         assert_eq!(master.reset(), Err(Error::Register));
     }
 
@@ -172,14 +191,14 @@ mod tests {
     fn the_packet_length_field_holds_the_length_minus_one_in_bits_31_to_16() {
         let mut model = Loopback::new();
         model.regs[Loopback::slot(reg::CFG1)] = 0x0000_00ff;
-        let mut master = Master::new(model);
+        let mut master = Master::new(model, ticking_clock());
         master.set_packet_length(0x1235).expect("fits the field");
         assert_eq!(master.regs.regs[Loopback::slot(reg::CFG1)], 0x1234_00ff);
     }
 
     #[test]
     fn a_zero_or_oversized_packet_length_is_refused_without_a_write() {
-        let mut master = Master::new(Loopback::new());
+        let mut master = Master::new(Loopback::new(), ticking_clock());
         assert_eq!(master.set_packet_length(0), Err(Error::PacketLength));
         assert_eq!(master.set_packet_length(0x1_0001), Err(Error::PacketLength));
         assert_eq!(master.regs.regs[Loopback::slot(reg::CFG1)], 0);
@@ -189,10 +208,8 @@ mod tests {
     fn bytes_sent_through_a_loopback_come_back_in_order_across_word_boundaries() {
         let tx = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
         let mut rx = [0u8; 7];
-        let mut master = Master::new(Loopback::new());
-        master
-            .transfer(&tx, &mut rx, 4)
-            .expect("loopback completes");
+        let mut master = Master::new(Loopback::new(), ticking_clock());
+        master.transfer(&tx, &mut rx).expect("loopback completes");
         assert_eq!(rx, tx);
     }
 
@@ -200,19 +217,15 @@ mod tests {
     fn a_paused_controller_is_resumed_and_an_idle_one_is_started() {
         let mut paused = Loopback::new();
         paused.paused = true;
-        let mut master = Master::new(paused);
-        master
-            .transfer(&[1], &mut [0], 4)
-            .expect("loopback completes");
+        let mut master = Master::new(paused, ticking_clock());
+        master.transfer(&[1], &mut [0]).expect("loopback completes");
         assert_eq!(
             master.regs.regs[Loopback::slot(reg::CMD)] & reg::CMD_RESUME,
             reg::CMD_RESUME
         );
 
-        let mut master = Master::new(Loopback::new());
-        master
-            .transfer(&[1], &mut [0], 4)
-            .expect("loopback completes");
+        let mut master = Master::new(Loopback::new(), ticking_clock());
+        master.transfer(&[1], &mut [0]).expect("loopback completes");
         assert_eq!(
             master.regs.regs[Loopback::slot(reg::CMD)] & reg::CMD_ACT,
             reg::CMD_ACT
@@ -220,17 +233,25 @@ mod tests {
     }
 
     #[test]
-    fn a_fifo_that_never_reports_data_times_out_at_the_poll_limit() {
+    fn a_fifo_that_never_reports_data_times_out_at_the_deadline() {
         let mut model = Loopback::new();
         model.stall = true;
-        let mut master = Master::new(model);
-        assert_eq!(master.transfer(&[1], &mut [0], 8), Err(Error::Timeout));
+        let mut master = Master::new(model, ticking_clock());
+        assert_eq!(master.transfer(&[1], &mut [0]), Err(Error::Timeout));
+    }
+
+    #[test]
+    fn a_fifo_that_reports_data_before_the_deadline_returns_the_data() {
+        let mut master = Master::new(Loopback::new(), ticking_clock());
+        let mut rx = [0u8; 1];
+        master.transfer(&[0x5a], &mut rx).expect("data arrives");
+        assert_eq!(rx, [0x5a]);
     }
 
     #[test]
     fn a_receive_buffer_of_another_length_is_refused_before_any_write() {
-        let mut master = Master::new(Loopback::new());
-        assert_eq!(master.transfer(&[1, 2], &mut [0], 4), Err(Error::Length));
+        let mut master = Master::new(Loopback::new(), ticking_clock());
+        assert_eq!(master.transfer(&[1, 2], &mut [0]), Err(Error::Length));
         assert_eq!(master.regs.regs[Loopback::slot(reg::TX_DATA)], 0);
     }
 }

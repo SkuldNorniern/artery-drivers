@@ -4,13 +4,12 @@ use crate::report::READ_BYTES;
 
 /// Reads one touch report as a full-duplex transfer of `READ_BYTES`, with a zero command byte.
 /// The answer is in `out`: its first byte is the controller's dummy byte and the report follows.
-pub fn report<R: Registers>(
-    master: &mut Master<R>,
+pub fn report<R: Registers, C: FnMut() -> u64>(
+    master: &mut Master<R, C>,
     out: &mut [u8; READ_BYTES],
-    poll_limit: u32,
 ) -> Result<(), Error> {
     let command = [0u8; READ_BYTES];
-    master.transfer(&command, out, poll_limit)
+    master.transfer(&command, out)
 }
 
 #[cfg(test)]
@@ -81,8 +80,8 @@ mod tests {
         answer[1..].copy_from_slice(&body);
 
         let mut out = [0u8; READ_BYTES];
-        let mut master = Master::new(Canned::answering(&answer));
-        report(&mut master, &mut out, 4).expect("the read completes");
+        let mut master = Master::new(Canned::answering(&answer), || 0);
+        report(&mut master, &mut out).expect("the read completes");
         assert_eq!(out, answer);
         let contacts = parse(&out[1..]).expect("the report parses");
         assert_eq!(contacts.iter().count(), 1);

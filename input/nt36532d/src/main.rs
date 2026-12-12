@@ -16,9 +16,10 @@ use artery_abi::wait::{
     WaitRegistration,
 };
 use artery_program::line::{Part, write};
+use artery_program::time;
 use artery_program::{Kernel, exit, granted, kernel, require};
 use controlport::channel::send_service;
-use mtspi::master::{Master, Registers};
+use mtspi::master::{Error, Master, Registers};
 use nt36532::read;
 use nt36532::report::{self, Contacts, FINGER_SLOTS, MAX_X, MAX_Y, READ_BYTES};
 
@@ -29,8 +30,6 @@ const PANEL_VARIANT_LINE: (u64, u32) = (0x250, 24);
 /// The touch line is active low (`novatek,irq-gpio` flags 0x2001): low means the controller has a
 /// report.
 const ASSERTED_LEVEL_HIGH: bool = false;
-/// Status reads of one word before the SPI transfer gives up.
-const POLL_LIMIT: u32 = 1 << 16;
 const WAIT_MS: i64 = 1000;
 /// Reports read per interrupt. A line still asserted after them wakes the wait again.
 const REPORTS_PER_INTERRUPT: u32 = 16;
@@ -68,8 +67,15 @@ impl Registers for SpiWindow<'_> {
     }
 }
 
-fn spi<'a>(kernel: &'a mut Kernel, window: &'a CapabilityHandle) -> Master<SpiWindow<'a>> {
-    Master::new(SpiWindow { kernel, window })
+fn clock() -> u64 {
+    time::monotonic_ns().unwrap_or(u64::MAX)
+}
+
+fn spi<'a>(
+    kernel: &'a mut Kernel,
+    window: &'a CapabilityHandle,
+) -> Master<SpiWindow<'a>, fn() -> u64> {
+    Master::new(SpiWindow { kernel, window }, clock)
 }
 
 /// Reads one pin of the pinctrl window: `Some(true)` is high, `None` when the window refused.
@@ -170,8 +176,13 @@ fn drain(
             None => fail(kernel, console, b"nt36532: touch line could not be read\n"),
         }
         let mut buffer = [0u8; READ_BYTES];
-        let mut master = spi(kernel, spi_window);
-        if read::report(&mut master, &mut buffer, POLL_LIMIT).is_err() {
+        if let Err(error) = read::report(&mut spi(kernel, spi_window), &mut buffer) {
+            let message: &[u8] = if error == Error::Timeout {
+                b"nt36532: SPI read timed out\n"
+            } else {
+                b"nt36532: SPI read failed\n"
+            };
+            write(kernel, console, &[Part::Text(message)]);
             *failed_reads += 1;
             if *failed_reads == FAILED_READS_LIMIT {
                 fail(kernel, console, b"nt36532: reports could not be read\n");
