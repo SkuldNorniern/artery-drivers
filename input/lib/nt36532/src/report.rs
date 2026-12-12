@@ -10,8 +10,8 @@ pub const FINGER_SLOTS: usize = 10;
 
 const RECORD_BYTES: usize = 6;
 const CHECKSUM_AT: usize = 64;
-const MAX_X: u16 = 18400;
-const MAX_Y: u16 = 29440;
+pub const MAX_X: u16 = 18400;
+pub const MAX_Y: u16 = 29440;
 
 /// A finger the controller reports as in contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
