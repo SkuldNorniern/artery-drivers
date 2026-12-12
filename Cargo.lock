@@ -854,6 +854,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtspi"
+version = "0.0.1"
+
+[[package]]
 name = "mtusb"
 version = "0.0.1"
 dependencies = [
