@@ -1,0 +1,8 @@
+role storage
+required console console write
+# The UFS host controller window, with the DMA budget for its list, its command descriptor and the
+# data buffer. The PHY and the reset controllers are not granted: LK leaves the link up.
+required dt-region-1 mmio-region/dt read,write dt=mediatek,mt8183-ufshci@112b0000 dma=1
+# The host controller's interrupt, index 0 (interrupt 168). Indices 1 to 8 (177 to 184) are not used.
+required dt-irq-1 interrupt/dt wait dt=mediatek,mt8183-ufshci@112b0000 index=0
+required service-control channel/endpoint read,write,wait

@@ -1,0 +1,8 @@
+name = "ufsd"
+class = "storage"
+role = "storage"
+arch = ["aarch64"]
+interface = "blockport"
+match = ["dt:mediatek,mt8183-ufshci@112b0000"]
+grants = ["console", "dt-region-1", "dt-irq-1", "service-control"]
+firmware = []
