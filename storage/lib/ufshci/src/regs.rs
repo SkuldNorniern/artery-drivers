@@ -1,0 +1,24 @@
+//! Host controller register offsets and bits, as the UFSHCI standard defines them.
+
+pub const CAP: u32 = 0x00;
+pub const CAP_64_ADDRESSING: u32 = 1 << 24;
+pub const IS: u32 = 0x20;
+pub const IE: u32 = 0x24;
+pub const HCS: u32 = 0x30;
+pub const HCE: u32 = 0x34;
+pub const UTRLBA: u32 = 0x50;
+pub const UTRLBAU: u32 = 0x54;
+pub const UTRLDBR: u32 = 0x58;
+pub const UTRLRSR: u32 = 0x60;
+
+pub const IS_UTRCS: u32 = 1 << 0;
+pub const IS_UE: u32 = 1 << 2;
+pub const IS_DFES: u32 = 1 << 11;
+pub const IS_HCFES: u32 = 1 << 16;
+pub const IS_SBFES: u32 = 1 << 17;
+pub const IS_ERRORS: u32 = IS_UE | IS_DFES | IS_HCFES | IS_SBFES;
+
+pub const HCS_DEVICE_PRESENT: u32 = 1 << 0;
+pub const HCS_UTRL_READY: u32 = 1 << 1;
+pub const HCE_ENABLE: u32 = 1 << 0;
+pub const RUN: u32 = 1 << 0;
