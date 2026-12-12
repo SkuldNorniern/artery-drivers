@@ -24,6 +24,7 @@ hsi2c = { path = "i2c/lib/hsi2c" }
 eint = { path = "input/lib/eint" }
 powerport = { path = "../Artery/powerport" }
 usispi = { path = "spi/lib/usispi" }
+mtspi = { path = "spi/lib/mtspi" }
 rtlusb = { path = "wifi/lib/rtlusb" }
 softmac = { path = "wifi/lib/softmac" }
 nicport = { path = "../Artery/nicport" }

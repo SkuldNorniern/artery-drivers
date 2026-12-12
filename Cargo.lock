@@ -887,6 +887,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nt36532"
+version = "0.0.1"
+dependencies = [
+ "mtspi",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
