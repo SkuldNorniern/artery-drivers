@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "nt36532d"
 path = "src/main.rs"
@@ -18,8 +21,6 @@ artery-program.workspace = true
 artery-syscall.workspace = true
 controlport.workspace = true
 firmwareport.workspace = true
-mtspi.workspace = true
-nt36532.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true

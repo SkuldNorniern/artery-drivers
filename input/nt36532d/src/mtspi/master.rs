@@ -1,4 +1,4 @@
-use crate::register as reg;
+use super::register as reg;
 
 /// Register access of the controller, the offset is relative to the controller window.
 pub trait Registers {

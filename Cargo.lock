@@ -854,10 +854,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mtspi"
-version = "0.0.1"
-
-[[package]]
 name = "mtusb"
 version = "0.0.1"
 dependencies = [
@@ -887,13 +883,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nt36532"
-version = "0.0.1"
-dependencies = [
- "mtspi",
-]
-
-[[package]]
 name = "nt36532d"
 version = "0.0.1"
 dependencies = [
@@ -904,8 +893,6 @@ dependencies = [
  "artery-syscall",
  "controlport",
  "firmwareport",
- "mtspi",
- "nt36532",
 ]
 
 [[package]]

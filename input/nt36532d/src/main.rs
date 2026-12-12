@@ -24,10 +24,10 @@ use artery_syscall::heap::Allocator;
 use controlport::channel::send_service;
 use firmwareport::client;
 use firmwareport::message::Request;
-use mtspi::master::{Error, Master, Registers};
-use nt36532::firmware;
-use nt36532::read;
-use nt36532::report::{self, Contacts, FINGER_SLOTS, MAX_X, MAX_Y, READ_BYTES};
+use nt36532d::mtspi::master::{Error, Master, Registers};
+use nt36532d::nt36532::firmware;
+use nt36532d::nt36532::read;
+use nt36532d::nt36532::report::{self, Contacts, FINGER_SLOTS, MAX_X, MAX_Y, READ_BYTES};
 
 /// DIN register offset and bit of a pin in the MT6897 pinctrl window, from the din range table of
 /// the stock pinctrl module. The touch line is GPIO9; the panel variant line is GPIO184.

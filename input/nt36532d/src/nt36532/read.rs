@@ -1,6 +1,6 @@
-use mtspi::master::{Error, Master, Registers};
+use crate::mtspi::master::{Error, Master, Registers};
 
-use crate::report::READ_BYTES;
+use super::report::READ_BYTES;
 
 /// Reads one touch report as a full-duplex transfer of `READ_BYTES`, with a zero command byte.
 /// The answer is in `out`: its first byte is the controller's dummy byte and the report follows.
@@ -14,10 +14,10 @@ pub fn report<R: Registers, C: FnMut() -> u64>(
 
 #[cfg(test)]
 mod tests {
-    use mtspi::register as reg;
+    use crate::mtspi::register as reg;
 
     use super::*;
-    use crate::report::{REPORT_BYTES, parse};
+    use crate::nt36532::report::{REPORT_BYTES, parse};
 
     /// A controller that answers each started word with the next word of a canned answer.
     struct Canned {
