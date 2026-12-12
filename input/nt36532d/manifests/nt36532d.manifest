@@ -1,0 +1,10 @@
+role input
+required console console write
+# The SPI controller the NT36532 hangs off.
+required dt-region-1 mmio-region/dt read,write dt=mediatek,mt6985-spi@11012000
+# The MT6897 pinctrl window. Read only: GPIO9 is the touch line and GPIO184 the panel variant.
+required dt-region-2 mmio-region/dt read dt=mediatek,mt6897-pinctrl@10005000
+# The EINT controller's shared interrupt, which carries EINT9 (the touch line).
+required dt-irq-1 interrupt/dt wait dt=mediatek,mt6983-eint@11ce0000 index=0
+required input-driver input-source write
+optional service-control channel/endpoint read,write,wait

@@ -1,5 +1,5 @@
 [workspace]
-members = ["audio/aboxd", "bluetooth/*", "i2c/lib/*", "input/lib/*", "input/eintd", "input/sec_tsd", "input/virtioinputd", "net/*", "power/max77705d", "spi/lib/*", "storage/*", "usb/lib/*", "virtio/lib/*", "wifi/*d", "wifi/lib/*"]
+members = ["audio/aboxd", "bluetooth/*", "i2c/lib/*", "input/lib/*", "input/eintd", "input/nt36532d", "input/sec_tsd", "input/virtioinputd", "net/*", "power/max77705d", "spi/lib/*", "storage/*", "usb/lib/*", "virtio/lib/*", "wifi/*d", "wifi/lib/*"]
 exclude = ["drivercat"]
 resolver = "3"
 
@@ -25,6 +25,7 @@ eint = { path = "input/lib/eint" }
 powerport = { path = "../Artery/powerport" }
 usispi = { path = "spi/lib/usispi" }
 mtspi = { path = "spi/lib/mtspi" }
+nt36532 = { path = "input/lib/nt36532" }
 rtlusb = { path = "wifi/lib/rtlusb" }
 softmac = { path = "wifi/lib/softmac" }
 nicport = { path = "../Artery/nicport" }

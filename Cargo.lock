@@ -894,6 +894,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nt36532d"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "controlport",
+ "mtspi",
+ "nt36532",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
