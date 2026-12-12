@@ -5,12 +5,12 @@
 //! A command that times out leaves its bit set, so the next command is refused rather than writing
 //! into a descriptor the controller may still read.
 
-use crate::regs::{
+use super::regs::{
     CAP, CAP_64_ADDRESSING, HCE, HCE_ENABLE, HCS, HCS_DEVICE_PRESENT, HCS_UTRL_READY, IE, IS,
     IS_ERRORS, IS_UTRCS, RUN, UTRLBA, UTRLBAU, UTRLDBR, UTRLRSR,
 };
-use crate::scsi;
-use crate::upiu::{self, Response};
+use super::scsi;
+use super::upiu::{self, Response};
 
 /// The time one command may take before the driver gives up on it.
 pub const COMMAND_NS: u64 = 5_000_000_000;
@@ -233,9 +233,9 @@ fn write_request(utrd: &mut [u8], command: u64, direction: Direction, prdt_entri
 #[cfg(test)]
 mod tests {
     use super::{COMMAND_NS, Direction, Error, Port, Transfer, execute};
-    use crate::regs::{IS, IS_UTRCS, UTRLBA, UTRLDBR};
-    use crate::scsi;
-    use crate::upiu::{self, RESPONSE};
+    use crate::ufshci::regs::{IS, IS_UTRCS, UTRLBA, UTRLDBR};
+    use crate::ufshci::scsi;
+    use crate::ufshci::upiu::{self, RESPONSE};
 
     const BASE: u64 = 0x8000_0000;
     const DATA_AT: usize = 0x1000;

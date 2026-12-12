@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "ufsd"
 path = "src/main.rs"
@@ -16,7 +19,6 @@ artery-abi.workspace = true
 artery-panic.workspace = true
 artery-program.workspace = true
 blockport.workspace = true
-ufshci.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true

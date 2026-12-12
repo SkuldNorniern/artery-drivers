@@ -20,7 +20,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 - `net/vmxnet3d`: VMware vmxnet3, network
 - `storage/virtioblkd`: virtio block, storage
 - `storage/pvscsid`: VMware PVSCSI, storage
-- `storage/ufsd`: MediaTek UFS host controller (`mediatek,mt8183-ufshci`), storage, LUN 0 only
+- `storage/ufsd`: MediaTek UFS host controller (`mediatek,mt8183-ufshci`), storage, LUN 0 only. The JEDEC UFSHCI register, UPIU and SCSI layer is its `src/ufshci` module
 - `wifi/iwxd`: Intel AX210 Wi-Fi, wifi
 - `wifi/ath9kd`: Atheros AR9271 USB Wi-Fi, hardware cipher, wifi
 - `wifi/rtl8812aud`: Realtek RTL8812AU USB Wi-Fi, firmware up only, does not serve `wifiport` yet, wifi
@@ -31,7 +31,6 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 
 code two or more drivers run is a library package under `<class>/lib/<name>`, never inside a driver. a library has no `driver.toml`, so `drivercat` skips it. drivers are `<class>/<name>d`, and the workspace lists `wifi/*d` next to `wifi/lib/*` so the two do not mix.
 
-- `storage/lib/ufshci`: JEDEC UFS host controller registers, command and response UPIUs, SCSI commands over the transfer request list. `ufsd` uses it; it has no second consumer yet
 - `usb/lib/usbgrant`: descriptor walk, control transfers, bulk and interrupt transfers on regions, over the usb interface grant. `btusbd`, `cdcnetd` and every USB Wi-Fi driver use it
 - `wifi/lib/softmac`: the station session, channel plans with radar channels passive, keys, the `wifiport` and `nicport` channels and the firmware blob fetch for a radio that moves 802.11 frames. a driver picks software CCMP or the chip's key slots. every SoftMAC USB driver uses it
 - `wifi/lib/rtlusb`: Realtek vendor register bus, efuse, register table interpreter, transmit queue

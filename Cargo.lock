@@ -1459,12 +1459,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "blockport",
- "ufshci",
 ]
-
-[[package]]
-name = "ufshci"
-version = "0.0.1"
 
 [[package]]
 name = "unicode-ident"

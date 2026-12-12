@@ -12,8 +12,8 @@ use artery_program::{Kernel, require};
 use blockport::driver::Disk;
 use core::ptr::copy_nonoverlapping;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
-use ufshci::host::{Direction, Error, Port, Transfer, execute, start, state};
-use ufshci::scsi;
+use ufsd::ufshci::host::{Direction, Error, Port, Transfer, execute, start, state};
+use ufsd::ufshci::scsi;
 
 /// The data buffer follows the list and command descriptors in the DMA memory.
 const DATA_AT: usize = 0x1000;
