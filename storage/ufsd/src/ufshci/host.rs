@@ -20,13 +20,19 @@ pub const STOP_NS: u64 = 100_000_000;
 const SLOT: u32 = 0;
 const DESCRIPTOR_BYTES: usize = 32;
 const COMMAND_AT: usize = 0x400;
-const COMMAND_BYTES: usize = 0x80;
-const RESPONSE_AT: usize = COMMAND_AT + 0x20;
-const PRDT_AT: usize = COMMAND_AT + 0x40;
+/// The response and PRDT offsets are counted from the command descriptor base. Each UPIU has a
+/// 512-byte slot, so the response starts after the command UPIU's slot.
+const RESPONSE_OFFSET: usize = 0x200;
+const PRDT_OFFSET: usize = 0x400;
 const PRDT_ENTRY_BYTES: usize = 16;
+const COMMAND_BYTES: usize = PRDT_OFFSET + PRDT_ENTRY_BYTES;
+const RESPONSE_AT: usize = COMMAND_AT + RESPONSE_OFFSET;
+const PRDT_AT: usize = COMMAND_AT + PRDT_OFFSET;
+const UPIU_SLOT_DWORDS: u32 = 128;
 const CT_UFS_STORAGE: u32 = 0x1 << 28;
-const DD_TO_DEVICE: u32 = 0x1 << 24;
-const DD_FROM_DEVICE: u32 = 0x2 << 24;
+/// The data direction is the two-bit field at bits 25 and 26 of the first descriptor word.
+const DD_TO_DEVICE: u32 = 0x1 << 25;
+const DD_FROM_DEVICE: u32 = 0x2 << 25;
 const OCS_MASK: u8 = 0x0F;
 const OCS_INVALID: u32 = 0x0F;
 const OCS_OFFSET: usize = 8;
@@ -222,8 +228,8 @@ fn write_request(utrd: &mut [u8], command: u64, direction: Direction, prdt_entri
         0,
         command as u32,
         (command >> 32) as u32,
-        (RESPONSE_AT / 4) as u32 | (8 << 16),
-        (PRDT_AT / 4) as u32 | (u32::from(prdt_entries) << 16),
+        UPIU_SLOT_DWORDS | (((RESPONSE_OFFSET / 4) as u32) << 16),
+        u32::from(prdt_entries) | (((PRDT_OFFSET / 4) as u32) << 16),
     ];
     for (index, word) in words.into_iter().enumerate() {
         utrd[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
@@ -232,7 +238,7 @@ fn write_request(utrd: &mut [u8], command: u64, direction: Direction, prdt_entri
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMAND_NS, Direction, Error, Port, Transfer, execute};
+    use super::{COMMAND_NS, Direction, Error, Port, Transfer, execute, write_request};
     use crate::ufshci::regs::{IS, IS_UTRCS, UTRLBA, UTRLDBR};
     use crate::ufshci::scsi;
     use crate::ufshci::upiu::{self, RESPONSE};
@@ -268,8 +274,16 @@ mod tests {
         fn complete(&mut self) {
             let command = u64::from_le_bytes(self.memory[16..24].try_into().unwrap());
             let at = (command - BASE) as usize;
+            let high_half = |descriptor_word: usize| {
+                let bytes = [
+                    self.memory[descriptor_word + 2],
+                    self.memory[descriptor_word + 3],
+                ];
+                usize::from(u16::from_le_bytes(bytes)) * 4
+            };
+            let response = at + high_half(24);
+            let prdt = at + high_half(28);
             let opcode = self.memory[at + 16];
-            let prdt = at + 0x40;
             let data = u64::from_le_bytes(self.memory[prdt..prdt + 8].try_into().unwrap());
             let length = u32::from_le_bytes(self.memory[prdt + 12..prdt + 16].try_into().unwrap())
                 as usize
@@ -278,10 +292,9 @@ mod tests {
                 let start = (data - BASE) as usize;
                 self.memory[start..start + length].fill(PATTERN);
             }
-            let response = at + 0x20;
             self.memory[response..response + 32].fill(0);
             self.memory[response] = RESPONSE;
-            self.memory[response + 8] = self.status;
+            self.memory[response + 7] = self.status;
             self.memory[8] = self.ocs;
             self.registers[UTRLDBR as usize / 4] = 0;
             self.registers[IS as usize / 4] |= IS_UTRCS;
@@ -379,6 +392,27 @@ mod tests {
         assert_eq!(out[16], 0x28);
         assert_eq!(out[18..22], 0x1234u32.to_be_bytes());
         assert_eq!(out[23..25], 8u16.to_be_bytes());
+    }
+
+    #[test]
+    fn a_request_descriptor_places_direction_type_and_offsets_at_the_standard_fields() {
+        let mut to_device = [0u8; 32];
+        write_request(&mut to_device, 0x1_0000_0400, Direction::ToDevice, 1);
+        assert_eq!(
+            u32::from_le_bytes(to_device[0..4].try_into().unwrap()),
+            0x1000_0000 | 0x0200_0000
+        );
+        let mut from_device = [0u8; 32];
+        write_request(&mut from_device, 0x1_0000_0400, Direction::FromDevice, 1);
+        assert_eq!(
+            u32::from_le_bytes(from_device[0..4].try_into().unwrap()),
+            0x1000_0000 | 0x0400_0000
+        );
+        assert_eq!(from_device[8], 0x0F);
+        assert_eq!(from_device[16..20], 0x400u32.to_le_bytes());
+        assert_eq!(from_device[20..24], 1u32.to_le_bytes());
+        assert_eq!(from_device[24..28], (128u32 | 128 << 16).to_le_bytes());
+        assert_eq!(from_device[28..32], (1u32 | 256 << 16).to_le_bytes());
     }
 
     #[test]

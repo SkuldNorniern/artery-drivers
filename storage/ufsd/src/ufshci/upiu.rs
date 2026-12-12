@@ -27,7 +27,7 @@ pub fn encode_command(out: &mut [u8], lun: u8, tag: u8, flags: u8, expected: u32
 /// Reads the response code and the SCSI status out of a response UPIU.
 pub fn decode_response(bytes: &[u8]) -> Option<Response> {
     (bytes.len() >= LEN && bytes[0] == RESPONSE).then(|| Response {
-        response: bytes[5],
-        status: bytes[8],
+        response: bytes[6],
+        status: bytes[7],
     })
 }
