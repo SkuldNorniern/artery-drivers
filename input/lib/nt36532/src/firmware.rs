@@ -1,11 +1,10 @@
 //! The touch firmware blob. The driver fetches it by name through `firmwareport`, the same way
 //! the Wi-Fi drivers do, and checks it before the controller is given any of it.
 
-/// The chip part of the firmware request.
+/// The chip and role parts of the firmware request, the package named `nt36532-touch`. The panel
+/// variant is not mapped to a blob yet, so the request names none.
 pub const CHIP: &[u8] = b"nt36532";
-/// The panel variants: the firmware requested depends on the panel the strap reports.
-pub const ROLE_BOE: &[u8] = b"fw-boe";
-pub const ROLE_TM: &[u8] = b"fw-tm";
+pub const ROLE: &[u8] = b"touch";
 pub const VERSION: &[u8] = b"1";
 
 /// The three bytes the blob ends with. The vendor loader looks for this end flag before it

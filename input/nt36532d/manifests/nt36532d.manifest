@@ -8,3 +8,4 @@ required dt-region-2 mmio-region/dt read dt=mediatek,mt6897-pinctrl@10005000
 required dt-irq-1 interrupt/dt wait dt=mediatek,mt6983-eint@11ce0000 index=0
 required input-driver input-source write
 optional service-control channel/endpoint read,write,wait
+required service-connector channel/endpoint read,write,wait

@@ -901,7 +901,9 @@ dependencies = [
  "artery-pack",
  "artery-panic",
  "artery-program",
+ "artery-syscall",
  "controlport",
+ "firmwareport",
  "mtspi",
  "nt36532",
 ]

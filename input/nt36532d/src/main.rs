@@ -10,7 +10,9 @@ use artery_abi::capability::{
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
 use artery_abi::input_source::{SourceRecord, TOUCH_AXIS_X, TOUCH_AXIS_Y};
-use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
+use artery_abi::service::{
+    CAPABILITY_SERVICE_CONTROL, ServiceMessage, capability_service_connector,
+};
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
     WaitRegistration,
@@ -18,13 +20,20 @@ use artery_abi::wait::{
 use artery_program::line::{Part, write};
 use artery_program::time;
 use artery_program::{Kernel, exit, granted, kernel, require};
+use artery_syscall::heap::Allocator;
 use controlport::channel::send_service;
+use firmwareport::client;
+use firmwareport::message::Request;
 use mtspi::master::{Error, Master, Registers};
+use nt36532::firmware;
 use nt36532::read;
 use nt36532::report::{self, Contacts, FINGER_SLOTS, MAX_X, MAX_Y, READ_BYTES};
 
 /// DIN register offset and bit of a pin in the MT6897 pinctrl window, from the din range table of
 /// the stock pinctrl module. The touch line is GPIO9; the panel variant line is GPIO184.
+#[global_allocator]
+static ALLOCATOR: Allocator = Allocator;
+
 const TOUCH_LINE: (u64, u32) = (0x200, 9);
 const PANEL_VARIANT_LINE: (u64, u32) = (0x250, 24);
 /// The touch line is active low (`novatek,irq-gpio` flags 0x2001): low means the controller has a
@@ -199,6 +208,56 @@ fn drain(
     }
 }
 
+/// Requests the touch blob by name and logs whether it passes the end-flag check. The blob is not
+/// given to the controller here; a failed request is logged and the touch path still runs.
+fn touch_firmware(kernel: &mut Kernel, console: CapabilityHandle) {
+    let session = capability_service_connector(1)
+        .and_then(|capability| granted(kernel, capability))
+        .and_then(|connector| client::open_session(kernel, &connector));
+    let Some(session) = session else {
+        write(
+            kernel,
+            console,
+            &[Part::Text(b"nt36532: firmware service unavailable\n")],
+        );
+        return;
+    };
+    let request = Request {
+        chip: firmware::CHIP,
+        role: firmware::ROLE,
+        version: firmware::VERSION,
+    };
+    match client::fetch(kernel, &session, &request) {
+        Ok(blob) => {
+            let tail: &[u8] = if firmware::check(blob).is_ok() {
+                b" bytes, end flag NVT\n"
+            } else {
+                b" bytes, end flag missing\n"
+            };
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"nt36532: touch firmware nt36532-touch@1 loaded, "),
+                    Part::Number(blob.len() as u32),
+                    Part::Text(tail),
+                ],
+            );
+        }
+        Err(reason) => {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"nt36532: touch firmware not loaded: "),
+                    Part::Text(reason.as_bytes()),
+                    Part::Text(b"\n"),
+                ],
+            );
+        }
+    }
+}
+
 fn declare_ready(kernel: &mut Kernel, console: CapabilityHandle) {
     let Some(control) = granted(kernel, CAPABILITY_SERVICE_CONTROL) else {
         write(
@@ -251,7 +310,7 @@ fn main() -> ! {
         &[
             Part::Text(b"nt36532: panel variant line GPIO184 "),
             Part::Text(level_name(variant)),
-            Part::Text(b"\n"),
+            Part::Text(b"; variant unmapped, no variant firmware requested\n"),
         ],
     );
     write(
@@ -261,6 +320,7 @@ fn main() -> ! {
             b"nt36532: pen reports are not decoded; the pen is unsupported\n",
         )],
     );
+    touch_firmware(&mut kernel, console);
 
     if spi(&mut kernel, &spi_window).reset().is_err() {
         fail(

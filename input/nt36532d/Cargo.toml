@@ -15,7 +15,9 @@ bench = false
 artery-abi.workspace = true
 artery-panic.workspace = true
 artery-program.workspace = true
+artery-syscall.workspace = true
 controlport.workspace = true
+firmwareport.workspace = true
 mtspi.workspace = true
 nt36532.workspace = true
 
