@@ -161,6 +161,18 @@ grants = ["console", "dt-region-1", "service-connector"]
 firmware = []
 
 [[driver]]
+name = "xhcid"
+path = "platform/xhcid"
+version = "0.0.1"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:mediatek,mtk-xhci@11200000"]
+grants = ["console", "dt-region-1"]
+firmware = []
+
+[[driver]]
 name = "max77705d"
 path = "power/max77705d"
 version = "0.0.1"

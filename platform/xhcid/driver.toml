@@ -1,0 +1,8 @@
+name = "xhcid"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:mediatek,mtk-xhci@11200000"]
+grants = ["console", "dt-region-1"]
+firmware = []
