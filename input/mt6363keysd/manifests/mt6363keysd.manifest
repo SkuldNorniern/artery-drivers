@@ -1,0 +1,7 @@
+role input
+required console console write
+# The input stream the power and volume-up records go to.
+required input-driver input-source write
+# The endpoint to spmid. The kernel stamps it with the badge of SID 4, the MT6363 PMIC, so the
+# driver reaches that slave and no other.
+required service-connector channel/endpoint read,write,wait spmi-sid=4

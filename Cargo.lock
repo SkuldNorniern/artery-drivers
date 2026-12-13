@@ -889,6 +889,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mt6363keysd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+]
+
+[[package]]
 name = "mt6375d"
 version = "0.0.1"
 dependencies = [
@@ -1471,6 +1481,21 @@ dependencies = [
  "base64ct",
  "der",
 ]
+
+[[package]]
+name = "spmid"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "spmiproto",
+]
+
+[[package]]
+name = "spmiproto"
+version = "0.0.1"
 
 [[package]]
 name = "stationport"

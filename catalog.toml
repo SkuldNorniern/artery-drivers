@@ -49,6 +49,18 @@ grants = ["console", "dt-region-1", "dt-irq-1", "dt-irq-2", "dt-irq-3", "dt-irq-
 firmware = []
 
 [[driver]]
+name = "mt6363keysd"
+path = "input/mt6363keysd"
+version = "0.0.1"
+class = "input"
+role = "input"
+arch = ["aarch64"]
+interface = "none"
+match = []
+grants = ["console", "input-driver", "service-connector"]
+firmware = []
+
+[[driver]]
 name = "nt36532d"
 path = "input/nt36532d"
 version = "0.0.1"
@@ -134,6 +146,18 @@ interface = "nicport"
 interface_version = 1
 match = ["pci:15ad:07b0"]
 grants = ["console", "pci-function", "service-control"]
+firmware = []
+
+[[driver]]
+name = "spmid"
+path = "platform/spmid"
+version = "0.0.1"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:mediatek,mt6897-spmi@1cc04000"]
+grants = ["console", "dt-region-1", "service-connector"]
 firmware = []
 
 [[driver]]
