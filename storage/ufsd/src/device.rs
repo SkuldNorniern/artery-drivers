@@ -12,7 +12,8 @@ use artery_program::{Kernel, require};
 use blockport::driver::Disk;
 use core::ptr::copy_nonoverlapping;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
-use ufsd::ufshci::host::{Direction, Error, Port, Transfer, execute, start, state};
+use ufsd::ufshci::host::{Direction, Error, Port, Transfer, dme_get, execute, start, state};
+use ufsd::ufshci::regs::{PA_ACTIVE_RX_DATA_LANES, PA_RX_GEAR};
 use ufsd::ufshci::scsi;
 
 /// The data buffer follows the list and command descriptors in the DMA memory.
@@ -22,6 +23,8 @@ const DMA_BYTES: usize = DATA_AT + DATA_BYTES;
 const INQUIRY_BYTES: usize = 36;
 const CAPACITY_BYTES: usize = 32;
 const ERRNO_IO: i32 = -5;
+/// The DT address of the granted controller window, the `dt=` value of the manifest.
+const HCI_ADDRESS: u32 = 0x112b_0000;
 
 pub struct Block {
     console: CapabilityHandle,
@@ -94,7 +97,32 @@ fn describe(error: Error) -> (&'static [u8], u32) {
             u32::from(response.response) << 8 | u32::from(response.status),
         ),
         Error::Malformed => (b"response UPIU malformed", 0),
+        Error::Uic(code) => (b"UIC command result code", u32::from(code)),
     }
+}
+
+/// Writes `value` in decimal into `out` and returns the digits.
+fn decimal(mut value: u64, out: &mut [u8; 20]) -> &[u8] {
+    let mut at = out.len();
+    loop {
+        at -= 1;
+        out[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            return &out[at..];
+        }
+    }
+}
+
+/// Writes `value` as `0x` and eight hex digits into `out` and returns them.
+fn hex(value: u32, out: &mut [u8; 10]) -> &[u8] {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    out[0] = b'0';
+    out[1] = b'x';
+    for (index, byte) in out[2..].iter_mut().enumerate() {
+        *byte = DIGITS[((value >> (28 - 4 * index)) & 0xF) as usize];
+    }
+    out
 }
 
 impl Block {
@@ -129,7 +157,7 @@ impl Block {
             kernel,
             self.console,
             &[
-                Part::Text(b"ufsd: "),
+                Part::Text(b"ufs: "),
                 Part::Text(reason),
                 Part::Text(b" detail "),
                 Part::Number(detail),
@@ -151,7 +179,7 @@ impl Block {
             kernel,
             self.console,
             &[
-                Part::Text(b"ufsd: host HCE "),
+                Part::Text(b"ufs: host HCE "),
                 Part::Number(host.hce),
                 Part::Text(b" HCS "),
                 Part::Number(host.hcs),
@@ -164,6 +192,27 @@ impl Block {
             return Err(b"host controller not operational, stopping");
         }
         start(&mut self.bus(kernel)).map_err(|error| self.report(kernel, error))?;
+        let gear = dme_get(&mut self.bus(kernel), PA_RX_GEAR)
+            .map_err(|error| self.report(kernel, error))?;
+        let lanes = dme_get(&mut self.bus(kernel), PA_ACTIVE_RX_DATA_LANES)
+            .map_err(|error| self.report(kernel, error))?;
+        if gear == 0 || lanes == 0 {
+            return Err(b"UniPro link is not up");
+        }
+        let mut address = [0u8; 10];
+        write(
+            kernel,
+            self.console,
+            &[
+                Part::Text(b"ufs: hci "),
+                Part::Text(hex(HCI_ADDRESS, &mut address)),
+                Part::Text(b" link gear "),
+                Part::Number(gear),
+                Part::Text(b" lanes "),
+                Part::Number(lanes),
+                Part::Text(b"\n"),
+            ],
+        );
 
         let inquiry = Transfer {
             cdb: scsi::inquiry(INQUIRY_BYTES as u8),
@@ -194,6 +243,17 @@ impl Block {
             return Err(b"block size is larger than the data buffer");
         }
         self.block_size = capacity.block_size;
+        let bytes = capacity.blocks * u64::from(capacity.block_size);
+        let mut digits = [0u8; 20];
+        write(
+            kernel,
+            self.console,
+            &[
+                Part::Text(b"ufs: LUN0 "),
+                Part::Text(decimal(bytes, &mut digits)),
+                Part::Text(b" bytes\n"),
+            ],
+        );
         Ok(BlockProviderInfo {
             block_size: capacity.block_size,
             flags: FLAG_FLUSH,
