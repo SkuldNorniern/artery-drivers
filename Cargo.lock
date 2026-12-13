@@ -889,6 +889,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mmcd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "blockport",
+]
+
+[[package]]
 name = "mt6363keysd"
 version = "0.0.1"
 dependencies = [

@@ -1,0 +1,8 @@
+role storage
+required console console write
+# The MSDC register window of host 1 (microSD). The top pad block at 0x11e00000 is not granted yet:
+# it is needed for timing once the clock gates are granted.
+required dt-region-1 mmio-region/dt read,write dt=mediatek,mt6897-mmc@11240000 dma=1
+# The MSDC interrupt, index 0 (interrupt 166, level high).
+required dt-irq-1 interrupt/dt wait dt=mediatek,mt6897-mmc@11240000 index=0
+required service-control channel/endpoint read,write,wait

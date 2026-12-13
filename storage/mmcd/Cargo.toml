@@ -1,0 +1,27 @@
+[package]
+name = "mmcd"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mmcd"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+artery-abi.workspace = true
+artery-panic.workspace = true
+artery-program.workspace = true
+blockport.workspace = true
+
+[build-dependencies]
+artery-pack.workspace = true
+
+[lints]
+workspace = true
