@@ -1,0 +1,29 @@
+[package]
+name = "mt6375d"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mt6375d"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+artery-abi.workspace = true
+artery-panic.workspace = true
+artery-program.workspace = true
+artery-syscall.workspace = true
+controlport.workspace = true
+mtki2c.workspace = true
+
+[build-dependencies]
+artery-pack.workspace = true
+
+[lints]
+workspace = true

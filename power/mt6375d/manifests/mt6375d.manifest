@@ -1,0 +1,11 @@
+role power
+# The console the readings are logged on.
+required console console write
+# The I2C host the MT6375 hangs off, `i2c@11f01000`. The driver programs its own controller and
+# no other program shares it.
+required dt-region-1 mmio-region/dt read,write dt=mediatek,mt6897-i2c@11f01000
+# The clock gate block of that controller, `syscon@11f02000`. The driver sets the gate of I2C5
+# before the bus is used and reads it back. Only the gate register window is used.
+required dt-region-2 mmio-region/dt read,write dt=mediatek,mt6897-imp_iic_wrap_n@11f02000
+# The control channel readiness is reported on, so the supervisor knows the readings are live.
+required service-control channel/endpoint read,write,wait

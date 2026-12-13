@@ -1,5 +1,5 @@
 [workspace]
-members = ["audio/aboxd", "bluetooth/*", "i2c/lib/*", "spi/lib/*", "input/lib/*", "input/eintd", "input/nt36532d", "input/sec_tsd", "input/virtioinputd", "net/*", "power/max77705d", "storage/*d", "usb/lib/*", "virtio/lib/*", "wifi/*d", "wifi/lib/*"]
+members = ["audio/aboxd", "bluetooth/*", "i2c/lib/*", "spi/lib/*", "input/lib/*", "input/eintd", "input/nt36532d", "input/sec_tsd", "input/virtioinputd", "net/*", "power/max77705d", "power/mt6375d", "storage/*d", "usb/lib/*", "virtio/lib/*", "wifi/*d", "wifi/lib/*"]
 exclude = ["drivercat"]
 resolver = "3"
 
