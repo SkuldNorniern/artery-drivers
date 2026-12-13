@@ -15,6 +15,8 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 
 - `bluetooth/btusbd`: USB Bluetooth controller, bluetooth
 - `net/bcm57765d`: Broadcom BCM57765 gigabit, network
+- `power/mt6375d`: MediaTek MT6375 charger and USB-C port controller, read only (cable, VBUS, charger state), power
+- `power/mm8013d`: MM8013 fuel gauge on the MT6897 I2C host, read only (capacity, voltage, current, temperature), power
 - `net/cdcnetd`: USB CDC ECM and NCM ethernet, network
 - `net/e1000d`: Intel 82540EM, network
 - `net/vmxnet3d`: VMware vmxnet3, network
@@ -31,6 +33,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 
 code two or more drivers run is a library package under `<class>/lib/<name>`, never inside a driver. a library has no `driver.toml`, so `drivercat` skips it. drivers are `<class>/<name>d`, and the workspace lists `wifi/*d` next to `wifi/lib/*` so the two do not mix.
 
+- `i2c/lib/mtki2c`: MediaTek I2C host of the MT6897 (`mediatek,mt6897-i2c`), polled FIFO transfers over a register window. `mt6375d` and `mm8013d` use it
 - `usb/lib/usbgrant`: descriptor walk, control transfers, bulk and interrupt transfers on regions, over the usb interface grant. `btusbd`, `cdcnetd` and every USB Wi-Fi driver use it
 - `wifi/lib/softmac`: the station session, channel plans with radar channels passive, keys, the `wifiport` and `nicport` channels and the firmware blob fetch for a radio that moves 802.11 frames. a driver picks software CCMP or the chip's key slots. every SoftMAC USB driver uses it
 - `wifi/lib/rtlusb`: Realtek vendor register bus, efuse, register table interpreter, transmit queue
