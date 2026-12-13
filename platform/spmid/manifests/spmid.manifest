@@ -1,0 +1,8 @@
+role other
+# The console the master logs its refusal on.
+required console console write
+# The SPMI master's pmif window, `spmi@1cc04000`. Only the master owns it; no client maps it.
+required dt-region-1 mmio-region/dt read,write dt=mediatek,mt6897-spmi@1cc04000
+# The endpoint clients send requests on. The kernel stamps each client's endpoint with its slave
+# badge, so the master learns the slave from the badge and never from the request.
+required service-connector channel/endpoint read,write,wait

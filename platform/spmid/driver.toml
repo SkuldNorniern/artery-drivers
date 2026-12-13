@@ -1,0 +1,8 @@
+name = "spmid"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:mediatek,mt6897-spmi@1cc04000"]
+grants = ["console", "dt-region-1", "service-connector"]
+firmware = []
