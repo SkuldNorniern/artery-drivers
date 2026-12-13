@@ -149,6 +149,18 @@ grants = ["console", "dt-region-1", "dt-region-2", "dt-region-3", "power-source"
 firmware = []
 
 [[driver]]
+name = "mm8013d"
+path = "power/mm8013d"
+version = "0.0.1"
+class = "power"
+role = "power"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:mediatek,mt6897-i2c@11d02000", "dt:mediatek,mt6897-imp_iic_wrap_s@11d03000"]
+grants = ["console", "dt-region-1", "dt-region-2", "service-control"]
+firmware = []
+
+[[driver]]
 name = "mt6375d"
 path = "power/mt6375d"
 version = "0.0.1"

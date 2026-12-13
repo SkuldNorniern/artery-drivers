@@ -1,0 +1,10 @@
+role power
+# The console the readings are logged on.
+required console console write
+# The I2C host the MM8013 gauge hangs off, `i2c@11d02000`. The driver programs its own controller.
+required dt-region-1 mmio-region/dt read,write dt=mediatek,mt6897-i2c@11d02000
+# The clock gate block of that controller, `syscon@11d03000`. The driver sets the gate of I2C7
+# before the bus is used and reads it back.
+required dt-region-2 mmio-region/dt read,write dt=mediatek,mt6897-imp_iic_wrap_s@11d03000
+# The control channel readiness is reported on, so the supervisor knows the readings are live.
+required service-control channel/endpoint read,write,wait

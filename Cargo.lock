@@ -876,6 +876,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mm8013d"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "controlport",
+ "mtki2c",
+]
+
+[[package]]
 name = "mt6375d"
 version = "0.0.1"
 dependencies = [
