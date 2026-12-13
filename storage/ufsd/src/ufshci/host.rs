@@ -6,8 +6,9 @@
 //! into a descriptor the controller may still read.
 
 use super::regs::{
-    CAP, CAP_64_ADDRESSING, HCE, HCE_ENABLE, HCS, HCS_DEVICE_PRESENT, HCS_UTRL_READY, IE, IS,
-    IS_ERRORS, IS_UTRCS, RUN, UTRLBA, UTRLBAU, UTRLDBR, UTRLRSR,
+    CAP, CAP_64_ADDRESSING, HCE, HCE_ENABLE, HCS, HCS_DEVICE_PRESENT, HCS_UCRDY, HCS_UTRL_READY,
+    IE, IS, IS_ERRORS, IS_UCCS, IS_UTRCS, RUN, UIC_RESULT_MASK, UICCMD, UICCMDARG1, UICCMDARG2,
+    UICCMDARG3, UTRLBA, UTRLBAU, UTRLDBR, UTRLRSR,
 };
 use super::scsi;
 use super::upiu::{self, Response};
@@ -36,6 +37,8 @@ const DD_FROM_DEVICE: u32 = 0x2 << 25;
 const OCS_MASK: u8 = 0x0F;
 const OCS_INVALID: u32 = 0x0F;
 const OCS_OFFSET: usize = 8;
+/// UIC command opcode for DME_GET, the read of one local MIB attribute.
+const UIC_CMD_DME_GET: u32 = 0x01;
 
 /// The controller and the memory it reads and writes, as the host sees them.
 pub trait Port {
@@ -60,6 +63,8 @@ pub enum Error {
     Ocs(u8),
     Response(Response),
     Malformed,
+    /// The UIC command completed with this configuration result code.
+    Uic(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +146,7 @@ pub fn start(port: &mut impl Port) -> Result<(), Error> {
     put(port, UTRLBA, base as u32)?;
     put(port, UTRLBAU, (base >> 32) as u32)?;
     put(port, IS, u32::MAX)?;
-    put(port, IE, IS_UTRCS | IS_ERRORS)?;
+    put(port, IE, IS_UTRCS | IS_UCCS | IS_ERRORS)?;
     put(port, UTRLRSR, RUN)
 }
 
@@ -183,23 +188,9 @@ pub fn execute(port: &mut impl Port, transfer: &Transfer) -> Result<(), Error> {
     }
     put(port, UTRLDBR, 1 << SLOT)?;
     let deadline = now(port)?.saturating_add(COMMAND_NS);
-    loop {
-        let left = deadline.saturating_sub(now(port)?);
-        if !port.wait(left) || !port.acknowledge() {
-            return Err(Error::Interrupt);
-        }
-        let status = get(port, IS)?;
-        put(port, IS, status & (IS_UTRCS | IS_ERRORS))?;
-        if status & IS_ERRORS != 0 {
-            return Err(Error::Controller(status & IS_ERRORS));
-        }
-        if get(port, UTRLDBR)? & (1 << SLOT) == 0 {
-            break;
-        }
-        if now(port)? >= deadline {
-            return Err(Error::Timeout);
-        }
-    }
+    await_interrupt(port, deadline, |port, _| {
+        Ok(get(port, UTRLDBR)? & (1 << SLOT) == 0)
+    })?;
     let (_, memory) = port.memory();
     let ocs = memory[OCS_OFFSET] & OCS_MASK;
     if ocs != 0 {
@@ -211,6 +202,55 @@ pub fn execute(port: &mut impl Port, transfer: &Transfer) -> Result<(), Error> {
         return Err(Error::Response(response));
     }
     Ok(())
+}
+
+/// Sleeps on the controller interrupt until `done` holds for the interrupt status just read, or the
+/// deadline passes. The status is written back, which clears the bits read (write one to clear), so
+/// the level line drops once they are seen. A controller error ends the wait at once.
+fn await_interrupt<P: Port>(
+    port: &mut P,
+    deadline: u64,
+    done: impl Fn(&mut P, u32) -> Result<bool, Error>,
+) -> Result<(), Error> {
+    loop {
+        let left = deadline.saturating_sub(now(port)?);
+        if !port.wait(left) || !port.acknowledge() {
+            return Err(Error::Interrupt);
+        }
+        let status = get(port, IS)?;
+        put(port, IS, status)?;
+        if status & IS_ERRORS != 0 {
+            return Err(Error::Controller(status & IS_ERRORS));
+        }
+        if done(port, status)? {
+            return Ok(());
+        }
+        if now(port)? >= deadline {
+            return Err(Error::Timeout);
+        }
+    }
+}
+
+/// Reads one local MIB attribute with a DME_GET UIC command. The value comes back in the third
+/// argument once the result code in the second is zero. A link that is down answers with a non-zero
+/// result code.
+pub fn dme_get(port: &mut impl Port, attribute: u16) -> Result<u32, Error> {
+    let deadline = now(port)?.saturating_add(COMMAND_NS);
+    while get(port, HCS)? & HCS_UCRDY == 0 {
+        if now(port)? >= deadline {
+            return Err(Error::Timeout);
+        }
+    }
+    put(port, UICCMDARG1, u32::from(attribute) << 16)?;
+    put(port, UICCMDARG2, 0)?;
+    put(port, UICCMDARG3, 0)?;
+    put(port, UICCMD, UIC_CMD_DME_GET)?;
+    await_interrupt(port, deadline, |_, status| Ok(status & IS_UCCS != 0))?;
+    let result = get(port, UICCMDARG2)? & UIC_RESULT_MASK;
+    if result != 0 {
+        return Err(Error::Uic(result as u8));
+    }
+    get(port, UICCMDARG3)
 }
 
 /// Fills the request descriptor of slot 0. Descriptor fields are little-endian; the UPIUs they
@@ -238,8 +278,11 @@ fn write_request(utrd: &mut [u8], command: u64, direction: Direction, prdt_entri
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMAND_NS, Direction, Error, Port, Transfer, execute, write_request};
-    use crate::ufshci::regs::{IS, IS_UTRCS, UTRLBA, UTRLDBR};
+    use super::{COMMAND_NS, Direction, Error, Port, Transfer, dme_get, execute, write_request};
+    use crate::ufshci::regs::{
+        HCS, HCS_UCRDY, IS, IS_UCCS, IS_UTRCS, PA_RX_GEAR, UICCMD, UICCMDARG1, UICCMDARG2,
+        UICCMDARG3, UTRLBA, UTRLDBR,
+    };
     use crate::ufshci::scsi;
     use crate::ufshci::upiu::{self, RESPONSE};
 
@@ -257,17 +300,27 @@ mod tests {
         ocs: u8,
         status: u8,
         silent: bool,
+        uic_value: u32,
+        uic_result: u8,
+        uic_silent: bool,
+        uic_argument: u32,
     }
 
     impl Model {
         fn new() -> Self {
+            let mut registers = [0; 0x100 / 4];
+            registers[HCS as usize / 4] = HCS_UCRDY;
             Self {
-                registers: [0; 0x100 / 4],
+                registers,
                 memory: vec![0; 0x2000],
                 clock: 0,
                 ocs: 0,
                 status: 0,
                 silent: false,
+                uic_value: 0,
+                uic_result: 0,
+                uic_silent: false,
+                uic_argument: 0,
             }
         }
 
@@ -317,10 +370,19 @@ mod tests {
             if offset == UTRLDBR && value & 1 != 0 && !self.silent {
                 self.complete();
             }
+            if offset == UICCMD && !self.uic_silent {
+                self.uic_argument = self.registers[UICCMDARG1 as usize / 4];
+                self.registers[UICCMDARG2 as usize / 4] = u32::from(self.uic_result);
+                self.registers[UICCMDARG3 as usize / 4] = self.uic_value;
+                self.registers[IS as usize / 4] |= IS_UCCS;
+            }
             true
         }
 
+        /// Each read of the clock advances it, so a loop bounded by a deadline ends even when the
+        /// model never changes the register it waits for.
         fn now_ns(&mut self) -> Option<u64> {
+            self.clock += 1;
             Some(self.clock)
         }
 
@@ -427,5 +489,34 @@ mod tests {
                 status: 0x02
             }))
         );
+    }
+
+    #[test]
+    fn a_dme_get_returns_the_value_the_link_reports() {
+        let mut model = Model::new();
+        model.uic_value = 3;
+        assert_eq!(dme_get(&mut model, PA_RX_GEAR), Ok(3));
+    }
+
+    #[test]
+    fn a_dme_get_names_the_attribute_in_the_upper_half_of_the_first_argument() {
+        let mut model = Model::new();
+        assert_eq!(dme_get(&mut model, PA_RX_GEAR), Ok(0));
+        assert_eq!(model.uic_argument, u32::from(PA_RX_GEAR) << 16);
+    }
+
+    #[test]
+    fn a_dme_get_with_a_non_zero_result_code_is_refused() {
+        let mut model = Model::new();
+        model.uic_result = 1;
+        assert_eq!(dme_get(&mut model, PA_RX_GEAR), Err(Error::Uic(1)));
+    }
+
+    #[test]
+    fn a_uic_command_the_controller_never_completes_fails_at_its_deadline() {
+        let mut model = Model::new();
+        model.uic_silent = true;
+        assert_eq!(dme_get(&mut model, PA_RX_GEAR), Err(Error::Timeout));
+        assert!(model.clock >= COMMAND_NS);
     }
 }
