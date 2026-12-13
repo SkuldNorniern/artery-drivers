@@ -21,6 +21,7 @@ firmwareport = { path = "../Artery/firmwareport", features = ["channel"] }
 ieee80211 = { path = "../Artery/ieee80211" }
 usbgrant = { path = "usb/lib/usbgrant" }
 hsi2c = { path = "i2c/lib/hsi2c" }
+mtki2c = { path = "i2c/lib/mtki2c" }
 eint = { path = "input/lib/eint" }
 powerport = { path = "../Artery/powerport" }
 usispi = { path = "spi/lib/usispi" }

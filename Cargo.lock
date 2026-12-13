@@ -82,6 +82,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "artery-channel"
+version = "0.0.1"
+dependencies = [
+ "artery-mem",
+ "artery-wait",
+]
+
+[[package]]
+name = "artery-mem"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+]
+
+[[package]]
 name = "artery-pack"
 version = "0.0.1"
 dependencies = [
@@ -119,6 +134,13 @@ dependencies = [
  "artery-boot",
  "ed25519-dalek 2.2.0",
  "marrow",
+]
+
+[[package]]
+name = "artery-wait"
+version = "0.0.1"
+dependencies = [
+ "artery-mem",
 ]
 
 [[package]]
@@ -548,9 +570,9 @@ dependencies = [
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest 0.11.3",
@@ -854,6 +876,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtki2c"
+version = "0.0.1"
+
+[[package]]
 name = "mtusb"
 version = "0.0.1"
 dependencies = [
@@ -870,7 +896,19 @@ dependencies = [
  "artery-program",
  "artery-syscall",
  "controlport",
+ "netport",
  "nicport",
+]
+
+[[package]]
+name = "netport"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-channel",
+ "artery-program",
+ "artery-syscall",
+ "controlport",
 ]
 
 [[package]]
