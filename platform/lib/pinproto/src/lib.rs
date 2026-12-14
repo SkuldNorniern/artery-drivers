@@ -4,6 +4,8 @@
 //! device tree name (`GPIO26`), the operation and one value byte. The client's identity comes from
 //! the badge the kernel stamps on its endpoint, so a request carries no identity of its own.
 
+pub mod client;
+
 /// The longest pin name a request carries, the device tree name of a pin.
 pub const MAX_PIN_NAME: usize = 8;
 /// The bytes of a request with the longest pin name: op, name length, name, value.

@@ -1115,6 +1115,10 @@ dependencies = [
 [[package]]
 name = "pinproto"
 version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
+]
 
 [[package]]
 name = "pkcs1"

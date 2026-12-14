@@ -10,3 +10,7 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+artery-abi.workspace = true
+artery-program.workspace = true
