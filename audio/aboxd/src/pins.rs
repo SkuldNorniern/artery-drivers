@@ -38,10 +38,12 @@ pub const AMP_GPP4_CON: Register = Register {
     offset: 0x00,
 };
 
-/// Every register aboxd reads or writes. Anything else, including gpp1 of the codec block, is refused.
+/// Every register aboxd reads or writes. Anything else, including gpp1 of the codec block, is
+/// refused.
 pub const NAMED: [Register; 4] = [CODEC_GPP0_CON, CODEC_GPG1_CON, CODEC_GPG1_DAT, AMP_GPP4_CON];
 
-/// Pins and functions. Function 2 is the SPI and I2C function of these pins, and function 1 is output.
+/// Pins and functions. Function 2 is the SPI and I2C function of these pins, and function 1 is
+/// output.
 pub const CODEC_SPI_PINS: [u8; 4] = [4, 5, 6, 7];
 pub const SPI_FUNCTION: u32 = 0x2;
 pub const CODEC_RESET_PIN: u8 = 0;
