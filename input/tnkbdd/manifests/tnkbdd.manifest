@@ -2,6 +2,10 @@ role input
 required console console write
 # The input stream the key records go to.
 required input-driver input-source write
-# The endpoint to pinctrld, which owns the keyboard's pins. No client carries a pin grant yet, so
-# every pin request is refused as ClientUnknown until the manifest grammar can name one.
-required service-connector channel/endpoint read,write,wait
+# The endpoint to pinctrld, which owns the keyboard's pins. The kernel stamps it with badge 4, the
+# keyboard client pinctrld grants its pins by. Group 1 tells it apart from the clockd endpoint: one
+# role and group may appear once per image.
+required service-connector channel/endpoint read,write,wait badge=3 group=1
+# The endpoint to clockd, which owns the clock gates. The kernel stamps it with badge 4, the same
+# client as the pinctrld endpoint above.
+required service-connector channel/endpoint read,write,wait badge=3 group=2
