@@ -1,7 +1,6 @@
 use crate::register as reg;
 
-/// The longest a transfer may take before the controller is given up, the vendor's per transfer
-/// timeout (EXYNOS5_I2C_TIMEOUT, 1000 ms).
+/// The longest a transfer may take before the controller is given up, 1000 ms.
 const WAIT_NS: u64 = 1_000_000_000;
 const FIFO_TRIGGER_MAX: usize = 8;
 
@@ -23,7 +22,7 @@ pub enum Error {
     Timeout,
 }
 
-/// How the vendor drives a bus, from the flags on its device-tree node.
+/// How a bus is driven, from the flags on its device-tree node.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BusPolicy {
     /// `samsung,reset-before-trans`: the controller is reset and reprogrammed before every message.
@@ -121,8 +120,7 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         Ok(())
     }
 
-    /// Enables both FIFOs with their trigger levels set to the message length, capped at the
-    /// vendor's trigger criterion, as the vendor driver does for every transfer.
+    /// Enables both FIFOs with trigger levels set to the message length, capped at the trigger criterion.
     fn select(&mut self, address: u8, channel: u32, len: usize) -> Result<(), Error> {
         let trigger = len.min(FIFO_TRIGGER_MAX) as u32;
         let fifo = reg::RXFIFO_EN
@@ -466,9 +464,8 @@ mod tests {
         );
     }
 
-    // Rule: the 9810 latches a finished transfer only into an enabled INT_STATUS bit; a driver that
-    // never enables it waits out every transfer and the touch chip is never read.
-    // Rule: a bus whose vendor forbids repeated starts must end every message with a stop.
+    // The 9810 latches a finished transfer only into an enabled INT_STATUS bit, so it must be enabled.
+    // A bus that forbids repeated starts must end every message with a stop.
     #[test]
     fn a_bus_that_stops_after_every_message_never_leaves_the_bus_open() {
         let mut device = Device::default();

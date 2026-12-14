@@ -1,5 +1,5 @@
-//! Register offsets of the MediaTek I2C host in the layout the MT6897 I2C controllers use: the
-//! one the mainline `mt_i2c_regs_v3` table names, with the slave address at 0x94.
+//! Register offsets of the MediaTek I2C host, the layout the MT6897 I2C controllers use. The slave
+//! address is at 0x94.
 
 pub const DATA_PORT: u32 = 0x00;
 pub const INTR_MASK: u32 = 0x08;
