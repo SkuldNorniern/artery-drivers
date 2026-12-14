@@ -16,27 +16,48 @@ pub struct Interrupt {
     pub wait: CapabilityHandle,
 }
 
+/// Opens the interrupt the authority names into `interrupt`. False when the kernel refuses.
+pub fn open(
+    kernel: &mut Kernel,
+    authority: &CapabilityHandle,
+    interrupt: &mut CapabilityHandle,
+) -> bool {
+    kernel
+        .device_tree_interrupt_open(authority, interrupt)
+        .status
+        == 0
+}
+
+/// Registers `interrupt` on `wait` under `key`. A driver that waits on several lines shares one
+/// wait object and gives each line its own key, so a wake reports which line asserted.
+pub fn register(
+    kernel: &mut Kernel,
+    wait: &CapabilityHandle,
+    interrupt: CapabilityHandle,
+    key: u64,
+) -> bool {
+    let registration = WaitRegistration {
+        wait: *wait,
+        subject: interrupt,
+        key,
+        trigger: WAIT_TRIGGER_LEVEL,
+        source: WAIT_SOURCE_INTERRUPT,
+    };
+    kernel.wait_register(&registration).status == 0
+}
+
 impl Interrupt {
-    /// Opens the interrupt the authority names and registers it on a new wait object. Returns
-    /// `None` when the kernel refuses either step.
+    /// Opens the interrupt the authority names and registers it on a new wait object under key 0.
+    /// Returns `None` when the kernel refuses either step.
     pub fn open(kernel: &mut Kernel, authority: &CapabilityHandle) -> Option<Self> {
         let mut interrupt = CapabilityHandle::empty();
         let mut wait = CapabilityHandle::empty();
-        if kernel
-            .device_tree_interrupt_open(authority, &mut interrupt)
-            .status
-            != 0
+        if !open(kernel, authority, &mut interrupt)
             || kernel.wait_create(&mut wait).status != 0
+            || !register(kernel, &wait, interrupt, 0)
         {
             return None;
         }
-        let registration = WaitRegistration {
-            wait,
-            subject: interrupt,
-            key: 0,
-            trigger: WAIT_TRIGGER_LEVEL,
-            source: WAIT_SOURCE_INTERRUPT,
-        };
-        (kernel.wait_register(&registration).status == 0).then_some(Self { interrupt, wait })
+        Some(Self { interrupt, wait })
     }
 }
