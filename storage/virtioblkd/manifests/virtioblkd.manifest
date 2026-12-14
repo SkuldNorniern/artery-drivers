@@ -1,4 +1,6 @@
 role storage
 required console console write
-required pci-function pci-function read,write pci=1af4:1001
+optional pci-function pci-function read,write pci=1af4:1001
+optional dt-region-1 mmio-region/dt read,write dt=virtio,blk dma=16
+optional dt-irq-1 interrupt/dt wait dt=virtio,blk index=0
 required service-control channel/endpoint read,write,wait

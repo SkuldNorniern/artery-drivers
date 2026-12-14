@@ -1,6 +1,7 @@
 use artery_abi::block_provider::{
     BlockProviderInfo, BlockRequest, FLAG_FLUSH, IDENTITY_BYTES, OP_FLUSH, OP_READ, OP_WRITE,
 };
+use artery_abi::capability::CAPABILITY_DT_IRQ_1;
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::process::PROCESS_ARGS_CAPACITY;
 use artery_abi::wait::CapabilityHandle;
@@ -14,6 +15,7 @@ use virtiotransport::irq::Completions;
 use virtiotransport::modern::{Doorbell, Error, Modern, Queue, enable_bus_master};
 
 const FEATURE_FLUSH: u32 = 1 << 9;
+const DEVICE_BLOCK: u32 = 2;
 
 const QUEUE_ENTRIES: u16 = 16;
 const AVAIL_AT: usize = 256;
@@ -53,7 +55,7 @@ extern "C" fn bench_thread() -> ! {
 
 pub struct Block {
     notify: Doorbell,
-    isr: Option<*const u8>,
+    modern: Modern,
     completions: Completions,
     memory: Dma,
     avail: u16,
@@ -126,19 +128,14 @@ impl Block {
         self.notify.ring(0);
         let memory = self.memory.virtual_base;
         let seen = self.used;
-        let isr = self.isr;
+        let modern = &self.modern;
         let answered = self.completions.until(
             kernel,
             || {
                 // SAFETY: the used ring starts at `USED_AT`: flags, then the index.
                 unsafe { read_volatile(memory.add(USED_AT + 2).cast::<u16>()) != seen }
             },
-            || {
-                if let Some(isr) = isr {
-                    // SAFETY: the ISR window is one byte of the device's registers; a read clears it.
-                    let _ = unsafe { read_volatile(isr) };
-                }
-            },
+            || modern.acknowledge(),
         );
         if !answered {
             return false;
@@ -169,64 +166,19 @@ impl Disk for Block {
         };
         let (modern, offered) =
             Modern::open(kernel, function, FEATURE_FLUSH).map_err(Error::reason)?;
-        let flush = offered & FEATURE_FLUSH != 0;
-        set_dma_budget(kernel, function, 0, DMA_BYTES);
-        let Some(memory) = dma(kernel, function, 0, DMA_BYTES) else {
-            return Err(b"dma memory was refused");
+        attach(kernel, function, completions, modern, offered)
+    }
+
+    fn open_device_tree(
+        kernel: &mut Kernel,
+        region: &CapabilityHandle,
+    ) -> Result<(Self, BlockProviderInfo), &'static [u8]> {
+        let Some(completions) = device_tree_completions(kernel) else {
+            return Err(b"no interrupt for the device");
         };
-        // SAFETY: the allocation is `DMA_BYTES` long.
-        unsafe { write_bytes(memory.virtual_base, 0, DATA_AT) };
-        let queue = Queue {
-            size: QUEUE_ENTRIES,
-            descriptors: memory.device,
-            driver: memory.device + AVAIL_AT as u64,
-            device: memory.device + USED_AT as u64,
-        };
-        let notify = modern.setup_queue(0, queue).map_err(Error::reason)?;
-        modern.driver_ok();
-        let capacity = modern.device.read64(0);
-        if capacity == 0 {
-            return Err(b"the disk reports no capacity");
-        }
-        let mut block = Self {
-            notify,
-            isr: modern.isr,
-            completions,
-            memory,
-            avail: 0,
-            used: 0,
-            flush,
-            bench: {
-                let mut storage = [0u8; PROCESS_ARGS_CAPACITY];
-                let words = arguments(kernel, &mut storage);
-                (1..4).any(|index| argument(words, index) == Some(b"bench"))
-            },
-        };
-        let mut identity = [0u8; IDENTITY_BYTES];
-        if block.submit(kernel, T_GET_ID, 0, 20, false) {
-            // SAFETY: the device wrote the 20-byte serial at `ID_AT`.
-            unsafe {
-                copy_nonoverlapping(
-                    block.memory.virtual_base.add(ID_AT),
-                    identity.as_mut_ptr(),
-                    20,
-                );
-            }
-        }
-        if identity == [0u8; IDENTITY_BYTES] {
-            identity[..10].copy_from_slice(b"virtioblkd");
-        }
-        let info = BlockProviderInfo {
-            block_size: SECTOR,
-            flags: if flush { FLAG_FLUSH } else { 0 },
-            block_count: capacity,
-            max_transfer_blocks: (DATA_BYTES / SECTOR as usize) as u32,
-            queue_depth: 8,
-            slot_bytes: DATA_BYTES as u32,
-            identity,
-            ..BlockProviderInfo::zeroed()
-        };
-        Ok((block, info))
+        let (modern, offered) = Modern::open_mmio(kernel, region, DEVICE_BLOCK, FEATURE_FLUSH)
+            .map_err(Error::reason)?;
+        attach(kernel, region, completions, modern, offered)
     }
 
     fn registered(&mut self, kernel: &mut Kernel, provider: &CapabilityHandle, _adopted: bool) {
@@ -266,4 +218,86 @@ impl Disk for Block {
         };
         if ok { 0 } else { ERRNO_IO }
     }
+}
+
+fn device_tree_completions(kernel: &mut Kernel) -> Option<Completions> {
+    let authority = require(kernel, CAPABILITY_DT_IRQ_1);
+    let mut interrupt = CapabilityHandle::empty();
+    if kernel
+        .device_tree_interrupt_open(&authority, &mut interrupt)
+        .status
+        != 0
+    {
+        return None;
+    }
+    Completions::on(kernel, interrupt)
+}
+
+/// Brings an opened transport up: the queue, the identity and the capacity of the disk. `grant` is
+/// the PCI function or the device-tree window the transport was opened through.
+fn attach(
+    kernel: &mut Kernel,
+    grant: &CapabilityHandle,
+    completions: Completions,
+    modern: Modern,
+    offered: u32,
+) -> Result<(Block, BlockProviderInfo), &'static [u8]> {
+    let flush = offered & FEATURE_FLUSH != 0;
+    set_dma_budget(kernel, grant, 0, DMA_BYTES);
+    let Some(memory) = dma(kernel, grant, 0, DMA_BYTES) else {
+        return Err(b"dma memory was refused");
+    };
+    // SAFETY: the allocation is `DMA_BYTES` long.
+    unsafe { write_bytes(memory.virtual_base, 0, DATA_AT) };
+    let queue = Queue {
+        size: QUEUE_ENTRIES,
+        descriptors: memory.device,
+        driver: memory.device + AVAIL_AT as u64,
+        device: memory.device + USED_AT as u64,
+    };
+    let notify = modern.setup_queue(0, queue).map_err(Error::reason)?;
+    modern.driver_ok();
+    let capacity = modern.device.read64(0);
+    if capacity == 0 {
+        return Err(b"the disk reports no capacity");
+    }
+    let mut block = Block {
+        notify,
+        modern,
+        completions,
+        memory,
+        avail: 0,
+        used: 0,
+        flush,
+        bench: {
+            let mut storage = [0u8; PROCESS_ARGS_CAPACITY];
+            let words = arguments(kernel, &mut storage);
+            (1..4).any(|index| argument(words, index) == Some(b"bench"))
+        },
+    };
+    let mut identity = [0u8; IDENTITY_BYTES];
+    if block.submit(kernel, T_GET_ID, 0, 20, false) {
+        // SAFETY: the device wrote the 20-byte serial at `ID_AT`.
+        unsafe {
+            copy_nonoverlapping(
+                block.memory.virtual_base.add(ID_AT),
+                identity.as_mut_ptr(),
+                20,
+            );
+        }
+    }
+    if identity == [0u8; IDENTITY_BYTES] {
+        identity[..10].copy_from_slice(b"virtioblkd");
+    }
+    let info = BlockProviderInfo {
+        block_size: SECTOR,
+        flags: if flush { FLAG_FLUSH } else { 0 },
+        block_count: capacity,
+        max_transfer_blocks: (DATA_BYTES / SECTOR as usize) as u32,
+        queue_depth: 8,
+        slot_bytes: DATA_BYTES as u32,
+        identity,
+        ..BlockProviderInfo::zeroed()
+    };
+    Ok((block, info))
 }

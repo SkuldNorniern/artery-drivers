@@ -17,10 +17,16 @@ pub struct Completions {
 impl Completions {
     pub fn open(kernel: &mut Kernel, function: &CapabilityHandle) -> Option<Self> {
         let mut interrupt = CapabilityHandle::empty();
+        if kernel.pci_interrupt(function, &mut interrupt).status != 0 {
+            return None;
+        }
+        Self::on(kernel, interrupt)
+    }
+
+    /// Waits on an interrupt the caller already holds, such as a device-tree interrupt.
+    pub fn on(kernel: &mut Kernel, interrupt: CapabilityHandle) -> Option<Self> {
         let mut wait = CapabilityHandle::empty();
-        if kernel.pci_interrupt(function, &mut interrupt).status != 0
-            || kernel.wait_create(&mut wait).status != 0
-        {
+        if kernel.wait_create(&mut wait).status != 0 {
             return None;
         }
         let registration = WaitRegistration {

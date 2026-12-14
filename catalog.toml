@@ -312,10 +312,10 @@ path = "storage/virtioblkd"
 version = "0.0.1"
 class = "storage"
 role = "storage"
-arch = ["x86_64"]
+arch = ["x86_64", "aarch64"]
 interface = "blockport"
-match = ["pci:1af4:1001"]
-grants = ["console", "pci-function", "service-control"]
+match = ["pci:1af4:1001", "dt:virtio,blk"]
+grants = ["console", "pci-function", "dt-region-1", "dt-irq-1", "service-control"]
 firmware = []
 
 [[driver]]
