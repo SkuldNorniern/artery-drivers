@@ -211,6 +211,18 @@ grants = ["console", "service-connector"]
 firmware = []
 
 [[driver]]
+name = "conninfrad"
+path = "platform/conninfrad"
+version = "0.0.1"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:mediatek,mt6897-consys-atf@18000000"]
+grants = ["console", "dt-region-1", "service-connector"]
+firmware = []
+
+[[driver]]
 name = "pinctrld"
 path = "platform/pinctrld"
 version = "0.0.1"
@@ -353,7 +365,7 @@ arch = ["aarch64"]
 interface = "wifiport"
 interface_version = 1
 match = ["dt:mediatek,wifi@18000000"]
-grants = ["console", "dt-region-1", "dt-irq-1", "service-control", "service-connector"]
+grants = ["console", "dt-region-1", "dt-irq-1", "service-connector"]
 firmware = []
 
 [[driver]]
