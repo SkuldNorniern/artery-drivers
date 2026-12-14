@@ -16,7 +16,7 @@ pub struct Client {
 
 /// The clients pinctrld knows. A badge with no entry, and the zero badge, are refused as
 /// `ClientUnknown`.
-pub const CLIENTS: &[Client] = &[KEYBOARD];
+pub const CLIENTS: &[Client] = &[KEYBOARD, DISPLAY];
 
 /// The keyboard driver, `tnkbdd`. Its manifest `badge=3` makes the kernel stamp badge 4. Its pins
 /// are the UART pair and two direction pins.
@@ -24,6 +24,16 @@ const KEYBOARD_BADGE: u64 = 4;
 const KEYBOARD: Client = Client {
     badge: KEYBOARD_BADGE,
     pins: &["GPIO26", "GPIO40", "GPIO180", "GPIO181"],
+};
+
+/// The display driver, `mtkdispd`. Its manifest `badge=4` makes the kernel stamp badge 5. Its pins
+/// are the panel reset, the 1.8 V and LED switches, the two bias enables and the strap.
+const DISPLAY_BADGE: u64 = 5;
+const DISPLAY: Client = Client {
+    badge: DISPLAY_BADGE,
+    pins: &[
+        "GPIO41", "GPIO63", "GPIO64", "GPIO184", "GPIO186", "GPIO187",
+    ],
 };
 
 /// The register access pinctrld has been granted. A word is read and written whole, as the
@@ -480,5 +490,19 @@ mod tests {
         assert!(keyboard.pins.contains(&"GPIO26"));
         assert!(!keyboard.pins.contains(&"GPIO61"));
         assert!(!keyboard.pins.contains(&"GPIO71"));
+    }
+
+    // Rule: the display client holds the panel lines and never the keyboard's pins, so a display
+    // request cannot drive the keyboard's power or transmit enable.
+    #[test]
+    fn the_display_client_is_granted_the_panel_lines_and_no_keyboard_pin() {
+        let display = CLIENTS
+            .iter()
+            .find(|client| client.badge == DISPLAY_BADGE)
+            .expect("the display client is declared");
+        assert!(display.pins.contains(&"GPIO41"));
+        assert!(display.pins.contains(&"GPIO184"));
+        assert!(!display.pins.contains(&"GPIO26"));
+        assert!(!display.pins.contains(&"GPIO71"));
     }
 }
