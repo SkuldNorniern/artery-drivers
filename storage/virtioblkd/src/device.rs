@@ -236,7 +236,7 @@ impl Disk for Block {
         if !self.bench {
             return;
         }
-        // SAFETY: the bench thread does not exist yet, so this is the only access.
+        // SAFETY: no other thread exists, so this is the only access.
         unsafe { addr_of_mut!(BENCH_PROVIDER).write(*provider) };
         // SAFETY: the stack is handed to the one thread started here.
         let top = unsafe {

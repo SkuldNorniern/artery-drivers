@@ -1,5 +1,5 @@
 //! The card supply, asked of powerd. powerd holds the two microSD rails and refuses both until
-//! their regulator facts are proven, so a refusal here keeps the card unpowered and the slot
+//! their regulator facts are known, so a refusal here keeps the card unpowered and the slot
 //! untouched.
 
 use powerport::message::{Rail, Reply};
