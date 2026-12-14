@@ -3,84 +3,121 @@
 #[cfg(target_os = "artery")]
 use artery_panic as _;
 
-pub mod conninfra;
 pub mod mcu;
 pub mod wfdma;
 
-use crate::conninfra::{Fault, Power, Step, power_on};
 use artery_abi::capability::{CAPABILITY_DT_IRQ_1, CAPABILITY_DT_REGION_1};
+use artery_abi::channel::{
+    CHANNEL_MAX_MESSAGE_BYTES, CHANNEL_MAX_MESSAGE_HANDLES, ChannelRecvHeader, ChannelRecvResult,
+    ChannelSendHeader,
+};
 use artery_abi::console::CAPABILITY_CONSOLE;
-use artery_abi::wait::CapabilityHandle;
+use artery_abi::service::CAPABILITY_SERVICE_CONNECTOR;
+use artery_abi::wait::{
+    CapabilityHandle, WAIT_SOURCE_CHANNEL_READABLE, WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
+};
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require};
+use conninfraproto::{Op, REPLY_BYTES, REQUEST_BYTES, Reply, Status, decode_reply, encode_request};
 
 const STAYS_DOWN: i32 = 0;
-
-/// The design-note gap that blocks each power step on this unit. A refusal names it.
-const fn gap(step: Step) -> &'static str {
-    match step {
-        Step::Rails => "G-W4",
-        Step::Dcxo | Step::TcxoSet => "G-W2",
-        Step::PowerDomain | Step::Sip => "D-W4",
-        Step::ADieCheck => "G-W7",
-    }
-}
-
-const fn name(step: Step) -> &'static [u8] {
-    match step {
-        Step::Rails => b"rails",
-        Step::Dcxo => b"dcxo",
-        Step::TcxoSet => b"tcxo",
-        Step::PowerDomain => b"power-domain",
-        Step::Sip => b"sip",
-        Step::ADieCheck => b"a-die",
-    }
-}
-
-/// The power port before any step is proven. Every step is refused with the gap that blocks it.
-struct Unproven;
-
-impl Power for Unproven {
-    fn apply(&mut self, step: Step) -> Result<(), Fault> {
-        Err(Fault::Unproven(gap(step)))
-    }
-
-    fn revert(&mut self, _step: Step) {}
-}
-
-fn line(kernel: &mut Kernel, console: CapabilityHandle, step: &[u8], outcome: &[u8]) {
-    write(
-        kernel,
-        console,
-        &[
-            Part::Text(b"gen4md: step="),
-            Part::Text(step),
-            Part::Text(b" outcome="),
-            Part::Text(outcome),
-            Part::Text(b"\n"),
-        ],
-    );
-}
+/// How long the driver waits for conninfrad to answer a power request.
+const REPLY_MS: i64 = 5000;
 
 pub fn run() -> ! {
     let mut kernel = kernel();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
     let _window = require(&mut kernel, CAPABILITY_DT_REGION_1);
     let _wfdma = require(&mut kernel, CAPABILITY_DT_IRQ_1);
-    line(&mut kernel, console, b"probe", b"ok");
+    let connector = require(&mut kernel, CAPABILITY_SERVICE_CONNECTOR);
+    write(
+        &mut kernel,
+        console,
+        &[Part::Text(b"gen4md: step=probe outcome=ok\n")],
+    );
 
-    if let Err(failed) = power_on(&mut Unproven) {
-        write(
+    match ask(&mut kernel, &connector, Op::PowerUp) {
+        Some(Reply {
+            status: Status::Ok, ..
+        }) => write(
+            &mut kernel,
+            console,
+            &[Part::Text(b"gen4md: step=conninfra outcome=up\n")],
+        ),
+        Some(Reply { status, step }) => write(
             &mut kernel,
             console,
             &[
                 Part::Text(b"gen4md: step=conninfra outcome=refused at="),
-                Part::Text(name(failed.step)),
-                Part::Text(b" gap="),
-                Part::Text(gap(failed.step).as_bytes()),
+                Part::Text(step.map_or("none", |step| step.name()).as_bytes()),
+                Part::Text(b" status="),
+                Part::Number(status as u32),
                 Part::Text(b"\n"),
             ],
-        );
-    }
+        ),
+        None => write(
+            &mut kernel,
+            console,
+            &[Part::Text(b"gen4md: step=conninfra outcome=no-answer\n")],
+        ),
+    };
     exit(&mut kernel, STAYS_DOWN)
+}
+
+/// Sends one request to conninfrad and waits for its reply. `None` when no reply arrives or the reply
+/// is malformed.
+fn ask(kernel: &mut Kernel, connector: &CapabilityHandle, op: Op) -> Option<Reply> {
+    let mut request = [0u8; REQUEST_BYTES];
+    let size = encode_request(op, &mut request)?;
+    let header = ChannelSendHeader {
+        channel: *connector,
+        key: u64::from(op as u8),
+        payload_len: size as u32,
+        handle_count: 0,
+    };
+    let no_handles = [CapabilityHandle::empty(); CHANNEL_MAX_MESSAGE_HANDLES];
+    if kernel
+        .channel_send(&header, &request[..size], &no_handles[..0])
+        .status
+        != 0
+        || !wait_readable(kernel, connector, REPLY_MS)
+    {
+        return None;
+    }
+    let mut payload = [0u8; CHANNEL_MAX_MESSAGE_BYTES];
+    let mut handles = [CapabilityHandle::empty(); CHANNEL_MAX_MESSAGE_HANDLES];
+    let header = ChannelRecvHeader {
+        channel: *connector,
+        payload_cap: payload.len() as u32,
+        handle_cap: handles.len() as u32,
+    };
+    let mut result = ChannelRecvResult::empty();
+    if kernel
+        .channel_recv(&header, &mut payload, &mut handles, &mut result)
+        .status
+        != 0
+    {
+        return None;
+    }
+    let length = (result.bytes as usize).min(REPLY_BYTES);
+    decode_reply(&payload[..length])
+}
+
+fn wait_readable(kernel: &mut Kernel, channel: &CapabilityHandle, timeout_ms: i64) -> bool {
+    let mut wait = CapabilityHandle::empty();
+    if kernel.wait_create(&mut wait).status != 0 {
+        return false;
+    }
+    let registration = WaitRegistration {
+        wait,
+        subject: *channel,
+        key: 1,
+        trigger: WAIT_TRIGGER_LEVEL,
+        source: WAIT_SOURCE_CHANNEL_READABLE,
+    };
+    let mut events = [WaitEvent::empty(); 2];
+    let ready = kernel.wait_register(&registration).status == 0
+        && kernel.wait(&wait, &mut events, timeout_ms).status == 0;
+    let _ = kernel.wait_close(&wait);
+    ready
 }
