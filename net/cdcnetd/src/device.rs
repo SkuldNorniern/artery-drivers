@@ -1,9 +1,9 @@
+use crate::attach::attach;
+use crate::engine::{Buffer, Engine, Lane, Memory, NOTIFY_BYTES, Outcome, Request, Transfer};
 use artery_abi::memory::{MMAP_RIGHT_READ, MMAP_RIGHT_WRITE};
 use artery_abi::usb::CAPABILITY_USB_INTERFACE;
 use artery_abi::wait::CapabilityHandle;
 use artery_program::{Kernel, exit, kernel as machine};
-use cdcnetd::attach::attach;
-use cdcnetd::engine::{Buffer, Engine, Lane, Memory, NOTIFY_BYTES, Outcome, Request, Transfer};
 use nicport::driver::Nic as NicDriver;
 use nicport::message::{Frame, SlotRef};
 use nicport::pool::Layout;

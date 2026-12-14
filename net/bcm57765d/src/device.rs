@@ -1,16 +1,16 @@
-use artery_abi::pci::CAPABILITY_PCI_FUNCTION;
-use artery_abi::wait::CapabilityHandle;
-use artery_program::Kernel;
-use bcm57765d::bringup::{self, Memory, Registers};
-use bcm57765d::phy::Link;
-use bcm57765d::regs::{
+use crate::bringup::{self, Memory, Registers};
+use crate::phy::Link;
+use crate::regs::{
     MAILBOX_INTERRUPT, MAILBOX_RECEIVE_RETURN, MAILBOX_RECEIVE_STANDARD, MAILBOX_SEND_PRODUCER,
     STATUS_BLOCK_BYTES, STATUS_RETURN_PRODUCER, STATUS_SEND_CONSUMER,
 };
-use bcm57765d::ring::{
+use crate::ring::{
     self, Cursor, RECEIVE_DESCRIPTOR_BYTES, RETURN_RING, SEND_DESCRIPTOR_BYTES, SEND_RING,
     STANDARD_RING,
 };
+use artery_abi::pci::CAPABILITY_PCI_FUNCTION;
+use artery_abi::wait::CapabilityHandle;
+use artery_program::Kernel;
 use core::sync::atomic::{Ordering, fence};
 use nicport::driver::{Dma, Nic as NicDriver, dma, set_dma_budget};
 use nicport::message::{Frame, SlotRef};

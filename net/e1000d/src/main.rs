@@ -1,15 +1,8 @@
+#![cfg_attr(target_os = "artery", no_std)]
 #![no_main]
-#![no_std]
 
-use artery_panic as _;
+#[cfg(target_os = "artery")]
+use e1000d::run;
 
-mod device;
-
-use device::Nic;
-use nicport::driver::run;
-
-fn main() -> ! {
-    run::<Nic>()
-}
-
-artery_program::entry!(main);
+#[cfg(target_os = "artery")]
+artery_program::entry!(run);
