@@ -40,6 +40,30 @@ pub const GATES: &[Gate] = &[
         name: "peraop_ssusb0_frmcnt",
         facts: None,
     },
+    Gate {
+        bank: Bank::Mmsys,
+        index: 0x01,
+        name: "mutex0",
+        facts: None,
+    },
+    Gate {
+        bank: Bank::Mmsys,
+        index: 0x14,
+        name: "dsc_wrap0",
+        facts: None,
+    },
+    Gate {
+        bank: Bank::Mmsys,
+        index: 0x15,
+        name: "dsi0_engine",
+        facts: None,
+    },
+    Gate {
+        bank: Bank::Mmsys,
+        index: 0x2b,
+        name: "dsi0_digital",
+        facts: None,
+    },
 ];
 
 /// The gate a bank and index name, or `None` when the table has no such gate.
@@ -66,6 +90,24 @@ mod tests {
         assert_eq!(
             find(GATES, Bank::PericfgAo, 21).map(|g| g.name),
             Some("peraop_ssusb0_frmcnt")
+        );
+    }
+
+    // Rule: the display gates are the indices the panel's device tree nodes name, so a clock
+    // request for the DSI engine reaches the gate the DSI node's clock list names.
+    #[test]
+    fn the_display_clock_indices_of_the_device_tree_name_their_gates() {
+        assert_eq!(
+            find(GATES, Bank::Mmsys, 0x15).map(|g| g.name),
+            Some("dsi0_engine")
+        );
+        assert_eq!(
+            find(GATES, Bank::Mmsys, 0x2b).map(|g| g.name),
+            Some("dsi0_digital")
+        );
+        assert_eq!(
+            find(GATES, Bank::Mmsys, 0x14).map(|g| g.name),
+            Some("dsc_wrap0")
         );
     }
 
