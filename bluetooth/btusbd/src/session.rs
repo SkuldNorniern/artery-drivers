@@ -1,5 +1,3 @@
-use crate::bridge::{self, Host, POLL_MS, Stop};
-use crate::transport::Transport;
 use artery_abi::errno as abi_errno;
 use artery_abi::service::ServiceMessage;
 use artery_abi::wait::{
@@ -9,6 +7,8 @@ use artery_abi::wait::{
 use artery_program::line::Line;
 use artery_program::{Kernel, exit, kernel as machine};
 use controlport::channel::{ServiceInput, receive_service_input, send_service};
+use hcilink::bridge::{self, Host, POLL_MS, Stop};
+use hcilink::transport::Transport;
 use hciport::VERSION;
 use hciport::assembler::Assembler;
 use hciport::channel as port;

@@ -1,6 +1,6 @@
-use crate::link::{Error as LinkError, Link};
-use crate::transport::Transport;
 use hci::command::Opcode;
+use hcilink::link::{Error as LinkError, Link};
+use hcilink::transport::Transport;
 
 pub const WRITE_RAM: Opcode = Opcode::new(0x3F, 0x04C);
 pub const LAUNCH_RAM: Opcode = Opcode::new(0x3F, 0x04E);
@@ -118,7 +118,7 @@ pub fn apply<T: Transport>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::Fault;
+    use hcilink::transport::Fault;
 
     const SENT: usize = 8;
     const IMAGE: [u8; 21] = [

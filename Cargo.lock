@@ -245,6 +245,7 @@ dependencies = [
  "controlport",
  "firmwareport",
  "hci",
+ "hcilink",
  "hciport",
  "usbgrant",
 ]
@@ -831,6 +832,14 @@ dependencies = [
 [[package]]
 name = "hci"
 version = "0.0.1"
+
+[[package]]
+name = "hcilink"
+version = "0.0.1"
+dependencies = [
+ "hci",
+ "hciport",
+]
 
 [[package]]
 name = "hciport"

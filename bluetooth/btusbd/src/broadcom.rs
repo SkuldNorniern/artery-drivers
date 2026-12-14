@@ -1,7 +1,7 @@
-use crate::link::{Error, Link};
 use crate::patch;
-use crate::transport::Transport;
 use hci::command::{self, Opcode};
+use hcilink::link::{Error, Link};
+use hcilink::transport::Transport;
 
 pub const VERBOSE_CONFIG: Opcode = Opcode::new(0x3F, 0x079);
 pub const DOWNLOAD_MINIDRIVER: Opcode = Opcode::new(0x3F, 0x02E);
@@ -79,7 +79,7 @@ pub fn setup<T: Transport>(
 mod tests {
     use super::*;
     use crate::patch::{LAUNCH_RAM, WRITE_RAM};
-    use crate::transport::Fault;
+    use hcilink::transport::Fault;
     use std::string::String;
     use std::vec::Vec;
 

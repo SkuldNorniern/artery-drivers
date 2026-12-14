@@ -21,8 +21,12 @@ artery-syscall.workspace = true
 controlport.workspace = true
 hci.workspace = true
 hciport.workspace = true
+hcilink.workspace = true
 firmwareport.workspace = true
 usbgrant.workspace = true
+
+[dev-dependencies]
+hcilink = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]
 artery-pack.workspace = true

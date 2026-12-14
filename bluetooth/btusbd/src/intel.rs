@@ -1,11 +1,11 @@
-use crate::link::{Error, Link};
-use crate::transport::{Fault, Transport};
 use crate::vendor::{
     INTEL_BOOTUP_SUBEVENT, INTEL_ENTER_MANUFACTURER, INTEL_RESET, INTEL_SECURE_SEND,
     INTEL_VENDOR_EVENT, INTEL_WRITE_DDC, IntelIdentity,
 };
 use hci::command;
 use hci::event::Event;
+use hcilink::link::{Error, Link};
+use hcilink::transport::{Fault, Transport};
 
 pub const PACKAGE_VERSION: &[u8] = b"1";
 pub const ROLE_FIRMWARE: &[u8] = b"sfi";

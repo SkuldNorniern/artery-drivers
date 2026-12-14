@@ -3,23 +3,15 @@
 #[cfg(test)]
 extern crate std;
 
-pub mod bridge;
 pub mod broadcom;
 pub mod identify;
 pub mod intel;
-pub mod link;
 pub mod patch;
 pub mod session;
-pub mod transport;
 pub mod vendor;
-
-#[cfg(test)]
-mod test_support;
 
 use crate::identify::identify;
 use crate::intel::{Images, Outcome};
-use crate::link::Link;
-use crate::transport::{Fault, Transport};
 use crate::vendor::{Image, IntelIdentity, Vendor};
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::service::{
@@ -40,6 +32,9 @@ use artery_syscall::heap::Allocator;
 use controlport::channel::send_service;
 use firmwareport::client;
 use firmwareport::message::Request;
+use hcilink::link::Link;
+use hcilink::transport::{Fault, Transport};
+use usbgrant::bus::Fault as BusFault;
 use usbgrant::bus::{Control, Pipe, Pipes, setup};
 use usbgrant::interface::Interface;
 
@@ -58,26 +53,43 @@ struct Usb {
     interface: Interface,
 }
 
+/// Maps a USB transfer failure onto the HCI link fault. The variants are one-to-one.
+fn fault(bus: BusFault) -> Fault {
+    match bus {
+        BusFault::Stalled => Fault::Stalled,
+        BusFault::Timeout => Fault::Timeout,
+        BusFault::Disconnected => Fault::Disconnected,
+    }
+}
+
 impl Transport for Usb {
     fn send_command(&mut self, packet: &[u8]) -> Result<(), Fault> {
         let request = setup(CONTROL_OUT_CLASS_INTERFACE, 0, 0, 0, packet.len() as u16);
         let mut buffer = [0u8; COMMAND_BYTES];
         let copy = buffer.get_mut(..packet.len()).ok_or(Fault::Stalled)?;
         copy.copy_from_slice(packet);
-        self.interface.control(request, copy).map(drop)
+        self.interface
+            .control(request, copy)
+            .map(drop)
+            .map_err(fault)
     }
 
     fn receive_event(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
         self.interface
             .receive(Pipe::interrupt(EVENTS), out, timeout_ms)
+            .map_err(fault)
     }
 
     fn send_acl(&mut self, packet: &[u8]) -> Result<(), Fault> {
-        self.interface.send(Pipe::bulk(ACL_OUT), packet)
+        self.interface
+            .send(Pipe::bulk(ACL_OUT), packet)
+            .map_err(fault)
     }
 
     fn receive_acl(&mut self, out: &mut [u8], timeout_ms: u32) -> Result<usize, Fault> {
-        self.interface.receive(Pipe::bulk(ACL_IN), out, timeout_ms)
+        self.interface
+            .receive(Pipe::bulk(ACL_IN), out, timeout_ms)
+            .map_err(fault)
     }
 
     fn pause(&mut self, milliseconds: u32) {

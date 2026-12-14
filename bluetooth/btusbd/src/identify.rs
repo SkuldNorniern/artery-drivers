@@ -1,11 +1,11 @@
-use crate::link::{Error, Link};
-use crate::transport::Transport;
 use crate::vendor::{
     INTEL_READ_VERSION, INTEL_TLV_REQUEST, IntelIdentity, IntelVersion, TlvVersion, Vendor,
     vendor_of,
 };
 use hci::command;
 use hci::local::LocalVersion;
+use hcilink::link::{Error, Link};
+use hcilink::transport::Transport;
 
 const REPLY_BYTES: usize = u8::MAX as usize;
 
@@ -51,8 +51,8 @@ fn read_intel<T: Transport>(link: &mut Link<T>) -> Result<IntelIdentity, Error> 
 mod tests {
     use super::*;
     use crate::intel::firmware_name;
-    use crate::test_support::{Controller, LOCAL_BROADCOM};
     use hci::command;
+    use hcilink::test_support::{Controller, LOCAL_BROADCOM};
 
     const LOCAL_INTEL: [u8; 9] = [0x00, 0x09, 0x00, 0x00, 0x0B, 0x02, 0x00, 0x00, 0x00];
     const INTEL_VERSION: [u8; 10] = [0x00, 0x37, 0x17, 0x10, 0x23, 0x05, 0x01, 0x14, 0x0A, 0x02];
