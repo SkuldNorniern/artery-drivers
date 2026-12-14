@@ -1692,6 +1692,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "virtiorngd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "virtiotransport",
+]
+
+[[package]]
 name = "virtiotransport"
 version = "0.0.1"
 dependencies = [

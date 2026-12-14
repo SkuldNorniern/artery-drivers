@@ -1,0 +1,8 @@
+name = "virtiorngd"
+class = "entropy"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:virtio,rng"]
+grants = ["console", "dt-region-1", "dt-irq-1", "entropy-source", "service-control"]
+firmware = []

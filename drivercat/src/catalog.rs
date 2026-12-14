@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use serum_package::manifest::Driver as Spec;
 use serum_package::toml::Table;
 
-pub const CLASSES: [&str; 9] = [
+pub const CLASSES: [&str; 10] = [
     "net",
     "storage",
+    "entropy",
     "input",
     "wifi",
     "audio",
