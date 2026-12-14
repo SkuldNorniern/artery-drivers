@@ -2,35 +2,36 @@ use pinproto::{Op, Reply, Request, Status, decode};
 
 use crate::pins::{Block, Field, Pin, find};
 
-/// The client slots the badge space holds. The kernel stamps `slot + 1`, so zero names no client,
-/// the same encoding clockd uses.
-pub const CLIENT_SLOTS: u64 = 16;
+/// The number of client badges the badge space holds. The kernel stamps a client's endpoint with
+/// its manifest `badge=N` plus one, so every badge a client can carry lies in `1..=CLIENT_BADGES`.
+pub const CLIENT_BADGES: u64 = 16;
 
-/// A client and the pins its grant covers. The badge slot is the kernel's stamp of the client's
-/// endpoint, so a pin outside `pins` is refused even when its facts are proven.
+/// A client and the pins its grant covers, keyed by the badge the kernel stamps on its endpoint. A
+/// pin outside `pins` is refused even when its facts are proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Client {
-    pub slot: u8,
+    pub badge: u64,
     pub pins: &'static [&'static str],
 }
 
-/// The clients pinctrld knows. Empty until the manifest grammar can carry a pin grant: a client
-/// without an entry is refused as `ClientUnknown`.
-pub const CLIENTS: &[Client] = &[];
+/// The clients pinctrld knows. A badge with no entry, and the zero badge, are refused as
+/// `ClientUnknown`.
+pub const CLIENTS: &[Client] = &[KEYBOARD];
+
+/// The keyboard driver, `tnkbdd`. Its manifest `badge=3` makes the kernel stamp badge 4. Its pins
+/// are the UART pair and the two direction pins the setup drives. The power enable and the transmit
+/// enable are not in its list, so no request names them.
+const KEYBOARD_BADGE: u64 = 4;
+const KEYBOARD: Client = Client {
+    badge: KEYBOARD_BADGE,
+    pins: &["GPIO26", "GPIO40", "GPIO180", "GPIO181"],
+};
 
 /// The register access pinctrld has been granted. A word is read and written whole, as the
 /// register windows are 32-bit registers.
 pub trait Window {
     fn read(&mut self, block: Block, offset: u32) -> Option<u32>;
     fn write(&mut self, block: Block, offset: u32, value: u32) -> bool;
-}
-
-/// The client slot a badge names, or `None` for a zero badge or one past `CLIENT_SLOTS`.
-pub const fn slot_of_badge(badge: u64) -> Option<u8> {
-    if badge == 0 || badge > CLIENT_SLOTS {
-        return None;
-    }
-    Some((badge - 1) as u8)
 }
 
 /// Decides one request from one endpoint. `granted` lists the register blocks the window covers.
@@ -45,10 +46,7 @@ pub fn answer(
     window: &mut impl Window,
 ) -> Reply {
     let refuse = |status| Reply { status, value: 0 };
-    let Some(slot) = slot_of_badge(badge) else {
-        return refuse(Status::ClientUnknown);
-    };
-    let Some(client) = clients.iter().find(|client| client.slot == slot) else {
+    let Some(client) = clients.iter().find(|client| client.badge == badge) else {
         return refuse(Status::ClientUnknown);
     };
     let Some(request) = decode(bytes) else {
@@ -254,7 +252,7 @@ mod tests {
     }];
 
     const WAKE_ONLY: &[Client] = &[Client {
-        slot: 0,
+        badge: 1,
         pins: &["GPIO40"],
     }];
 
@@ -336,7 +334,7 @@ mod tests {
         for op in [Op::Mode, Op::Direction, Op::Read, Op::Write, Op::Pull] {
             let bytes = request(op, b"GPIO26", 1);
             let client = [Client {
-                slot: 0,
+                badge: 1,
                 pins: &["GPIO26"],
             }];
             let mut bus = Bus::new(&[]);
@@ -463,5 +461,25 @@ mod tests {
         assert_eq!(Block::Base.base(), 0x1000_5000);
         assert_eq!(Block::Rt.base(), 0x11B2_0000);
         assert_eq!(Block::Tl.base(), 0x11F3_0000);
+    }
+
+    #[test]
+    fn every_client_badge_is_one_the_badge_space_holds() {
+        assert!(
+            CLIENTS
+                .iter()
+                .all(|client| (1..=CLIENT_BADGES).contains(&client.badge))
+        );
+    }
+
+    #[test]
+    fn the_keyboard_client_is_never_granted_the_power_or_transmit_enable() {
+        let keyboard = CLIENTS
+            .iter()
+            .find(|client| client.badge == KEYBOARD_BADGE)
+            .expect("the keyboard client is declared");
+        assert!(keyboard.pins.contains(&"GPIO26"));
+        assert!(!keyboard.pins.contains(&"GPIO61"));
+        assert!(!keyboard.pins.contains(&"GPIO71"));
     }
 }
