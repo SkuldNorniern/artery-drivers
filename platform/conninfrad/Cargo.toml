@@ -17,7 +17,9 @@ bench = false
 [dependencies]
 artery-abi.workspace = true
 artery-program.workspace = true
+artery-syscall.workspace = true
 conninfraproto.workspace = true
+controlport.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true

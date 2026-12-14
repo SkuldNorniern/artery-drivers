@@ -1,8 +1,8 @@
 name = "conninfrad"
 class = "platform"
-role = "other"
+role = "power"
 arch = ["aarch64"]
 interface = "none"
 match = ["dt:mediatek,mt6897-consys-atf@18000000"]
-grants = ["console", "dt-region-1", "service-connector"]
+grants = ["console", "dt-region-1", "service-control"]
 firmware = []

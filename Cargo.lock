@@ -364,7 +364,9 @@ dependencies = [
  "artery-pack",
  "artery-panic",
  "artery-program",
+ "artery-syscall",
  "conninfraproto",
+ "controlport",
 ]
 
 [[package]]
@@ -756,6 +758,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "conninfraproto",
+ "controlport",
 ]
 
 [[package]]

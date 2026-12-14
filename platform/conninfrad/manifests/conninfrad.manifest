@@ -1,10 +1,12 @@
-role other
+role power
 stack-size 65536
 # The log lines the owner writes: the step it refused and the gap that blocks it.
 required console console write
 # The consys windows of the conninfra block, `consys@18000000`. The per-window split is open
 # (design note G-W9), so the grant covers the node for now.
 required dt-region-1 mmio-region/dt read,write dt=mediatek,mt6897-consys-atf@18000000
-# The endpoint clients send power requests on. The kernel stamps each client's endpoint with its
-# badge, so the holder table is keyed by the badge and never by anything the client wrote.
-required service-connector channel/endpoint read,write,wait
+# The control channel. The supervisor sends each client's session on it, and the owner answers the
+# power requests on that session.
+required service-control channel/endpoint read,write,wait
+# The named connector clients ask for. A manifest that needs `conninfra` connects to this service.
+service offer conninfra

@@ -1,14 +1,22 @@
 #![cfg_attr(not(test), no_std)]
 
+extern crate alloc;
+
 #[cfg(target_os = "artery")]
 use artery_panic as _;
+#[cfg(target_os = "artery")]
+use artery_syscall::heap::Allocator;
 
 pub mod hardware;
 pub mod holds;
 pub mod power;
 
+#[cfg(target_os = "artery")]
+#[global_allocator]
+static ALLOCATOR: Allocator = Allocator;
+
 use crate::hardware::Unproven;
-use crate::holds::{Full, Holds};
+use crate::holds::Holds;
 use crate::power::{Failed, Fault, power_down, power_on};
 use artery_abi::capability::CAPABILITY_DT_REGION_1;
 use artery_abi::channel::{
@@ -16,29 +24,39 @@ use artery_abi::channel::{
     ChannelSendHeader,
 };
 use artery_abi::console::CAPABILITY_CONSOLE;
-use artery_abi::service::CAPABILITY_SERVICE_CONNECTOR;
+use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
 use artery_abi::wait::{
-    CapabilityHandle, WAIT_SOURCE_CHANNEL_READABLE, WAIT_TIMEOUT_NONE, WAIT_TRIGGER_LEVEL,
-    WaitEvent, WaitRegistration,
+    CapabilityHandle, WAIT_SOURCE_CHANNEL_PEER_CLOSED, WAIT_SOURCE_CHANNEL_READABLE,
+    WAIT_STATUS_READY, WAIT_TIMEOUT_NONE, WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require};
 use conninfraproto::{Op, REPLY_BYTES, Reply, Status, decode_request, encode_reply};
+use controlport::channel::{ServiceInput, receive_service_input, send_service};
 
 /// Exit status when the endpoint cannot wait for a request.
 const EXIT_NO_WAIT: i32 = 21;
+const CONTROL_KEY: u64 = 1;
+const CONTROL_CLOSED_KEY: u64 = 2;
+/// Session keys: session `id` waits on `SESSION_BASE + 2 * id` for requests and on the next key for
+/// its close. Ids are never reused, so a key names one session for the life of the process.
+const SESSION_BASE: u64 = 3;
+const EVENTS: usize = 8;
 
 pub fn run() -> ! {
     let mut kernel = kernel();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
     let _window = require(&mut kernel, CAPABILITY_DT_REGION_1);
-    let endpoint = require(&mut kernel, CAPABILITY_SERVICE_CONNECTOR);
+    let control = require(&mut kernel, CAPABILITY_SERVICE_CONTROL);
+    if !send_service(&mut kernel, &control, &ServiceMessage::ready()) {
+        exit(&mut kernel, EXIT_NO_WAIT);
+    }
     write(
         &mut kernel,
         console,
         &[Part::Text(b"conninfrad: serving\n")],
     );
-    serve(&mut kernel, console, &endpoint)
+    serve(&mut kernel, console, &control)
 }
 
 fn status_of(fault: Fault) -> Status {
@@ -51,14 +69,10 @@ fn status_of(fault: Fault) -> Status {
 
 /// Logs a failed step with the outcome and, for an unproven step, the gap that blocks it.
 fn log_failure(kernel: &mut Kernel, console: CapabilityHandle, failed: Failed) {
-    let outcome: &[u8] = match failed.fault {
-        Fault::Unproven(_) => b"refused",
-        Fault::Timeout => b"timeout",
-        Fault::Bus => b"bus",
-    };
-    let gap = match failed.fault {
-        Fault::Unproven(gap) => gap,
-        Fault::Timeout | Fault::Bus => "",
+    let (outcome, gap): (&[u8], &str) = match failed.fault {
+        Fault::Unproven(gap) => (b"refused", gap),
+        Fault::Timeout => (b"timeout", ""),
+        Fault::Bus => (b"bus", ""),
     };
     write(
         kernel,
@@ -75,22 +89,22 @@ fn log_failure(kernel: &mut Kernel, console: CapabilityHandle, failed: Failed) {
     );
 }
 
-/// Applies one request from `client` and returns the reply. The block is powered by the first holder
-/// and released after the last one.
+/// Applies one request from session `id` and returns the reply. The block is powered by the first
+/// holder and released after the last one.
 fn handle(
     kernel: &mut Kernel,
     console: CapabilityHandle,
     holds: &mut Holds,
     op: Op,
-    client: u64,
+    id: u64,
 ) -> Reply {
     let ok = Reply {
         status: Status::Ok,
         step: None,
     };
     match op {
-        Op::PowerUp => match holds.hold(client) {
-            Err(Full) => Reply {
+        Op::PowerUp => match holds.hold(id) {
+            Err(_) => Reply {
                 status: Status::Refused,
                 step: None,
             },
@@ -98,9 +112,9 @@ fn handle(
             Ok(true) => match power_on(&mut Unproven) {
                 Ok(()) => ok,
                 Err(failed) => {
-                    // The steps that completed are already reverted by `power_on`. The client's hold
-                    // is dropped so the table does not record a block that is not powered.
-                    let _ = holds.release(client);
+                    // The steps that completed are already reverted by `power_on`. The session's
+                    // hold is dropped so the table does not record a block that is not powered.
+                    let _ = holds.release(id);
                     log_failure(kernel, console, failed);
                     Reply {
                         status: status_of(failed.fault),
@@ -110,7 +124,7 @@ fn handle(
             },
         },
         Op::PowerDown => {
-            if holds.release(client) {
+            if holds.release(id) {
                 power_down(&mut Unproven);
             }
             ok
@@ -118,73 +132,161 @@ fn handle(
     }
 }
 
-fn serve(kernel: &mut Kernel, console: CapabilityHandle, endpoint: &CapabilityHandle) -> ! {
+fn register(
+    kernel: &mut Kernel,
+    wait: &CapabilityHandle,
+    subject: CapabilityHandle,
+    key: u64,
+    source: u32,
+) -> bool {
+    let registration = WaitRegistration {
+        wait: *wait,
+        subject,
+        key,
+        trigger: WAIT_TRIGGER_LEVEL,
+        source,
+    };
+    kernel.wait_register(&registration).status == 0
+}
+
+fn serve(kernel: &mut Kernel, console: CapabilityHandle, control: &CapabilityHandle) -> ! {
     let mut wait = CapabilityHandle::empty();
     if kernel.wait_create(&mut wait).status != 0 {
         exit(kernel, EXIT_NO_WAIT);
     }
-    let registration = WaitRegistration {
-        wait,
-        subject: *endpoint,
-        key: 1,
-        trigger: WAIT_TRIGGER_LEVEL,
-        source: WAIT_SOURCE_CHANNEL_READABLE,
-    };
-    if kernel.wait_register(&registration).status != 0 {
+    if !register(
+        kernel,
+        &wait,
+        *control,
+        CONTROL_KEY,
+        WAIT_SOURCE_CHANNEL_READABLE,
+    ) || !register(
+        kernel,
+        &wait,
+        *control,
+        CONTROL_CLOSED_KEY,
+        WAIT_SOURCE_CHANNEL_PEER_CLOSED,
+    ) {
         exit(kernel, EXIT_NO_WAIT);
     }
     let mut holds = Holds::new();
-    let mut events = [WaitEvent::empty(); 2];
-    let mut payload = [0u8; CHANNEL_MAX_MESSAGE_BYTES];
-    let mut wire = [0u8; REPLY_BYTES];
+    let mut events = [WaitEvent::empty(); EVENTS];
     loop {
         if kernel.wait(&wait, &mut events, WAIT_TIMEOUT_NONE).status != 0 {
             exit(kernel, EXIT_NO_WAIT);
         }
-        while let Some((key, client, length)) = receive(kernel, endpoint, &mut payload) {
-            let reply = match decode_request(&payload[..length]) {
-                Some(op) => handle(kernel, console, &mut holds, op, client),
-                None => Reply {
-                    status: Status::Refused,
-                    step: None,
-                },
-            };
-            let Some(size) = encode_reply(&reply, &mut wire) else {
-                continue;
-            };
-            let header = ChannelSendHeader {
-                channel: *endpoint,
-                key,
-                payload_len: size as u32,
-                handle_count: 0,
-            };
-            let no_handles = [CapabilityHandle::empty(); CHANNEL_MAX_MESSAGE_HANDLES];
-            let _ = kernel.channel_send(&header, &wire[..size], &no_handles[..0]);
+        for event in events
+            .iter()
+            .filter(|event| event.status == WAIT_STATUS_READY)
+        {
+            match event.key {
+                CONTROL_KEY => {
+                    if let Some(ServiceInput::Session(endpoint)) =
+                        receive_service_input(kernel, control)
+                    {
+                        open_session(kernel, console, &wait, &mut holds, endpoint);
+                    }
+                }
+                CONTROL_CLOSED_KEY => exit(kernel, 0),
+                key if key >= SESSION_BASE => {
+                    let id = (key - SESSION_BASE) / 2;
+                    if (key - SESSION_BASE).is_multiple_of(2) {
+                        answer(kernel, console, &mut holds, id);
+                    } else {
+                        close_session(kernel, &wait, &mut holds, id);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 }
 
-/// Takes one request off the endpoint. The badge is the kernel's stamp of the client, not anything the
-/// client wrote.
-fn receive(
+fn open_session(
     kernel: &mut Kernel,
-    endpoint: &CapabilityHandle,
-    payload: &mut [u8; CHANNEL_MAX_MESSAGE_BYTES],
-) -> Option<(u64, u64, usize)> {
+    console: CapabilityHandle,
+    wait: &CapabilityHandle,
+    holds: &mut Holds,
+    endpoint: CapabilityHandle,
+) {
+    let Ok(id) = holds.open(endpoint) else {
+        let _ = kernel.channel_close(&endpoint);
+        write(
+            kernel,
+            console,
+            &[Part::Text(b"conninfrad: session refused, no memory\n")],
+        );
+        return;
+    };
+    let readable = SESSION_BASE + 2 * id;
+    let closed = readable + 1;
+    if !register(
+        kernel,
+        wait,
+        endpoint,
+        readable,
+        WAIT_SOURCE_CHANNEL_READABLE,
+    ) || !register(
+        kernel,
+        wait,
+        endpoint,
+        closed,
+        WAIT_SOURCE_CHANNEL_PEER_CLOSED,
+    ) {
+        close_session(kernel, wait, holds, id);
+    }
+}
+
+/// Reads one request on session `id` and sends its reply.
+fn answer(kernel: &mut Kernel, console: CapabilityHandle, holds: &mut Holds, id: u64) {
+    let Some(endpoint) = holds.endpoint(id) else {
+        return;
+    };
+    let mut payload = [0u8; CHANNEL_MAX_MESSAGE_BYTES];
     let mut handles = [CapabilityHandle::empty(); CHANNEL_MAX_MESSAGE_HANDLES];
     let header = ChannelRecvHeader {
-        channel: *endpoint,
+        channel: endpoint,
         payload_cap: payload.len() as u32,
         handle_cap: handles.len() as u32,
     };
     let mut result = ChannelRecvResult::empty();
     if kernel
-        .channel_recv(&header, payload, &mut handles, &mut result)
+        .channel_recv(&header, &mut payload, &mut handles, &mut result)
         .status
         != 0
     {
-        return None;
+        return;
     }
     let length = (result.bytes as usize).min(payload.len());
-    Some((result.key, result.badge, length))
+    let reply = match decode_request(&payload[..length]) {
+        Some(op) => handle(kernel, console, holds, op, id),
+        None => Reply {
+            status: Status::Refused,
+            step: None,
+        },
+    };
+    let mut wire = [0u8; REPLY_BYTES];
+    let Some(size) = encode_reply(&reply, &mut wire) else {
+        return;
+    };
+    let send = ChannelSendHeader {
+        channel: endpoint,
+        key: 0,
+        payload_len: size as u32,
+        handle_count: 0,
+    };
+    let no_handles = [CapabilityHandle::empty(); CHANNEL_MAX_MESSAGE_HANDLES];
+    let _ = kernel.channel_send(&send, &wire[..size], &no_handles[..0]);
+}
+
+/// Ends session `id`. If it was the last holder, the block is powered down.
+fn close_session(kernel: &mut Kernel, wait: &CapabilityHandle, holds: &mut Holds, id: u64) {
+    let Some(endpoint) = holds.endpoint(id) else {
+        return;
+    };
+    let _ = kernel.wait_unregister(wait, &endpoint);
+    if holds.close(id) {
+        power_down(&mut Unproven);
+    }
+    let _ = kernel.channel_close(&endpoint);
 }
