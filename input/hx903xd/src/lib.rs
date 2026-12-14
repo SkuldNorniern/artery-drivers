@@ -17,7 +17,7 @@ pub const EXIT_UNPROVEN: i32 = 22;
 /// Exit status of a build that has every layout proven but no probe path.
 pub const EXIT_NO_PROBE: i32 = 23;
 
-/// The register facts of one chip. None is proven on this board yet, so no chip has one.
+/// The register facts of one chip. A chip whose `Chip::layout` is `None` is refused at start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub chip_id_register: u8,
