@@ -78,7 +78,8 @@ pub struct Pin {
     pub facts: PinFacts,
 }
 
-/// The pins the keyboard path uses. Their fields are unknown, so every operation is refused.
+/// The pins of the keyboard path and of the panel. Each name maps to its pin number here, the table
+/// that a device tree read replaces. Their fields are unknown, so every operation is refused.
 pub const PINS: &[Pin] = &[
     unproven(26, "GPIO26"),
     unproven(40, "GPIO40"),
@@ -86,6 +87,12 @@ pub const PINS: &[Pin] = &[
     unproven(71, "GPIO71"),
     unproven(180, "GPIO180"),
     unproven(181, "GPIO181"),
+    unproven(41, "GPIO41"),
+    unproven(63, "GPIO63"),
+    unproven(64, "GPIO64"),
+    unproven(184, "GPIO184"),
+    unproven(186, "GPIO186"),
+    unproven(187, "GPIO187"),
 ];
 
 const fn unproven(number: u16, name: &'static str) -> Pin {
