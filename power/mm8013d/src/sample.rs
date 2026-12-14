@@ -1,5 +1,4 @@
-//! One pass over the registers the driver reports. The gauge is read through `Gauge`, so the
-//! register each value comes from is decided here and nowhere else.
+//! One pass over the reported registers. Reads go through `Gauge`.
 
 use crate::decode;
 
@@ -10,7 +9,6 @@ const REG_STATE_OF_CHARGE: u8 = 0x2c;
 const REG_UI_STATE_OF_CHARGE: u8 = 0x2e;
 const REG_CURRENT_NOW: u8 = 0x72;
 
-/// One word-register read of the gauge.
 pub trait Gauge {
     type Error;
 

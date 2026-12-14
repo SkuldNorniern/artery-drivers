@@ -1,5 +1,4 @@
-//! One pass over the registers the driver reports. Every read goes through `bus::read`, so the
-//! client each register belongs to is decided in one place.
+//! One pass over the reported registers. Every read goes through `bus::read`.
 
 use crate::bus::{self, Bus, Fault};
 use crate::decode::{self, Attachment};

@@ -32,8 +32,7 @@ const GAUGE_CURRENT: u8 = 0x0A;
 const CHARGER_INT_OK: u8 = 0xB2;
 const CHARGER_DETAILS_01: u8 = 0xB4;
 const POLL_MS: u64 = 5000;
-/// Sense resistor of the fuel gauge, from `fuelgauge,fg_resistor = <2>` in the S9 device tree. The
-/// DT gives no unit; 10 milliohms per code is assumed here until a TWRP reading confirms it.
+/// Fuel gauge sense resistor. The device tree gives `<2>` with no unit; 10 milliohms per code is used.
 const FG_RESISTOR_CODE: u32 = 2;
 const FG_RSENSE_MICRO_OHM: u32 = FG_RESISTOR_CODE * 10_000;
 /// Exit statuses: the bus did not start, nothing listened for readiness, or the report was refused.
@@ -64,8 +63,7 @@ fn clock() -> u64 {
     time::monotonic_ns().unwrap_or(u64::MAX)
 }
 
-/// The fuel gauge shares the PMIC bus, `hsi2c@14360000`, whose device tree node sets neither
-/// `samsung,reset-before-trans` nor `samsung,stop-after-trans`.
+/// The fuel gauge shares the PMIC bus, `hsi2c@14360000`, which sets neither reset-before-trans nor stop-after-trans.
 const FUEL_GAUGE_BUS: BusPolicy = BusPolicy {
     reset_before_message: false,
     stop_after_message: false,
@@ -229,9 +227,7 @@ const NAMED_CONTROL: [u32; 2] = [0x180, 0x1a0];
 const BANK_STRIDE_CHECK: [u32; 3] = [0x04, 0x08, 0x0c];
 const I2C_FUNCTION_BUS: u32 = 0x2;
 
-/// Sets the function of each bus pin to I2C and logs both pins on one line. A named control
-/// register is written only when its bank words have the layout the dump showed, and the write is
-/// read back before it counts.
+/// Sets the function of each bus pin to I2C and logs both pins on one line. A register is written only when its bank words have the expected layout, and the write is read back before it counts.
 fn mux_bus_pins(kernel: &mut Kernel, console: CapabilityHandle, pins: &CapabilityHandle) {
     let mut parts: [Part; 1 + NAMED_CONTROL.len() * 6 + 1] = array::from_fn(|_| Part::Text(b""));
     parts[0] = Part::Text(b"max77705d: bus pins");
@@ -285,8 +281,6 @@ fn mux_bus_pins(kernel: &mut Kernel, console: CapabilityHandle, pins: &Capabilit
     write(kernel, console, &parts);
 }
 
-/// Logs the first reading the driver takes, so the battery state can be compared with the stock
-/// kernel's reading.
 fn report_first_sample(
     kernel: &mut Kernel,
     console: CapabilityHandle,

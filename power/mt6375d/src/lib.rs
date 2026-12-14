@@ -20,11 +20,9 @@ use controlport::channel::send_service;
 use mtki2c::master::{Error as BusError, Master, Registers};
 use mtki2c::timing;
 
-/// Main clock of the I2C host, in hertz. 26 MHz is assumed until the clock tree of the MT6897 is
-/// read on the device. The bus runs at the speed the timing gives for this clock, so a clock
-/// faster than assumed makes the bus faster than `BUS_HZ`.
+/// Main clock of the I2C host in hertz. Assumed to be 26 MHz; a faster clock makes the bus faster than `BUS_HZ`.
 const SOURCE_HZ: u32 = 26_000_000;
-/// Standard mode. The driver only reads, so it runs the slowest bus speed the MT6375 supports.
+/// Standard mode. The driver only reads, so the slowest speed is enough.
 const BUS_HZ: u32 = 100_000;
 /// Clock gate block of the controller: the set and status registers, and the bit of I2C5.
 const GATE_SET: u32 = 0xe08;

@@ -17,8 +17,7 @@ use controlport::channel::send_service;
 use mtki2c::master::{Error as BusError, Master, Registers};
 use mtki2c::timing::{self, Timing};
 
-/// Main clock of the I2C host, in hertz. 26 MHz is assumed until the clock tree of the MT6897 is
-/// read on the device.
+/// I2C host main clock in hertz, 26 MHz.
 const SOURCE_HZ: u32 = 26_000_000;
 /// Standard mode, the speed the gauge is wired for.
 const BUS_HZ: u32 = 400_000;
@@ -27,8 +26,7 @@ const GAUGE_ADDRESS: u8 = 0x55;
 const GATE_SET: u32 = 0xe08;
 const GATE_STATUS: u32 = 0xe00;
 const I2C7_GATE: u32 = 1 << 2;
-/// The gauge is not read again sooner than this after a read, and a read waits this long before
-/// it starts, as the vendor driver does.
+/// Gauge read spacing: no read sooner than this after the last, and a read waits this long first.
 const BEFORE_READ_MS: u64 = 4;
 const AFTER_READ_MS: u64 = 1;
 const POLL_MS: u64 = 5000;
@@ -55,8 +53,7 @@ impl Registers for Region<'_> {
     }
 }
 
-/// The gauge on its controller. A read builds the host master over the window, so the kernel is
-/// borrowed only for the transfer and the pauses around it.
+/// The gauge on its controller. A read borrows the kernel only for the transfer and its pauses.
 struct Fuel<'a> {
     kernel: &'a mut Kernel,
     window: &'a CapabilityHandle,

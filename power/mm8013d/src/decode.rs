@@ -1,13 +1,11 @@
-//! Decoding of the MM8013 word registers. Each function takes the raw 16-bit word of one register.
+//! Decodes the MM8013 word registers. Each function takes one raw 16-bit word.
 
-/// The state of charge the gauge shows, which the driver reports as the battery percentage. The
-/// gauge's own figure is two points low, so the vendor adds two and stops at one hundred.
+/// State of charge in percent. The gauge reads two points low, so two are added, capped at 100.
 pub fn capacity_percent(raw: u16) -> u8 {
     raw.saturating_add(2).min(100) as u8
 }
 
-/// A current register is a signed word. The sign is the direction of the current: positive
-/// while the battery charges.
+/// Current register, a signed word. Positive while the battery charges.
 pub fn current_signed(raw: u16) -> i16 {
     raw as i16
 }

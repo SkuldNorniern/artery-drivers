@@ -1,5 +1,4 @@
-//! Decoding of the MT6375 and TCPC register values. Each function takes the raw bytes of one
-//! register and returns what the bits mean, with nothing read from the bus here.
+//! Decodes MT6375 and TCPC register values from raw bytes. Nothing is read from the bus here.
 
 /// Chip identity: the vendor nibble of the chip register must be this value.
 pub const VENDOR_NIBBLE: u8 = 0x7;
@@ -55,13 +54,12 @@ pub fn power_ready(raw: u8) -> bool {
     raw & 0x01 != 0
 }
 
-/// The charger IC state, bits 3..0 of its status field. The meanings of the values are not
-/// decoded yet, so the caller reports the number.
+/// Charger IC state, bits 3..0 of its status field. Reported as a number.
 pub fn ic_state(raw: u8) -> u8 {
     raw & 0x0f
 }
 
-/// The BC1.2 port type, bits 3..0 of its status field. The meanings of the values are not decoded.
+/// BC1.2 port type, bits 3..0 of its status field. Reported as a number.
 pub fn port_type(raw: u8) -> u8 {
     raw & 0x0f
 }
