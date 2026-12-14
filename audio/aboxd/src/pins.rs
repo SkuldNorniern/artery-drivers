@@ -77,8 +77,8 @@ pub fn mux(registers: &mut impl Registers, control: Register, pins: &[u8], funct
     write(registers, control, value) && read(registers, control) == Some(value)
 }
 
-/// Drives the codec reset line high, which releases the codec as the stock state does. The level is
-/// written before the pin becomes an output, so the line never drives low on the way.
+/// Drives the codec reset line high, which releases the codec. The level is written before the pin
+/// becomes an output, so the line never drives low on the way.
 pub fn release_codec_reset(registers: &mut impl Registers) -> bool {
     let Some(data) = read(registers, CODEC_GPG1_DAT) else {
         return false;
