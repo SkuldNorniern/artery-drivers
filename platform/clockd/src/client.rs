@@ -1,4 +1,5 @@
-/// Client slots. A slot is a four-bit selector, like the SPMI slave ids, so a badge needs no more bits than the kernel stamps.
+/// Client slots. A slot is a four-bit selector, like the SPMI slave ids, so a badge needs no more
+/// bits than the kernel stamps.
 pub const CLIENT_SLOTS: u64 = 16;
 
 /// The client slot a badge names. The kernel stamps `slot + 1`, so a zero badge names no client and

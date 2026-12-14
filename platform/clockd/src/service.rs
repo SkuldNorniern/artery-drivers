@@ -3,7 +3,8 @@ use clockproto::{Op, Request, Status};
 use crate::client::slot_of_badge;
 use crate::gates::{Gate, find};
 
-/// Decides one request from one endpoint. The badge is the kernel's stamp of the client. This function touches no gate.
+/// Decides one request from one endpoint. The badge is the kernel's stamp of the client. This
+/// function touches no gate.
 pub fn answer(gates: &[Gate], badge: u64, bytes: &[u8]) -> Status {
     if slot_of_badge(badge).is_none() {
         return Status::ClientUnknown;

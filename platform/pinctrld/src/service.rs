@@ -6,7 +6,8 @@ use crate::pins::{Block, Field, Pin, find};
 /// its manifest `badge=N` plus one, so every badge a client can carry lies in `1..=CLIENT_BADGES`.
 pub const CLIENT_BADGES: u64 = 16;
 
-/// A client and the pins its grant covers, keyed by the badge the kernel stamps on its endpoint. A pin outside `pins` is refused even when its facts are known.
+/// A client and the pins its grant covers, keyed by the badge the kernel stamps on its endpoint. A
+/// pin outside `pins` is refused even when its facts are known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Client {
     pub badge: u64,
@@ -17,7 +18,8 @@ pub struct Client {
 /// `ClientUnknown`.
 pub const CLIENTS: &[Client] = &[KEYBOARD];
 
-/// The keyboard driver, `tnkbdd`. Its manifest `badge=3` makes the kernel stamp badge 4. Its pins are the UART pair and two direction pins.
+/// The keyboard driver, `tnkbdd`. Its manifest `badge=3` makes the kernel stamp badge 4. Its pins
+/// are the UART pair and two direction pins.
 const KEYBOARD_BADGE: u64 = 4;
 const KEYBOARD: Client = Client {
     badge: KEYBOARD_BADGE,

@@ -1,4 +1,5 @@
-//! IPPC power-up. `ready` makes every decision that can refuse, and touches no register. Only a `Ready` value can start `power_up`, so a refusal never comes after a write.
+//! IPPC power-up. `ready` makes every decision that can refuse, and touches no register. Only a
+//! `Ready` value can start `power_up`, so a refusal never comes after a write.
 
 use crate::mmio::{Clock, Registers};
 use crate::refusal::Refusal;
@@ -42,7 +43,8 @@ pub struct PowerCase {
     pub poll_expect: u32,
 }
 
-/// Host power state to write. `None` until its selector is known, so host bring-up refuses rather than guesses.
+/// Host power state to write. `None` until its selector is known, so host bring-up refuses rather
+/// than guesses.
 pub const HOST_POWER_CASE: Option<PowerCase> = None;
 
 /// Every decision the power-up depends on. Only `ready` builds one.

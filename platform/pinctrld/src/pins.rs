@@ -59,7 +59,8 @@ pub struct PullFacts {
     pub down: Field,
 }
 
-/// The register facts of one pin. A field is `None` until its offset, bit and width are known on the board. The service refuses any operation on a `None` field.
+/// The register facts of one pin. A field is `None` until its offset, bit and width are known on
+/// the board. The service refuses any operation on a `None` field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PinFacts {
     pub mode: Option<Field>,

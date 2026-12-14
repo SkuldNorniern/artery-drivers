@@ -1,4 +1,5 @@
-/// A register window, addressed by byte offset. A refused access returns `None` or `false`, and the caller stops.
+/// A register window, addressed by byte offset. A refused access returns `None` or `false`, and the
+/// caller stops.
 pub trait Registers {
     fn get(&mut self, offset: u32) -> Option<u32>;
     fn put(&mut self, offset: u32, value: u32) -> bool;
