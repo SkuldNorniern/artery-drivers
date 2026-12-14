@@ -73,9 +73,7 @@ impl Port for Bus<'_> {
     }
 }
 
-/// The four gates in `clock::GATES` are requested from clockd over the endpoint the manifest grants.
-/// The request is not wired until clockd is on main, so the gates are refused here and the slot is
-/// not touched.
+/// The four gates in `clock::GATES` are requested from clockd over the manifest's endpoint. Until that exchange is wired, the gates are refused and the slot is not touched.
 fn clock_gates() -> Result<(), Refusal> {
     Err(Refusal::ClockGatesNotGranted)
 }

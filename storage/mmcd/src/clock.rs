@@ -1,6 +1,4 @@
-//! The MSDC clock gates, named as the stock device tree names its `clock-names`. clockd serves gates
-//! by controller and index. The request exchange is not wired until clockd is on main, so the bring-up
-//! refuses before it reaches a register.
+//! The MSDC clock gates, named as the device tree names its `clock-names`. clockd serves gates by controller and index. Until the request exchange is wired, the bring-up refuses before it reaches a register.
 
 /// The clock controller a gate belongs to, by its device tree node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

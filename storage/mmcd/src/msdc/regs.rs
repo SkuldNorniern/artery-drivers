@@ -1,5 +1,4 @@
-//! MSDC host register offsets and bits for the MT6897 SD host. Offsets and bit positions are the
-//! register layout; the sequencing that uses them is written for this driver.
+//! MSDC host register offsets and bits for the MT6897 SD host.
 
 pub const CFG: u32 = 0x00;
 pub const PS: u32 = 0x08;

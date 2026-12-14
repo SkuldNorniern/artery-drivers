@@ -4,7 +4,7 @@
 pub enum Refusal {
     /// The clock gates feeding the MSDC host are not granted to this driver.
     ClockGatesNotGranted,
-    /// The card supply rail is not proven on, so the card may not be powered.
+    /// The card supply rail is not known to be on, so the card stays unpowered.
     CardPowerNotProven,
 }
 
