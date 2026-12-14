@@ -1067,6 +1067,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pinproto"
+version = "0.0.1"
+
+[[package]]
 name = "pkcs1"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1756,6 +1760,7 @@ dependencies = [
  "artery-pack",
  "artery-panic",
  "artery-program",
+ "clockproto",
 ]
 
 [[package]]
