@@ -6,5 +6,7 @@ required console console write
 required dt-region-1 mmio-region/dt read,write dt=mediatek,wifi@18000000
 # The WFDMA interrupt, DT cell 0x379 of `wifi@18000000`.
 required dt-irq-1 interrupt/dt wait dt=mediatek,wifi@18000000 index=0
-# The connector to `conninfrad`. Power requests go out on it; the reply comes back on the same endpoint.
-required service-connector channel/endpoint read,write,wait
+# The broker the supervisor connects named services through.
+required service-broker channel/endpoint read,write,wait
+# The conninfra owner. The supervisor connects this name to the service whose manifest offers it.
+service need conninfra
