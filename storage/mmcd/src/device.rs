@@ -1,6 +1,9 @@
 //! The microSD slot as a blockport disk. Bring-up is refusal-first: the clock gates and the card
 //! supply are checked before the MSDC registers are touched, and a refusal names the missing fact.
 
+use crate::msdc::host::{self, Port};
+use crate::refusal::Refusal;
+use crate::sd::{self, BLOCK_LEN, Card};
 use artery_abi::block_provider::{BlockProviderInfo, BlockRequest, OP_READ, OP_WRITE};
 use artery_abi::capability::{CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1};
 use artery_abi::console::CAPABILITY_CONSOLE;
@@ -13,9 +16,6 @@ use blockport::driver::Disk;
 use core::ptr::copy_nonoverlapping;
 use core::slice::from_raw_parts_mut;
 use dtirq::Interrupt;
-use mmcd::msdc::host::{self, Port};
-use mmcd::refusal::Refusal;
-use mmcd::sd::{self, BLOCK_LEN, Card};
 
 const BLOCK: usize = BLOCK_LEN as usize;
 const ERRNO_IO: i32 = -5;

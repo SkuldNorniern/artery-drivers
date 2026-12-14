@@ -1,15 +1,8 @@
+#![cfg_attr(target_os = "artery", no_std)]
 #![no_main]
-#![no_std]
 
-use artery_panic as _;
+#[cfg(target_os = "artery")]
+use virtioblkd::run;
 
-mod device;
-
-use blockport::driver::run;
-use device::Block;
-
-fn main() -> ! {
-    run::<Block>()
-}
-
-artery_program::entry!(main);
+#[cfg(target_os = "artery")]
+artery_program::entry!(run);

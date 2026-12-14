@@ -1,15 +1,8 @@
+#![cfg_attr(target_os = "artery", no_std)]
 #![no_main]
-#![no_std]
 
-use artery_panic as _;
+#[cfg(target_os = "artery")]
+use pvscsid::run;
 
-mod device;
-
-use blockport::driver::run;
-use device::Adapter;
-
-fn main() -> ! {
-    run::<Adapter>()
-}
-
-artery_program::entry!(main);
+#[cfg(target_os = "artery")]
+artery_program::entry!(run);
