@@ -2,10 +2,10 @@ use crate::event::{EVENT_BYTES, Event, decode};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 use artery_program::dma::{Dma, dma, set_dma_budget};
-use core::ptr::{copy_nonoverlapping, read_volatile, write_bytes, write_volatile};
+use core::ptr::{copy_nonoverlapping, read_volatile, write_bytes};
 use core::sync::atomic::{Ordering, fence};
 use virtiotransport::irq::Completions;
-use virtiotransport::modern::{Error, Modern, Queue, enable_bus_master};
+use virtiotransport::modern::{Doorbell, Error, Modern, Queue, enable_bus_master};
 use virtiotransport::window::Window;
 
 const EVENT_QUEUE: u16 = 0;
@@ -59,7 +59,7 @@ fn is_multitouch(device: &Window) -> bool {
 }
 
 pub struct Touchpad {
-    notify: *mut u16,
+    notify: Doorbell,
     isr: Option<*const u8>,
     completions: Completions,
     memory: Dma,
@@ -108,8 +108,7 @@ impl Touchpad {
             .map_err(Error::reason)?;
         fence(Ordering::SeqCst);
         modern.driver_ok();
-        // SAFETY: `notify` is the event queue's doorbell inside the notify window.
-        unsafe { write_volatile(notify, EVENT_QUEUE) };
+        notify.ring(EVENT_QUEUE);
         let touchpad = Self {
             notify,
             isr: modern.isr,
@@ -173,8 +172,7 @@ impl Touchpad {
         fence(Ordering::Release);
         set_avail_index(&self.memory, self.avail);
         fence(Ordering::SeqCst);
-        // SAFETY: `notify` is the event queue's doorbell inside the notify window.
-        unsafe { write_volatile(self.notify, EVENT_QUEUE) };
+        self.notify.ring(EVENT_QUEUE);
     }
 }
 

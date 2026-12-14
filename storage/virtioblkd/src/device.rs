@@ -8,12 +8,10 @@ use artery_program::dma::{Dma, dma, set_dma_budget};
 use artery_program::{Kernel, argument, arguments, kernel, require};
 use blockport::bench;
 use blockport::driver::Disk;
-use core::ptr::{
-    addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_bytes, write_volatile,
-};
+use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_bytes};
 use core::sync::atomic::{Ordering, fence};
 use virtiotransport::irq::Completions;
-use virtiotransport::modern::{Error, Modern, Queue, enable_bus_master};
+use virtiotransport::modern::{Doorbell, Error, Modern, Queue, enable_bus_master};
 
 const FEATURE_FLUSH: u32 = 1 << 9;
 
@@ -54,7 +52,7 @@ extern "C" fn bench_thread() -> ! {
 }
 
 pub struct Block {
-    notify: *mut u16,
+    notify: Doorbell,
     isr: Option<*const u8>,
     completions: Completions,
     memory: Dma,
@@ -125,8 +123,7 @@ impl Block {
             avail.add(2).cast::<u16>().write_unaligned(self.avail);
         }
         fence(Ordering::SeqCst);
-        // SAFETY: `notify` is the queue's doorbell inside the notify window.
-        unsafe { write_volatile(self.notify, 0) };
+        self.notify.ring(0);
         let memory = self.memory.virtual_base;
         let seen = self.used;
         let isr = self.isr;
