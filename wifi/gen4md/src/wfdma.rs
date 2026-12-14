@@ -42,6 +42,11 @@ impl Ring {
         self.size - 1 - self.used()
     }
 
+    /// The next slot the driver will fill. Written to the CPU index register after each claim.
+    pub const fn fill(&self) -> u16 {
+        self.fill
+    }
+
     /// Claims the next slot for the driver. Returns `None` when the ring is full.
     pub fn push(&mut self) -> Option<u16> {
         if self.free() == 0 {
@@ -63,6 +68,46 @@ impl Ring {
         }
         self.device = index;
         Ok(released)
+    }
+}
+
+/// The two index registers of one ring. The device side reads the CPU index and writes the DMA index.
+/// The MMIO implementation lives with the register map; tests use a fake.
+pub trait Regs {
+    fn write_cpu(&mut self, ring: u8, index: u16);
+    fn read_dma(&mut self, ring: u8) -> u16;
+}
+
+/// One ring bound to its registers. The ring state is kept here and the registers are written in the
+/// same step, so the device never sees a CPU index the ring does not hold.
+pub struct Channel<R: Regs> {
+    ring: u8,
+    state: Ring,
+    regs: R,
+}
+
+impl<R: Regs> Channel<R> {
+    pub fn new(ring: u8, size: u16, regs: R) -> Result<Self, Error> {
+        Ok(Self {
+            ring,
+            state: Ring::new(size)?,
+            regs,
+        })
+    }
+
+    /// Claims the next slot and publishes the new CPU index. `None` when the ring is full; the register
+    /// is not written then.
+    pub fn submit(&mut self) -> Option<u16> {
+        let slot = self.state.push()?;
+        self.regs.write_cpu(self.ring, self.state.fill());
+        Some(slot)
+    }
+
+    /// Reads the DMA index and releases the slots the device has moved over. A device index the driver
+    /// never filled is refused and releases nothing.
+    pub fn reclaim(&mut self) -> Result<u16, Error> {
+        let index = self.regs.read_dma(self.ring);
+        self.state.device_advanced(index)
     }
 }
 
@@ -106,5 +151,46 @@ mod tests {
             ring.push();
         }
         assert_eq!(ring.device_advanced(3), Ok(6));
+    }
+
+    /// A fake ring register pair, so the channel is tested without a device.
+    struct Fake {
+        cpu: Option<u16>,
+        dma: u16,
+    }
+
+    impl Regs for Fake {
+        fn write_cpu(&mut self, _ring: u8, index: u16) {
+            self.cpu = Some(index);
+        }
+
+        fn read_dma(&mut self, _ring: u8) -> u16 {
+            self.dma
+        }
+    }
+
+    // Rule: the CPU index is published only when a slot was claimed. A full ring that wrote the register
+    // anyway would tell the device about descriptors the driver never wrote.
+    #[test]
+    fn full_ring_does_not_publish_a_cpu_index() {
+        let mut channel = Channel::new(15, 2, Fake { cpu: None, dma: 0 }).unwrap();
+        assert_eq!(channel.submit(), Some(0));
+        assert_eq!(channel.regs.cpu, Some(1));
+        channel.regs.cpu = None;
+        assert_eq!(channel.submit(), None);
+        assert_eq!(channel.regs.cpu, None);
+    }
+
+    // Rule: a DMA index past the last filled slot is refused and releases nothing. Accepting it would
+    // hand the driver slots the device never read.
+    #[test]
+    fn device_index_past_the_fill_point_releases_nothing() {
+        let mut channel = Channel::new(15, 8, Fake { cpu: None, dma: 0 }).unwrap();
+        channel.submit();
+        channel.submit();
+        channel.regs.dma = 5;
+        assert_eq!(channel.reclaim(), Err(Error::PastFill));
+        channel.regs.dma = 2;
+        assert_eq!(channel.reclaim(), Ok(2));
     }
 }
