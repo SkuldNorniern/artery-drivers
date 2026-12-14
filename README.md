@@ -1,72 +1,63 @@
 # artery-drivers
 
-Drivers for Artery that run in ring 3, outside the kernel.
-
-network, storage, input, wifi and audio live here. VM devices too (vmxnet3, pvscsi, virtio).
+ring 3 drivers for Artery.
+network, storage, input, wifi, audio, power and platform drivers live here.
 display and GPU drivers are in artery-graphics.
 
-each driver is one package with a `driver.toml` that says which devices it matches,
-what hardware it needs (device, DMA, IRQ, firmware) and which driver interface version it speaks.
-the supervisor only hands a driver what its manifest asks for.
-
-the driver ABI and the port libraries (nicport, blockport) live in the Artery repo and are tagged by version.
+each driver is its own program. it gets only what its `driver.toml` asks for (device, DMA, IRQ, firmware) and the kernel enforces that.
 
 ## drivers
 
-- `bluetooth/btusbd`: USB Bluetooth controller, bluetooth
-- `net/bcm57765d`: Broadcom BCM57765 gigabit, network
-- `power/mt6375d`: MediaTek MT6375 charger and USB-C port controller, read only (cable, VBUS, charger state), power
-- `power/mm8013d`: MM8013 fuel gauge on the MT6897 I2C host, read only (capacity, voltage, current, temperature), power
-- `net/cdcnetd`: USB CDC ECM and NCM ethernet, network
-- `net/e1000d`: Intel 82540EM, network
-- `net/vmxnet3d`: VMware vmxnet3, network
-- `storage/virtioblkd`: virtio block, storage
-- `storage/pvscsid`: VMware PVSCSI, storage
-- `storage/mmcd`: MediaTek MT6897 microSD host (`mmc@11240000`), storage, one card as a block device. Refuses at bring-up until the clock gates and the card supply are granted
-- `storage/ufsd`: MediaTek UFS host controller (`mediatek,mt8183-ufshci`), storage, LUN 0 only. The JEDEC UFSHCI register, UPIU and SCSI layer is its `src/ufshci` module
-- `wifi/iwxd`: Intel AX210 Wi-Fi, wifi
-- `wifi/ath9kd`: Atheros AR9271 USB Wi-Fi, hardware cipher, wifi
-- `wifi/rtl8812aud`: Realtek RTL8812AU USB Wi-Fi, firmware up only, does not serve `wifiport` yet, wifi
-- `wifi/rtlacd`: Realtek RTL8821CU USB Wi-Fi on 2.4 and 5 GHz, wifi
-- `wifi/rtlnd`: Realtek RTL8188EU USB Wi-Fi, wifi
+| driver | hardware |
+| --- | --- |
+| `audio/aboxd` | Exynos 9810 audio |
+| `bluetooth/btusbd` | USB bluetooth controllers |
+| `input/eintd` | Exynos 9810 external interrupts |
+| `input/mt6363keysd` | MT6363 power and volume keys |
+| `input/nt36532d` | NT36532 touchscreen |
+| `input/sec_tsd` | Samsung touchscreen on Exynos 9810 |
+| `input/tnkbdd` | pogo pin keyboard |
+| `input/virtioinputd` | virtio input |
+| `net/bcm57765d` | Broadcom BCM57765 gigabit ethernet |
+| `net/cdcnetd` | USB CDC ECM and NCM ethernet |
+| `net/e1000d` | Intel 82540EM ethernet |
+| `net/vmxnet3d` | VMware vmxnet3 |
+| `platform/clockd` | MT6897 clock gates |
+| `platform/pinctrld` | MT6897 pins |
+| `platform/spmid` | MT6897 SPMI bus |
+| `platform/xhcid` | MediaTek xHCI USB host |
+| `power/max77705d` | MAX77705 charger and fuel gauge |
+| `power/mm8013d` | MM8013 fuel gauge |
+| `power/mt6375d` | MT6375 charger and USB-C port |
+| `storage/mmcd` | MT6897 microSD |
+| `storage/pvscsid` | VMware PVSCSI |
+| `storage/ufsd` | MediaTek UFS |
+| `storage/virtioblkd` | virtio block |
+| `wifi/ath9kd` | Atheros AR9271 USB |
+| `wifi/iwxd` | Intel AX210 |
+| `wifi/rtl8812aud` | Realtek RTL8812AU USB |
+| `wifi/rtlacd` | Realtek RTL8821CU USB |
+| `wifi/rtlnd` | Realtek RTL8188EU USB |
 
-## shared libraries
+tablet and phone drivers refuse any register they have not been proven on. a refusal says which fact is missing.
 
-code two or more drivers run is a library package under `<class>/lib/<name>`, never inside a driver. a library has no `driver.toml`, so `drivercat` skips it. drivers are `<class>/<name>d`, and the workspace lists `wifi/*d` next to `wifi/lib/*` so the two do not mix.
+## libraries
 
-- `i2c/lib/mtki2c`: MediaTek I2C host of the MT6897 (`mediatek,mt6897-i2c`), polled FIFO transfers over a register window. `mt6375d` and `mm8013d` use it
-- `usb/lib/usbgrant`: descriptor walk, control transfers, bulk and interrupt transfers on regions, over the usb interface grant. `btusbd`, `cdcnetd` and every USB Wi-Fi driver use it
-- `wifi/lib/softmac`: the station session, channel plans with radar channels passive, keys, the `wifiport` and `nicport` channels and the firmware blob fetch for a radio that moves 802.11 frames. a driver picks software CCMP or the chip's key slots. every SoftMAC USB driver uses it
-- `wifi/lib/rtlusb`: Realtek vendor register bus, efuse, register table interpreter, transmit queue
-- `wifi/lib/mtusb`: MediaTek transfer framing, command channel, vendor register requests
+code more than one driver uses is a library under `<class>/lib/<name>`. drivers are `<class>/<name>d`.
 
-## tools
-
-
-`catalog.toml` lists every driver with its match ids, class, role, interface, grants, firmware and arch. it is generated, see drivercat below.
-
-## layout
-
-one workspace, one package per driver, drivers grouped in a folder per class. the package name is the binary name.
-this is the one place the Artery repos are not flat, so a driver is easy to find as the list grows.
-
-```
-net/e1000d/
-  Cargo.toml
-  driver.toml
-  build.rs
-  manifests/e1000d.manifest
-  src/
-storage/pvscsid/
-net/ storage/ input/ wifi/ audio/ display/ platform/ bluetooth/
-usb/lib/usbgrant/
-wifi/lib/softmac/
-drivercat/
-catalog.toml
-```
-
-the folder is the driver's `class`. a test fails if they differ. add a folder to `members` in the root `Cargo.toml` when its first driver lands. a class folder that also holds libraries is listed as `wifi/*d` so the library folder is not read as a driver.
-the manifest is the format Artery already uses. the kernel enforces it, nothing else does.
+- `i2c/lib/hsi2c`: Exynos high speed I2C host
+- `i2c/lib/mtki2c`: MediaTek I2C host
+- `input/lib/eint`: external interrupt banks
+- `platform/lib/clockproto`: clock service messages
+- `platform/lib/dtirq`: devicetree interrupt lines
+- `platform/lib/pinproto`: pin service messages
+- `platform/lib/spmiproto`: SPMI bus messages
+- `spi/lib/usispi`: Exynos USI SPI host
+- `usb/lib/usbgrant`: USB descriptors and transfers over the interface grant
+- `virtio/lib/transport`: virtio transport
+- `wifi/lib/softmac`: station session for radios that move 802.11 frames
+- `wifi/lib/rtlusb`: Realtek USB register bus
+- `wifi/lib/mtusb`: MediaTek USB transfers
 
 ## driver.toml
 
@@ -82,58 +73,32 @@ grants = ["console", "pci-function", "service-control"]
 firmware = []
 ```
 
-- `class`: net, storage, input, wifi, audio, display or platform. same as the folder
-- `role`: what the system starts around the driver, wifi, ethernet, storage, input, audio, display or other. the manifest says it too, with a `role ethernet` line, and `drivercat check` fails when the two differ or the word is not one of these. at boot a `wifi` driver listed in the system image gets `wland` and `netd` wired to it and the shell gets the Wi-Fi session, an `ethernet` driver gets `netd` wired to it, and the other roles start on their own
-- `arch`: arches the driver is built and packaged for
-- `interface`: the port library the driver speaks, nicport or blockport
-- `interface_version`: the version that port reports. leave it out if the port has none
-- `match`: device ids, `pci:vendor:device`, `usb:vendor:product`, or `usb:class:subclass:protocol` for an interface class on any vendor; `usb:vendor:class:subclass:protocol` names one vendor's interface class
-- `grants`: names of the manifest entries the driver needs
-- `firmware`: serum packages it needs. empty if none
+- `class`: same as the folder
+- `role`: what the system starts around it. wifi, ethernet, storage, input, audio, display, power, bluetooth or other
+- `match`: `pci:vendor:device`, `usb:vendor:product`, `usb:class:subclass:protocol`, or `dt:compatible@address`
+- `grants`: manifest entries the driver needs
+- `firmware`: serum packages it needs
+
+`catalog.toml` lists every driver. it is generated by drivercat.
 
 ## drivercat
 
-host tool in `drivercat/`, its own workspace so the artery build of the drivers does not pick it up.
-
 ```
-drivercat <repo> check      folder equals class, role is defined and equals the manifest's, grants and match equal the manifest, catalog.toml is current
+drivercat <repo> check      manifests, folders and catalog.toml agree
 drivercat <repo> catalog    write catalog.toml
 drivercat <repo> index <binaries> <archives> <index> <url-base> <abi>
 ```
 
-`check` is also a test, so `cargo test` in `drivercat/` catches a driver that was moved, renamed or got out of step with its manifest.
-`index` packs the built binaries (`<binaries>/<arch>/<name>`) into serum archives and writes a signed index with serum-feed. it signs with the serum test keys, so what it writes is for tests only. artery-index keeps one such sample.
-drivercat needs `../serum` and `../Artery` checked out next to this repo.
+`index` signs with the serum test keys, so its output is for tests only.
 
 ## building
 
-the drivers depend on Artery by path, so check out Artery next to this repo:
-
-```
-Artery/
-artery-drivers/
-```
-
-Artery's `isobuild.sh` finds `../artery-drivers` and packs every driver in the workspace into the image.
-run `cargo fmt`, `clippy` and `test` here as usual, they work on the host. run them in `drivercat/` too.
-
-## releases
-
-the path deps all sit in `[workspace.dependencies]` in the root `Cargo.toml`.
-for a release, swap each one for a git dep on the Artery repo at an ABI tag:
-
-```
-artery-abi = { git = "<artery remote>", tag = "abi-v1" }
-```
-
-a driver builds against the tag it names. a tag moves only when the driver ABI or a port library breaks.
+check out Artery, serum and the other Artery repos next to this one. Artery's image build packs every driver here.
+`cargo fmt`, `clippy` and `test` work on the host. run them in `drivercat/` too.
 
 ## licence
 
-the repo is MPL-2.0, see `LICENSE`. two parts carry their own licence:
+MPL-2.0, see `LICENSE`. two parts differ:
 
-- `wifi/rtl8812aud/src/tables.rs` and `power.rs`: BSD-3-Clause. the Realtek source is dual licensed and we take the BSD side. see `wifi/rtl8812aud/src/LICENSE-BSD-3`
-- `wifi/ath9kd/src/ini/`: ISC. see `wifi/ath9kd/src/ini/LICENSE-ISC`
-
-a file that names one of these licences in its header is under that licence, not MPL-2.0.
-
+- `wifi/rtl8812aud/src/tables.rs` and `power.rs`: BSD-3-Clause, see `wifi/rtl8812aud/src/LICENSE-BSD-3`
+- `wifi/ath9kd/src/ini/`: ISC, see `wifi/ath9kd/src/ini/LICENSE-ISC`
