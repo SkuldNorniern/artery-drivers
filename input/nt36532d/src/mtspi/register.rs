@@ -1,6 +1,4 @@
-//! Register offsets of the MediaTek SPI host (IPM layout, `mediatek,mt6985-spi` data).
-//! Offsets and bit positions are facts from the OEM module and the mainline register table; the
-//! OEM module wins where they differ (see the private facts note).
+//! Register offsets of the MediaTek SPI host, IPM layout.
 
 pub const CFG1: u32 = 0x04;
 pub const TX_DATA: u32 = 0x10;

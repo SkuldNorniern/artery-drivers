@@ -10,7 +10,7 @@ use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_program::line::{Part, write};
 use artery_program::{exit, kernel, require};
 
-/// Exit status when the key layout is not verified on this board.
+/// Exit status when the key layout is not known on this board.
 const EXIT_UNVERIFIED: i32 = 20;
 /// Exit status when the master delivers no key interrupt to report from.
 const EXIT_NO_EVENTS: i32 = 21;

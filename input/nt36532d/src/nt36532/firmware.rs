@@ -2,7 +2,7 @@
 //! the Wi-Fi drivers do, and checks it before the controller is given any of it.
 
 /// The chip and role parts of the firmware request, the package named `nt36532-touch`. The panel
-/// variant is not mapped to a blob yet, so the request names none.
+/// variant has no blob, so the request names none.
 pub const CHIP: &[u8] = b"nt36532";
 pub const ROLE: &[u8] = b"touch";
 pub const VERSION: &[u8] = b"1";

@@ -18,7 +18,7 @@ pub enum Error {
 
 /// Bytes moved per FIFO word. The FIFO takes and returns 32-bit words, least significant byte first.
 const WORD_BYTES: usize = 4;
-/// The longest a FIFO word may take to report data, the vendor's PIO timeout bound.
+/// The longest a FIFO word may take to report data.
 const WAIT_NS: u64 = 1_000_000_000;
 
 pub struct Master<R, C> {

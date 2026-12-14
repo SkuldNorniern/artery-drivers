@@ -1,8 +1,7 @@
 //! The touch report of the NT36532, read as one full-duplex SPI transfer.
 //!
 //! The transfer is `READ_BYTES` long. Its first byte is the command, zero for a report, and the
-//! answer begins at the second byte. `report` below is that answer, `REPORT_BYTES` long.
-//! Byte positions are facts from the vendor touch driver's report decode.
+//! answer begins at the second byte, `REPORT_BYTES` long.
 
 pub const READ_BYTES: usize = 109;
 pub const REPORT_BYTES: usize = READ_BYTES - 1;
@@ -18,8 +17,7 @@ pub const MAX_Y: u16 = 29440;
 pub struct Contact {
     /// Zero-based finger slot, from the record's id field.
     pub slot: u8,
-    /// Controller units: ten per pixel, on the panel's raw axes. Mapping to the display is the
-    /// consumer's job.
+    /// Controller units: ten per pixel, on the panel's raw axes. The consumer maps them to the display.
     pub x: u16,
     pub y: u16,
     pub pressure: u8,

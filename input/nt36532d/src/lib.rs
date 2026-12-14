@@ -33,8 +33,8 @@ use controlport::channel::send_service;
 use firmwareport::client;
 use firmwareport::message::Request;
 
-/// DIN register offset and bit of a pin in the MT6897 pinctrl window, from the din range table of
-/// the stock pinctrl module. The touch line is GPIO9; the panel variant line is GPIO184.
+/// DIN register offset and bit of a pin in the MT6897 pinctrl window. The touch line is GPIO9; the
+/// panel variant line is GPIO184.
 #[cfg(target_os = "artery")]
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;

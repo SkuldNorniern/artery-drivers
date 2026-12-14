@@ -9,7 +9,7 @@ const WKUP_PEND_BASE: u64 = 0xA00;
 pub const FUNCTION_EINT: u32 = 0xF;
 pub const TRIGGER_LOW_LEVEL: u32 = 0;
 pub const TRIGGER_BOTH_EDGES: u32 = 4;
-/// Pull values of the four-bit PUD field: none, pull-down and pull-up, as the vendor encodes them.
+/// Pull values of the four-bit PUD field: none, pull-down and pull-up.
 pub const PULL_NONE: u32 = 0;
 
 pub trait Registers {

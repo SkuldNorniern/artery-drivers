@@ -16,7 +16,7 @@ use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_program::line::{Part, write};
 use artery_program::{exit, kernel, require};
 
-/// Exit status when the keyboard's hardware facts are not proven on this board.
+/// Exit status when the keyboard's hardware facts are not known.
 const EXIT_UNVERIFIED: i32 = 20;
 
 pub fn run() -> ! {

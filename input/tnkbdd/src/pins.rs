@@ -1,6 +1,5 @@
-//! The pin requests the keyboard path makes once the UART is proven. Each names a pin by its device
-//! tree name, and `pinctrld` answers it. A pin whose drive level is not proven is not requested:
-//! the power enable and the transmit enable are not driven.
+//! The pin requests the keyboard path makes. Each names a pin by device tree name, and pinctrld
+//! answers it. The power enable and the transmit enable are never driven.
 
 use pinproto::Op;
 
@@ -11,9 +10,8 @@ pub struct Step {
     pub value: u8,
 }
 
-/// The mux mode that selects the UART function of the receive and transmit pins. The buntOS MT6897
-/// pin table names URXD3 and UTXD3 at function two of GPIO180 and GPIO181, the same mode the device
-/// tree selects, and the board has not confirmed it yet.
+/// Mux mode of the UART receive and transmit pins: function two of GPIO180 and GPIO181, the same
+/// mode the device tree selects.
 pub const UART_MODE: u8 = 2;
 
 pub const SETUP: &[Step] = &[

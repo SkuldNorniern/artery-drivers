@@ -5,8 +5,8 @@ pub const POWER_USAGE: (u16, u16) = (INPUT_PAGE_GENERIC_DESKTOP, 0x81);
 /// The HID usage of volume up, the same one the GPIO volume key reports.
 pub const VOLUME_UP_USAGE: (u16, u16) = (INPUT_PAGE_CONSUMER, 0xE9);
 
-/// Where the two keys sit in the MT6363 key status. Not verified on this board yet, so the layout
-/// is `None` and the driver refuses to start rather than read a guessed bit.
+/// Bit positions of the two keys in the MT6363 key status. `None` until measured, so the driver
+/// refuses to start rather than read a guessed bit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub status_register: u16,

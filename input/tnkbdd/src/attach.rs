@@ -1,11 +1,11 @@
-//! The keyboard's attach state. The plug line is debounced: a level is committed once it has held
-//! for `SETTLE_MS`. Nothing is committed while the line's polarity is unproven, so a keyboard is
-//! never reported attached on a guess.
+//! The keyboard's attach state. The plug line is debounced: a level is committed once it has held for
+//! `SETTLE_MS`. Nothing is committed while the polarity is `None`, so a keyboard is never reported
+//! attached on a guess.
 
-/// How long a level must hold before it is committed. A driver choice, not a measured value.
+/// How long a level must hold before it is committed.
 pub const SETTLE_MS: u32 = 1000;
 
-/// The plug line's polarity is not measured on the board, so the driver has none.
+/// Plug line polarity. `None` until it is measured on the board.
 pub const POLARITY: Option<Polarity> = None;
 pub const POLARITY_REASON: &str = "the plug line polarity is not measured on this board";
 

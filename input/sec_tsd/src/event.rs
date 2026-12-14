@@ -7,8 +7,7 @@ pub const RAW_EXTENT: u32 = 4096;
 const EVENT_COORDINATE: u8 = 0;
 const EVENT_STATUS: u8 = 1;
 const STATUS_ERROR: u8 = 1;
-/// Status id of the vendor event that reports a change of controller state, stock
-/// `SEC_TS_VENDOR_STATE_CHANGED`.
+/// Status id of the event that reports a change of controller state, `SEC_TS_VENDOR_STATE_CHANGED`.
 const VENDOR_STATE_CHANGED: u8 = 0x61;
 const ACTION_PRESS: u8 = 1;
 const ACTION_MOVE: u8 = 2;
@@ -39,14 +38,14 @@ pub fn axis_records() -> [SourceRecord; 2] {
     })
 }
 
-/// A status event that reports no fault: stock handles it without acting on the touch. The error
-/// type is the one that makes stock release every finger, so it is not informational.
+/// A status event that reports no fault: it is handled without acting on the touch. The error type
+/// is the one that releases every finger, so it is not informational.
 pub fn is_informational(record: &[u8; EVENT_BYTES]) -> bool {
     record[0] & 0b11 == EVENT_STATUS && (record[0] >> 2) & 0xF != STATUS_ERROR
 }
 
-/// Names an event by its stock meaning, as `sec_ts_read_event` classifies it: the low two bits
-/// of the first byte give the event id, and for a status event bits 2..6 give its type.
+/// Names an event: the low two bits of the first byte give the event id, and for a status event
+/// bits 2..6 give its type.
 pub fn describe(record: &[u8; EVENT_BYTES]) -> &'static [u8] {
     match record[0] & 0b11 {
         EVENT_COORDINATE => b"sec_ts: event coordinate, bytes",

@@ -41,7 +41,7 @@ const CHIP_ID: [u8; 4] = *b"SE7a";
 const OPCODE_SENSE_ON: u8 = 0x10;
 const OPCODE_SET_TOUCHFUNCTION: u8 = 0x30;
 const OPCODE_CLEAR_EVENT_STACK: u8 = 0x62;
-/// Touch functions the stock probe turns on: touch, palm and wet (`SEC_TS_DEFAULT_ENABLE_BIT_SETFUNC`).
+/// Touch functions enabled at start: touch, palm and wet (`SEC_TS_DEFAULT_ENABLE_BIT_SETFUNC`).
 const TOUCH_DEFAULT_ENABLE: u16 = 0x61;
 const OPCODE_DEVICE_ID: u8 = 0x22;
 const OPCODE_READ_ONE_EVENT: u8 = 0x60;
@@ -50,16 +50,14 @@ const EVENT_TYPE_STATUS: u8 = 2;
 const EVENT_ACK_BOOT_COMPLETE: u8 = 0x00;
 const BOOT_TRIES: u32 = 100;
 const BOOT_TRY_MS: u64 = 20;
-/// The stock tree's regulator-ramp-delay of both touch rails, 12 ms: the controller is not read
-/// before its supply has ramped. Stock `sec_ts_probe` waits 70 ms after enabling the rails
-/// (`sec_ts_delay(70)`, sec_ts.c ~2259) when they are not boot-on, which they are not here.
+/// Wait after the touch rails are enabled, before the controller is read.
 const RAIL_RAMP_MS: u64 = 70;
 /// The first connector slot, which the supervisor wires to the power service.
 const POWER_CONNECTOR: u32 = match capability_service_connector(1) {
     Some(capability) => capability,
     None => panic!("the first connector slot has no capability"),
 };
-/// Wait before the ungated device-id read: the first retry interval of the vendor probe.
+/// Wait before the first device-id read.
 const PROBE_SETTLE_MS: u64 = 20;
 /// Polls the touch line may stay high before the boot wait gives up. The chip booted under the
 /// bootloader and its boot event is gone, so the device id is read without it.
@@ -138,7 +136,7 @@ impl PinRegisters for Window<'_> {
     }
 }
 
-/// Value the vendor USI driver writes to a USI v2 mode register for "i2c".
+/// Mode value that selects I2C in a USI v2 mode register.
 const USI_MODE_I2C: u32 = 1 << 2;
 /// Pin control register of the GPP1 bank, and the pins of the touch bus on it. Each pin has a
 /// four-bit function field, set to the function number the hsi2c10-bus pinctrl node names.
@@ -305,10 +303,9 @@ fn touch_line(kernel: &mut Kernel, pins: &CapabilityHandle) -> Option<Level> {
     )
 }
 
-/// Polls the chip's event queue until it reports boot complete. As the vendor probe does, an
-/// event is read only while the touch line is low, which is the chip's signal that it has one.
-/// Every poll is logged with the line level, so a flash shows whether the chip was asserting it.
-/// Returns the last event read when the chip never reports boot complete.
+/// Polls the event queue until the chip reports boot complete. An event is read only while the touch
+/// line is low, which is the chip's signal that one is queued. Each poll logs the line level.
+/// Returns the last event read when boot never completes.
 fn await_boot(
     kernel: &mut Kernel,
     console: CapabilityHandle,
