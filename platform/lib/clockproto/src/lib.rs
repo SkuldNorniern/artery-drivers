@@ -14,6 +14,8 @@ pub enum Bank {
     Topckgen = 1,
     /// The always-on peripheral clock controller, `pericfg_ao@11036000`.
     PericfgAo = 2,
+    /// The display clock controller, `dispsys-config@14000000`.
+    Mmsys = 3,
 }
 
 impl Bank {
@@ -21,6 +23,7 @@ impl Bank {
         match code {
             1 => Some(Self::Topckgen),
             2 => Some(Self::PericfgAo),
+            3 => Some(Self::Mmsys),
             _ => None,
         }
     }
