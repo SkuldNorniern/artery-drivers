@@ -6,4 +6,4 @@ required console console write
 required dt-region-1 mmio-region/dt read,write dt=mediatek,mtk-xhci@11200000
 # The clock service, `clockd`. xhcid asks it to enable the gates the controller needs and holds no
 # clock register of its own.
-required service-connector channel/endpoint read,write,wait
+required service-connector channel/endpoint read,write,wait badge=1
