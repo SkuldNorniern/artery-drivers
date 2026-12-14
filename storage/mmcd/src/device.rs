@@ -1,7 +1,6 @@
 //! The microSD slot as a blockport disk. Bring-up is refusal-first: the clock gates and the card
 //! supply are checked before the MSDC registers are touched, and a refusal names the missing fact.
 
-use crate::irq::Interrupt;
 use artery_abi::block_provider::{BlockProviderInfo, BlockRequest, OP_READ, OP_WRITE};
 use artery_abi::capability::{CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1};
 use artery_abi::console::CAPABILITY_CONSOLE;
@@ -13,6 +12,7 @@ use artery_program::{Kernel, require};
 use blockport::driver::Disk;
 use core::ptr::copy_nonoverlapping;
 use core::slice::from_raw_parts_mut;
+use dtirq::Interrupt;
 use mmcd::msdc::host::{self, Port};
 use mmcd::refusal::Refusal;
 use mmcd::sd::{self, BLOCK_LEN, Card};
@@ -69,13 +69,15 @@ impl Port for Bus<'_> {
     }
 }
 
-/// The MSDC clock gates are served by platform/clockd over a channel. This driver holds no clock
-/// grant, so the gates cannot be proven and the slot is not touched.
+/// The four gates in `clock::GATES` are requested from clockd over the endpoint the manifest grants.
+/// The request is not wired until clockd is on main, so the gates are refused here and the slot is
+/// not touched.
 fn clock_gates() -> Result<(), Refusal> {
     Err(Refusal::ClockGatesNotGranted)
 }
 
-/// The card supply is a regulator this driver is not granted, so its state is not proven.
+/// The card supply is requested from powerd. powerport has no card rail yet, so the supply cannot be
+/// asked for and its state is not proven.
 fn card_power() -> Result<(), Refusal> {
     Err(Refusal::CardPowerNotProven)
 }
