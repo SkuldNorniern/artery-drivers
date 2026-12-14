@@ -12,13 +12,11 @@ use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::input::INPUT_DEVICE_SOURCE_FIRST;
 use artery_abi::input_source::SourceRecord;
 use artery_abi::service::{CAPABILITY_SERVICE_CONTROL, ServiceMessage};
-use artery_abi::wait::{
-    CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
-    WaitRegistration,
-};
+use artery_abi::wait::{CapabilityHandle, WAIT_STATUS_READY, WaitEvent};
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, granted, kernel, require};
 use controlport::channel::send_service;
+use dtirq::{open, register};
 use eint::bank::{self, Level, Readback, Registers, TRIGGER_BOTH_EDGES};
 
 /// How long the key loop waits for an interrupt before it samples each key's data bit.
@@ -132,11 +130,7 @@ pub fn run() -> ! {
     let mut interrupts = [CapabilityHandle::empty(); KEY_COUNT];
     for (slot, interrupt) in interrupts.iter_mut().enumerate() {
         let authority = require(&mut kernel, CAPABILITY_DT_IRQ_FIRST + slot as u32);
-        if kernel
-            .device_tree_interrupt_open(&authority, interrupt)
-            .status
-            != 0
-        {
+        if !open(&mut kernel, &authority, interrupt) {
             fail(
                 &mut kernel,
                 console,
@@ -180,14 +174,7 @@ pub fn run() -> ! {
         fail(&mut kernel, console, b"eintd: no wait object\n");
     }
     for (slot, interrupt) in interrupts.iter().enumerate() {
-        let registration = WaitRegistration {
-            wait,
-            subject: *interrupt,
-            key: slot as u64,
-            trigger: WAIT_TRIGGER_LEVEL,
-            source: WAIT_SOURCE_INTERRUPT,
-        };
-        if kernel.wait_register(&registration).status != 0 {
+        if !register(&mut kernel, &wait, *interrupt, slot as u64) {
             fail(
                 &mut kernel,
                 console,
