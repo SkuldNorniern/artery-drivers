@@ -3,7 +3,7 @@ role ethernet
 required console console write
 # The register window of the first virtio-mmio slot whose device is a network device and that no
 # kernel driver holds. The kernel picks the slot by device id, so the driver names no address.
-required dt-region-1 mmio-region/dt read,write dt=virtio,net dma=1
+required dt-region-1 mmio-region/dt read,write dt=virtio,net dma=16
 # The interrupt of that same slot, index 0.
 required dt-irq-1 interrupt/dt wait dt=virtio,net index=0
 required service-control channel/endpoint read,write,wait
