@@ -46,8 +46,8 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         }
     }
 
-    /// Brings the controller out of reset the way the vendor probe does: the USI block is released
-    /// first, then the controller is reset, then it is set to master.
+    /// Brings the controller out of reset: the USI block is released first, then the controller is
+    /// reset, then it is set to master.
     pub fn start(&mut self) -> Result<(), Error> {
         self.put(reg::USI_CON, 0)?;
         self.put(reg::CTL, reg::SW_RST)?;
