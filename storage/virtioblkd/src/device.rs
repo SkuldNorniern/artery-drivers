@@ -1,7 +1,6 @@
 use artery_abi::block_provider::{
     BlockProviderInfo, BlockRequest, FLAG_FLUSH, IDENTITY_BYTES, OP_FLUSH, OP_READ, OP_WRITE,
 };
-use artery_abi::capability::CAPABILITY_DT_IRQ_1;
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::process::PROCESS_ARGS_CAPACITY;
 use artery_abi::wait::CapabilityHandle;
@@ -173,7 +172,7 @@ impl Disk for Block {
         kernel: &mut Kernel,
         region: &CapabilityHandle,
     ) -> Result<(Self, BlockProviderInfo), &'static [u8]> {
-        let Some(completions) = device_tree_completions(kernel) else {
+        let Some(completions) = Completions::open_device_tree(kernel) else {
             return Err(b"no interrupt for the device");
         };
         let (modern, offered) = Modern::open_mmio(kernel, region, DEVICE_BLOCK, FEATURE_FLUSH)
@@ -218,19 +217,6 @@ impl Disk for Block {
         };
         if ok { 0 } else { ERRNO_IO }
     }
-}
-
-fn device_tree_completions(kernel: &mut Kernel) -> Option<Completions> {
-    let authority = require(kernel, CAPABILITY_DT_IRQ_1);
-    let mut interrupt = CapabilityHandle::empty();
-    if kernel
-        .device_tree_interrupt_open(&authority, &mut interrupt)
-        .status
-        != 0
-    {
-        return None;
-    }
-    Completions::on(kernel, interrupt)
 }
 
 /// Brings an opened transport up: the queue, the identity and the capacity of the disk. `grant` is

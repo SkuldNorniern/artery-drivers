@@ -1,9 +1,10 @@
+use artery_abi::capability::CAPABILITY_DT_IRQ_1;
 use artery_abi::time::KernelClockInfo;
 use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
     WaitRegistration,
 };
-use artery_program::{Kernel, exit};
+use artery_program::{Kernel, exit, require};
 use artery_syscall::syscall::{SyscallTransport, UserKernelBridge};
 
 const KEY: u64 = 1;
@@ -18,6 +19,20 @@ impl Completions {
     pub fn open(kernel: &mut Kernel, function: &CapabilityHandle) -> Option<Self> {
         let mut interrupt = CapabilityHandle::empty();
         if kernel.pci_interrupt(function, &mut interrupt).status != 0 {
+            return None;
+        }
+        Self::on(kernel, interrupt)
+    }
+
+    /// Opens the interrupt a device-tree virtio device names as `dt-irq-1`.
+    pub fn open_device_tree(kernel: &mut Kernel) -> Option<Self> {
+        let authority = require(kernel, CAPABILITY_DT_IRQ_1);
+        let mut interrupt = CapabilityHandle::empty();
+        if kernel
+            .device_tree_interrupt_open(&authority, &mut interrupt)
+            .status
+            != 0
+        {
             return None;
         }
         Self::on(kernel, interrupt)
