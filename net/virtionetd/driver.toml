@@ -1,0 +1,9 @@
+name = "virtionetd"
+class = "net"
+role = "ethernet"
+arch = ["aarch64"]
+interface = "nicport"
+interface_version = 1
+match = ["dt:virtio,net"]
+grants = ["console", "dt-region-1", "dt-irq-1", "service-control"]
+firmware = []
