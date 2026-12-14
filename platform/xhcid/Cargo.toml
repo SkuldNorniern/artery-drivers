@@ -18,6 +18,7 @@ bench = false
 artery-abi.workspace = true
 artery-panic.workspace = true
 artery-program.workspace = true
+clockproto.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true

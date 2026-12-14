@@ -2,8 +2,10 @@
 /// or a step it could not complete, and is logged as a single line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// The clock gates feeding the controller are not readable by this driver.
+    /// clockd did not enable every clock gate the controller needs.
     ClockGatesNotProven,
+    /// The PHY bring-up sequence and its calibration are not decoded.
+    PhyInitNotDecoded,
     /// The decisions pass, but the register windows are not granted to this driver.
     WindowNotGranted,
     /// The MTU3 `dr_mode` is not one of the four values the stock driver recognises.
@@ -27,7 +29,8 @@ pub enum Refusal {
 impl Refusal {
     pub const fn reason(self) -> &'static str {
         match self {
-            Self::ClockGatesNotProven => "clock gates not proven, the topckgen gate is not granted",
+            Self::ClockGatesNotProven => "clock gates not enabled by clockd",
+            Self::PhyInitNotDecoded => "PHY init not decoded",
             Self::WindowNotGranted => "register windows not granted to this driver",
             Self::ModeUnresolved => "MTU3 dr_mode unresolved",
             Self::HostPowerStateNotDecoded => "IPPC host power state not decoded",

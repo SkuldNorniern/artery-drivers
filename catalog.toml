@@ -194,7 +194,7 @@ role = "other"
 arch = ["aarch64"]
 interface = "none"
 match = ["dt:mediatek,mtk-xhci@11200000"]
-grants = ["console", "dt-region-1"]
+grants = ["console", "dt-region-1", "service-connector"]
 firmware = []
 
 [[driver]]

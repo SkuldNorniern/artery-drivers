@@ -19,9 +19,9 @@ pub const XHCI_SPI: u32 = 161;
 
 /// Clock indices the MTU3 node names, `sys_ck` and `host_ck` in `topckgen` and `frmcnt_ck` in
 /// `pericfg_ao`. The tree gives only indices; the clock names come from the clock driver.
-pub const TOPCKGEN_SYS_CLOCK: u32 = 239;
-pub const TOPCKGEN_HOST_CLOCK: u32 = 240;
-pub const PERICFG_FRMCNT_CLOCK: u32 = 21;
+pub const TOPCKGEN_SYS_CLOCK: u16 = 239;
+pub const TOPCKGEN_HOST_CLOCK: u16 = 240;
+pub const PERICFG_FRMCNT_CLOCK: u16 = 21;
 
 /// The `dr_mode` the MTU3 node declares. A host-only bring-up needs a role decision first.
 pub const DR_MODE: Mode = Mode::Otg;

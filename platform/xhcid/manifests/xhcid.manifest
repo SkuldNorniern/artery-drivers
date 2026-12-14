@@ -4,3 +4,6 @@ required console console write
 # The xHCI register window, `xhci0@11200000`: 4 KiB as the tree declares it. The driver holds it
 # so the controller can be reset once the clock gates are proven. No access is made before then.
 required dt-region-1 mmio-region/dt read,write dt=mediatek,mtk-xhci@11200000
+# The clock service, `clockd`. xhcid asks it to enable the gates the controller needs and holds no
+# clock register of its own.
+required service-connector channel/endpoint read,write,wait

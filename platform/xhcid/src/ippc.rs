@@ -32,7 +32,7 @@ pub enum Mode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClockGate {
-    /// The gates were read back open by this driver.
+    /// clockd enabled every gate the bring-up needs.
     Proven,
     NotProven,
 }
@@ -57,14 +57,23 @@ pub struct Ready {
     power: PowerCase,
 }
 
+/// The IPPC decisions that refuse before any write, in the order the bring-up runs them. Each
+/// entry is `None` when its decision passes, so the bring-up can log every refusal on the path.
+pub fn refusals(clocks: ClockGate, mode: Mode, power: Option<PowerCase>) -> [Option<Refusal>; 3] {
+    [
+        (clocks == ClockGate::NotProven).then_some(Refusal::ClockGatesNotProven),
+        (mode == Mode::Unknown).then_some(Refusal::ModeUnresolved),
+        power.is_none().then_some(Refusal::HostPowerStateNotDecoded),
+    ]
+}
+
 pub fn ready(clocks: ClockGate, mode: Mode, power: Option<PowerCase>) -> Result<Ready, Refusal> {
-    if clocks == ClockGate::NotProven {
-        return Err(Refusal::ClockGatesNotProven);
+    if let Some(refusal) = refusals(clocks, mode, power).into_iter().flatten().next() {
+        return Err(refusal);
     }
-    if mode == Mode::Unknown {
-        return Err(Refusal::ModeUnresolved);
-    }
-    let power = power.ok_or(Refusal::HostPowerStateNotDecoded)?;
+    let Some(power) = power else {
+        return Err(Refusal::HostPowerStateNotDecoded);
+    };
     Ok(Ready { mode, power })
 }
 
