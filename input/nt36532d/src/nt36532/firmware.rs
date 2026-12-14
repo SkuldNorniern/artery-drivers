@@ -7,7 +7,7 @@ pub const CHIP: &[u8] = b"nt36532";
 pub const ROLE: &[u8] = b"touch";
 pub const VERSION: &[u8] = b"1";
 
-/// The three bytes the blob ends with. The vendor loader looks for this end flag before it
+/// The three bytes the blob ends with. The loader looks for this end flag before it
 /// trusts the blob's layout.
 pub const END_FLAG: &[u8] = b"NVT";
 
