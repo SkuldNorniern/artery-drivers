@@ -149,7 +149,8 @@ pub fn enable_bus_master(kernel: &mut Kernel, function: &CapabilityHandle) -> Re
 
 impl Modern {
     /// Brings the device to FEATURES_OK. `wanted_low` is the set of low feature bits the driver
-    /// accepts, and the device's offer is returned. Bus mastering comes first, see `enable_bus_master`.
+    /// accepts, and the device's offer is returned. Bus mastering comes first, see
+    /// `enable_bus_master`.
     pub fn open(
         kernel: &mut Kernel,
         function: &CapabilityHandle,
