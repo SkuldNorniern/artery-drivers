@@ -374,6 +374,20 @@ name = "conninfraproto"
 version = "0.0.1"
 
 [[package]]
+name = "connsysbtd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "artery-syscall",
+ "conninfraproto",
+ "controlport",
+ "hciport",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,9 @@
+name = "connsysbtd"
+class = "bluetooth"
+role = "bluetooth"
+arch = ["aarch64"]
+interface = "hci"
+interface_version = 1
+match = ["dt:mediatek,bt@18000000"]
+grants = ["console", "dt-region-1", "dt-irq-1", "service-broker"]
+firmware = []
