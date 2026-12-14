@@ -33,6 +33,7 @@ wifisim = { path = "../Artery/wifisim" }
 wland = { path = "../Artery/wland" }
 virtiotransport = { path = "virtio/lib/transport" }
 spmiproto = { path = "platform/lib/spmiproto" }
+dtirq = { path = "platform/lib/dtirq" }
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("artery"))'] }

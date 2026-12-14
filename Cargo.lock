@@ -543,6 +543,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtirq"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
+]
+
+[[package]]
 name = "e1000d"
 version = "0.0.1"
 dependencies = [
@@ -897,6 +905,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "blockport",
+ "dtirq",
 ]
 
 [[package]]
@@ -1559,6 +1568,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "blockport",
+ "dtirq",
 ]
 
 [[package]]
