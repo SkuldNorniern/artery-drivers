@@ -174,6 +174,18 @@ grants = ["console", "service-connector"]
 firmware = []
 
 [[driver]]
+name = "pinctrld"
+path = "platform/pinctrld"
+version = "0.0.1"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:mediatek,mt6897-pinctrl@10005000"]
+grants = ["console", "service-connector", "dt-region-1"]
+firmware = []
+
+[[driver]]
 name = "spmid"
 path = "platform/spmid"
 version = "0.0.1"

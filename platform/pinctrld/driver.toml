@@ -1,0 +1,8 @@
+name = "pinctrld"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = ["dt:mediatek,mt6897-pinctrl@10005000"]
+grants = ["console", "service-connector", "dt-region-1"]
+firmware = []

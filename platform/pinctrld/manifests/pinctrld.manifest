@@ -1,0 +1,7 @@
+role other
+required console console write
+# The endpoint clients send pin requests on. The kernel stamps each client's endpoint with its badge.
+required service-connector channel/endpoint read,write,wait
+# The MT6897 pin controller's base register window, `pinctrl@10005000`. The other blocks are not
+# granted, so a field outside this block is refused.
+required dt-region-1 mmio-region/dt read,write dt=mediatek,mt6897-pinctrl@10005000
