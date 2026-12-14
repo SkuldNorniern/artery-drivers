@@ -35,6 +35,7 @@ wland = { path = "../Artery/wland" }
 virtiotransport = { path = "virtio/lib/transport" }
 spmiproto = { path = "platform/lib/spmiproto" }
 conninfraproto = { path = "platform/lib/conninfraproto" }
+conninfraclient = { path = "platform/lib/conninfraclient" }
 dtirq = { path = "platform/lib/dtirq" }
 clockproto = { path = "platform/lib/clockproto" }
 pinproto = { path = "platform/lib/pinproto" }

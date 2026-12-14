@@ -18,6 +18,7 @@ bench = false
 artery-abi.workspace = true
 artery-program.workspace = true
 artery-syscall.workspace = true
+conninfraclient.workspace = true
 conninfraproto.workspace = true
 controlport.workspace = true
 hciport.workspace = true

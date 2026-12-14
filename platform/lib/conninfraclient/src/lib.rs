@@ -1,7 +1,9 @@
-//! The conninfra client side: connect by name through the broker, then one request per reply.
+//! The conninfra client side: one request, one reply, on a session that the broker connected by name.
 //!
 //! Invariant: a reply is trusted only when it decodes to a known status and step. Anything else is
 //! `None`, so the caller reports no answer instead of acting on it.
+
+#![cfg_attr(not(test), no_std)]
 
 use artery_abi::channel::{
     CHANNEL_MAX_MESSAGE_BYTES, CHANNEL_MAX_MESSAGE_HANDLES, ChannelRecvHeader, ChannelRecvResult,

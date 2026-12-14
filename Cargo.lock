@@ -358,6 +358,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "conninfraclient"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-program",
+ "conninfraproto",
+]
+
+[[package]]
 name = "conninfrad"
 version = "0.0.1"
 dependencies = [
@@ -383,6 +392,7 @@ dependencies = [
  "artery-panic",
  "artery-program",
  "artery-syscall",
+ "conninfraclient",
  "conninfraproto",
  "controlport",
  "hciport",
@@ -773,6 +783,7 @@ dependencies = [
  "artery-pack",
  "artery-panic",
  "artery-program",
+ "conninfraclient",
  "conninfraproto",
  "controlport",
 ]

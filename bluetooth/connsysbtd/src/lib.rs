@@ -6,7 +6,6 @@ use artery_panic as _;
 use artery_syscall::heap::Allocator;
 
 pub mod beif;
-pub mod client;
 pub mod framing;
 
 #[cfg(target_os = "artery")]
@@ -19,6 +18,7 @@ use artery_abi::service::CAPABILITY_SERVICE_BROKER;
 use artery_abi::wait::CapabilityHandle;
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require};
+use conninfraclient::ask;
 use conninfraproto::{Op, Reply, Status};
 use controlport::channel::connect_named;
 
@@ -48,7 +48,7 @@ pub fn run() -> ! {
         );
         exit(&mut kernel, STAYS_DOWN)
     };
-    match client::ask(&mut kernel, &session, Op::PowerUp) {
+    match ask(&mut kernel, &session, Op::PowerUp) {
         Some(Reply {
             status: Status::Ok, ..
         }) => attach(&mut kernel, console),
