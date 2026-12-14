@@ -1,0 +1,3 @@
+role other
+# The console the refusals are logged on.
+required console console write

@@ -260,6 +260,18 @@ grants = ["console", "service-connector", "dt-region-1"]
 firmware = []
 
 [[driver]]
+name = "scphubd"
+path = "platform/scphubd"
+version = "0.0.1"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = []
+grants = ["console"]
+firmware = []
+
+[[driver]]
 name = "spmid"
 path = "platform/spmid"
 version = "0.0.1"

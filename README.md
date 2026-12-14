@@ -25,6 +25,7 @@ each driver is its own program. it gets only what its `driver.toml` asks for (de
 | `net/vmxnet3d` | VMware vmxnet3 |
 | `platform/clockd` | MT6897 clock gates |
 | `platform/pinctrld` | MT6897 pins |
+| `platform/scphubd` | MT6897 sensor hub SCP (refuses until the IPI framing is proven) |
 | `platform/spmid` | MT6897 SPMI bus |
 | `platform/xhcid` | MediaTek xHCI USB host |
 | `power/max77705d` | MAX77705 charger and fuel gauge |

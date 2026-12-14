@@ -1,0 +1,8 @@
+name = "scphubd"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = []
+grants = ["console"]
+firmware = []
