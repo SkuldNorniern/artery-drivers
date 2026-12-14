@@ -22,6 +22,7 @@ hsi2c.workspace = true
 eint.workspace = true
 powerport.workspace = true
 controlport.workspace = true
+dtirq.workspace = true
 
 [build-dependencies]
 artery-pack.workspace = true

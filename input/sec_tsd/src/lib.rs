@@ -18,13 +18,11 @@ use artery_abi::kernel_state::KERNEL_STATE_INPUT_DRIVER_REASON_CAP;
 use artery_abi::service::{
     CAPABILITY_SERVICE_CONTROL, ServiceMessage, capability_service_connector,
 };
-use artery_abi::wait::{
-    CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
-    WaitRegistration,
-};
+use artery_abi::wait::{CapabilityHandle, WAIT_STATUS_READY, WaitEvent};
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, granted, kernel, require, time};
 use controlport::channel::send_service;
+use dtirq::{open, register};
 use eint::bank::{self, GPA1, Level, Registers as PinRegisters, TRIGGER_LOW_LEVEL, with_pin_field};
 use hsi2c::master::{BusPolicy, Error as BusError, Master, Registers};
 use hsi2c::register as bus_reg;
@@ -500,11 +498,7 @@ pub fn run() -> ! {
     }
 
     let mut interrupt = CapabilityHandle::empty();
-    if kernel
-        .device_tree_interrupt_open(&authority, &mut interrupt)
-        .status
-        != 0
-    {
+    if !open(&mut kernel, &authority, &mut interrupt) {
         fail(
             &mut kernel,
             console,
@@ -660,14 +654,7 @@ pub fn run() -> ! {
     if kernel.wait_create(&mut wait).status != 0 {
         fail(&mut kernel, console, b"sec_ts: no wait object\n");
     }
-    let registration = WaitRegistration {
-        wait,
-        subject: interrupt,
-        key: 0,
-        trigger: WAIT_TRIGGER_LEVEL,
-        source: WAIT_SOURCE_INTERRUPT,
-    };
-    if kernel.wait_register(&registration).status != 0 {
+    if !register(&mut kernel, &wait, interrupt, 0) {
         fail(
             &mut kernel,
             console,

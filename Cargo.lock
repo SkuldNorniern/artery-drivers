@@ -1434,6 +1434,7 @@ dependencies = [
  "artery-program",
  "artery-syscall",
  "controlport",
+ "dtirq",
  "eint",
  "hsi2c",
  "powerport",
