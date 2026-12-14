@@ -1,4 +1,5 @@
-//! MT6375 register space. An address is `page << 8 | offset`. Each page is one of six I2C clients. Page 0 is the TCPC, page 1 the main block with the charger.
+//! MT6375 register space. An address is `page << 8 | offset`. Each page is one of six I2C clients.
+//! Page 0 is the TCPC, page 1 the main block with the charger.
 
 /// Client address of each page, in page order.
 pub const PAGE_CLIENTS: [u8; 6] = [0x4e, 0x34, 0x1a, 0x4a, 0x64, 0x3f];

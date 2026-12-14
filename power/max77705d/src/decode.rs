@@ -7,7 +7,8 @@ use artery_abi::power::{
 const STATUS_BATTERY_ABSENT: u16 = 1 << 3;
 /// CHGIN_OK in the charger's interrupt-OK register: the input is above the charger threshold.
 const CHGIN_OK: u8 = 1 << 6;
-/// CHG_DTLS in CHG_DETAILS_01 (0xB4). 0x38 with MODE 0x4 means full on input. Other codes are not mapped, since 0x33 reads both Full and Charging.
+/// CHG_DTLS in CHG_DETAILS_01 (0xB4). 0x38 with MODE 0x4 means full on input. Other codes are not
+/// mapped, since 0x33 reads both Full and Charging.
 const CHG_DTLS_MASK: u8 = 0x0F;
 const DTLS_FULL: u8 = 0x8;
 
@@ -22,7 +23,8 @@ pub struct Sample {
     pub chg_details: u8,
 }
 
-/// Cell voltage in millivolts from VCELL: two 12-bit fields in 78.125 uV steps. The low field counts directly, and the top nibble field counts in 16x units.
+/// Cell voltage in millivolts from VCELL: two 12-bit fields in 78.125 uV steps. The low field
+/// counts directly, and the top nibble field counts in 16x units.
 #[must_use]
 pub fn vcell_mv(raw: u16) -> u32 {
     let low = u32::from(raw & 0x0FFF) * 78_125 / 1_000_000;

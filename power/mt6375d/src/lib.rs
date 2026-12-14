@@ -20,7 +20,8 @@ use controlport::channel::send_service;
 use mtki2c::master::{Error as BusError, Master, Registers};
 use mtki2c::timing;
 
-/// Main clock of the I2C host in hertz. Assumed to be 26 MHz; a faster clock makes the bus faster than `BUS_HZ`.
+/// Main clock of the I2C host in hertz. Assumed to be 26 MHz; a faster clock makes the bus faster
+/// than `BUS_HZ`.
 const SOURCE_HZ: u32 = 26_000_000;
 /// Standard mode. The driver only reads, so the slowest speed is enough.
 const BUS_HZ: u32 = 100_000;
