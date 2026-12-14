@@ -1,6 +1,6 @@
 role other
 # The console the refusals are logged on.
 required console console write
-# The endpoint clients send requests on. The kernel stamps each client's endpoint with its badge.
-# No manifest line sets a clock badge, so every request is refused as ClientUnknown.
+# The endpoint clients send requests on. The kernel stamps each client's endpoint with its manifest
+# badge plus one: xhcid is badge 1, mmcd badge 2 and tnkbdd badge 3.
 required service-connector channel/endpoint read,write,wait
