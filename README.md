@@ -22,6 +22,7 @@ the driver ABI and the port libraries (nicport, blockport) live in the Artery re
 - `net/vmxnet3d`: VMware vmxnet3, network
 - `storage/virtioblkd`: virtio block, storage
 - `storage/pvscsid`: VMware PVSCSI, storage
+- `storage/mmcd`: MediaTek MT6897 microSD host (`mmc@11240000`), storage, one card as a block device. Refuses at bring-up until the clock gates and the card supply are granted
 - `storage/ufsd`: MediaTek UFS host controller (`mediatek,mt8183-ufshci`), storage, LUN 0 only. The JEDEC UFSHCI register, UPIU and SCSI layer is its `src/ufshci` module
 - `wifi/iwxd`: Intel AX210 Wi-Fi, wifi
 - `wifi/ath9kd`: Atheros AR9271 USB Wi-Fi, hardware cipher, wifi
