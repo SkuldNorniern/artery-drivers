@@ -16,7 +16,6 @@ bench = false
 
 [dependencies]
 artery-abi.workspace = true
-artery-panic.workspace = true
 artery-program.workspace = true
 
 [build-dependencies]
@@ -24,3 +23,6 @@ artery-pack.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "artery")'.dependencies]
+artery-panic.workspace = true

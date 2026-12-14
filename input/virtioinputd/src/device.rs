@@ -1,9 +1,9 @@
+use crate::event::{EVENT_BYTES, Event, decode};
 use artery_abi::wait::CapabilityHandle;
 use artery_program::Kernel;
 use artery_program::dma::{Dma, dma, set_dma_budget};
 use core::ptr::{copy_nonoverlapping, read_volatile, write_bytes, write_volatile};
 use core::sync::atomic::{Ordering, fence};
-use virtioinputd::event::{EVENT_BYTES, Event, decode};
 use virtiotransport::irq::Completions;
 use virtiotransport::modern::{Error, Modern, Queue, enable_bus_master};
 use virtiotransport::window::Window;
