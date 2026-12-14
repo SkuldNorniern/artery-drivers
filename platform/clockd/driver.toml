@@ -1,0 +1,8 @@
+name = "clockd"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = []
+grants = ["console", "service-connector"]
+firmware = []

@@ -323,6 +323,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "clockd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+ "clockproto",
+]
+
+[[package]]
 name = "clockproto"
 version = "0.0.1"
 

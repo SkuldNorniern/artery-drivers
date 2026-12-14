@@ -162,6 +162,18 @@ grants = ["console", "pci-function", "service-control"]
 firmware = []
 
 [[driver]]
+name = "clockd"
+path = "platform/clockd"
+version = "0.0.1"
+class = "platform"
+role = "other"
+arch = ["aarch64"]
+interface = "none"
+match = []
+grants = ["console", "service-connector"]
+firmware = []
+
+[[driver]]
 name = "spmid"
 path = "platform/spmid"
 version = "0.0.1"
