@@ -17,7 +17,8 @@ pub const MAX_Y: u16 = 29440;
 pub struct Contact {
     /// Zero-based finger slot, from the record's id field.
     pub slot: u8,
-    /// Controller units: ten per pixel, on the panel's raw axes. The consumer maps them to the display.
+    /// Controller units: ten per pixel, on the panel's raw axes. The consumer maps them to the
+    /// display.
     pub x: u16,
     pub y: u16,
     pub pressure: u8,

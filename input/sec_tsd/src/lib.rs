@@ -303,8 +303,8 @@ fn touch_line(kernel: &mut Kernel, pins: &CapabilityHandle) -> Option<Level> {
     )
 }
 
-/// Polls the event queue until the chip reports boot complete. An event is read only while the touch
-/// line is low, which is the chip's signal that one is queued. Each poll logs the line level.
+/// Polls the event queue until the chip reports boot complete. An event is read only while the
+/// touch line is low, which is the chip's signal that one is queued. Each poll logs the line level.
 /// Returns the last event read when boot never completes.
 fn await_boot(
     kernel: &mut Kernel,
