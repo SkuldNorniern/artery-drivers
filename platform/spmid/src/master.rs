@@ -15,8 +15,8 @@ pub trait Bus {
     ) -> Result<usize, Status>;
 }
 
-/// The slave a badge names. The kernel stamps `slave + 1` (the manifest's `spmi-sid=N` gives
-/// `N + 1`), so a zero badge names no slave and a badge past `SLAVE_COUNT` names none either.
+/// The slave a badge names. The kernel stamps `slave + 1` (the manifest's `badge=N` gives `N + 1`),
+/// so a zero badge names no slave and a badge past `SLAVE_COUNT` names none either.
 pub const fn slave_of_badge(badge: u64) -> Option<u8> {
     if badge == 0 || badge > SLAVE_COUNT as u64 {
         return None;
