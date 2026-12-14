@@ -1,6 +1,4 @@
-//! Port status and control, xHCI 1.2 section 5.4.8. Status bits are read as they are. The change
-//! bits are write-one-to-clear, so a clear writes only those bits and never the enable or reset
-//! bits, because writing a one to `PED` disables the port.
+//! Port status and control, xHCI 1.2 section 5.4.8. Change bits are write-one-to-clear. A clear writes only those bits, never the enable or reset bits, since writing one to `PED` disables the port.
 
 const CCS: u32 = 1 << 0;
 const PED: u32 = 1 << 1;

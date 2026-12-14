@@ -20,8 +20,7 @@ pub struct Gate {
     pub facts: Option<RegisterFacts>,
 }
 
-/// The gates clockd knows. Every entry is refused until its register facts are proven; the facts
-/// and their sources are in the MT6897 clock facts note.
+/// The gates clockd knows, each with the register facts that let clockd touch it.
 pub const GATES: &[Gate] = &[
     Gate {
         bank: Bank::Topckgen,

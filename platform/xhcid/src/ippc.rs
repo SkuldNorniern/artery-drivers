@@ -1,8 +1,4 @@
-//! IPPC power-up. The stock `mtu3.ko` writes these registers from its `ssusb_ip_sw_reset` and
-//! `ssusb_set_power_state` routines; the offsets and the reset hold were read from its code.
-//!
-//! The power-up is split in two. `ready` makes every decision that can refuse, and it touches no
-//! register. Only a `Ready` value can start `power_up`, so a refusal can never come after a write.
+//! IPPC power-up. `ready` makes every decision that can refuse, and touches no register. Only a `Ready` value can start `power_up`, so a refusal never comes after a write.
 
 use crate::mmio::{Clock, Registers};
 use crate::refusal::Refusal;
@@ -10,18 +6,18 @@ use crate::refusal::Refusal;
 /// `ippc + 0`, bit 0: software reset of the IP. Set, held, then cleared.
 const SW_RESET: u32 = 0x00;
 const SW_RESET_BIT: u32 = 1;
-/// The reset hold, in microseconds. The stock code calls `udelay(1)`.
+/// The reset hold, in microseconds.
 const SW_RESET_HOLD_US: u32 = 1;
 /// `ippc + 8`, bit 0: written only in host mode, after the software reset.
 const HOST_TAIL: u32 = 0x08;
 /// `ippc + 0x40` and `ippc + 0x44`: the power state request and its status.
 const POWER_CONTROL: u32 = 0x40;
 const POWER_STATUS: u32 = 0x44;
-/// The bound on the power status poll. The bound is ours; the stock code uses a similar wait.
+/// Bound on the power status poll.
 const POWER_TIMEOUT_NS: u64 = 20_000_000;
 const POLL_STEP_US: u32 = 10;
 
-/// The `dr_mode` values of `enum usb_dr_mode`. Values other than these four are not decoded.
+/// The `dr_mode` values the driver accepts. Others are refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Unknown,
@@ -46,8 +42,7 @@ pub struct PowerCase {
     pub poll_expect: u32,
 }
 
-/// The host power state the stock driver writes. `None` until the stock caller that selects it is
-/// decoded, so host bring-up refuses rather than guessing a value.
+/// Host power state to write. `None` until its selector is known, so host bring-up refuses rather than guesses.
 pub const HOST_POWER_CASE: Option<PowerCase> = None;
 
 /// Every decision the power-up depends on. Only `ready` builds one.

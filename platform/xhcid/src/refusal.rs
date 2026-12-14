@@ -1,16 +1,15 @@
-/// Why the driver will not bring the controller up. Each variant is a fact the driver does not have
-/// or a step it could not complete, and is logged as a single line.
+/// Why the bring-up refused. Each variant is one logged line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     /// clockd did not enable every clock gate the controller needs.
     ClockGatesNotProven,
-    /// The PHY bring-up sequence and its calibration are not decoded.
+    /// The PHY sequence and its calibration are not known to the driver.
     PhyInitNotDecoded,
     /// The decisions pass, but the register windows are not granted to this driver.
     WindowNotGranted,
-    /// The MTU3 `dr_mode` is not one of the four values the stock driver recognises.
+    /// The MTU3 `dr_mode` is not one of the four known values.
     ModeUnresolved,
-    /// The IPPC power state for host operation is not in the decoded facts.
+    /// The IPPC host power state is not known.
     HostPowerStateNotDecoded,
     /// The register window refused an access.
     WindowRefused,

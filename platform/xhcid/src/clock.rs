@@ -74,7 +74,7 @@ pub fn enable<E: Endpoint>(endpoint: &mut E, gate: &Gate) -> Answer {
     }
 }
 
-/// The clock state the bring-up sees: proven only when clockd enabled every gate.
+/// Clock state seen by the bring-up. Ready only when clockd enabled every gate.
 pub fn state(answers: &[Answer]) -> ClockGate {
     if answers.iter().all(|answer| *answer == Answer::Enabled) {
         ClockGate::Proven

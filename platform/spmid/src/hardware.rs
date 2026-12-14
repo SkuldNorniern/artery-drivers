@@ -2,8 +2,7 @@ use crate::master::Bus;
 use crate::regmap::{self, UNVERIFIED_REASON};
 use spmiproto::{Request, Status};
 
-/// The SPMI master on the board. It refuses to start while the register map is unverified, and it
-/// transfers nothing until the sequence for that map is written.
+/// The SPMI master on the board. It refuses to start while the register map is unknown.
 pub struct HardwareBus;
 
 impl Bus for HardwareBus {

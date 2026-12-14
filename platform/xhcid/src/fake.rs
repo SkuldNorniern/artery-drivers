@@ -1,5 +1,4 @@
-//! A register model for host tests. Every window and the timer share one trace, so a test can
-//! assert the order of accesses across windows.
+//! Register model for host tests. Windows and the timer share one trace, so tests can check access order.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -16,8 +15,7 @@ pub enum Access {
 
 pub type Trace = Rc<RefCell<Vec<Access>>>;
 
-/// A register window. A read returns the next queued value for its offset when one is queued, so a
-/// test can script a register that changes on its own, such as a reset bit that self-clears.
+/// A register window. A read returns the next queued value for the offset, so a test can script a bit that clears itself.
 pub struct Window {
     regs: BTreeMap<u32, u32>,
     queued: BTreeMap<u32, VecDeque<u32>>,

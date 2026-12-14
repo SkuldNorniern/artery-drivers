@@ -59,8 +59,7 @@ pub struct PullFacts {
     pub down: Field,
 }
 
-/// The register facts of one pin. A field is `None` until its offset, bit and width are proven on
-/// the board, and the service refuses any operation on a field that is `None`.
+/// The register facts of one pin. A field is `None` until its offset, bit and width are known on the board. The service refuses any operation on a `None` field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PinFacts {
     pub mode: Option<Field>,
@@ -78,8 +77,7 @@ pub struct Pin {
     pub facts: PinFacts,
 }
 
-/// The pins the keyboard path uses. Every field is unproven, so every operation is refused until
-/// the facts are recorded in the MT6897 pin facts note and verified on the board.
+/// The pins the keyboard path uses. Their fields are unknown, so every operation is refused.
 pub const PINS: &[Pin] = &[
     unproven(26, "GPIO26"),
     unproven(40, "GPIO40"),

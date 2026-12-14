@@ -14,7 +14,7 @@ const HOST_CONTROLLER_RESET: u32 = 1 << 1;
 const HC_HALTED: u32 = 1 << 0;
 const CONTROLLER_NOT_READY: u32 = 1 << 11;
 
-/// The bound on each wait. The spec gives no figure for the halt; this is the limit of the driver.
+/// Bound on each wait. The spec sets no time for the halt.
 const WAIT_NS: u64 = 1_000_000_000;
 const POLL_STEP_US: u32 = 100;
 

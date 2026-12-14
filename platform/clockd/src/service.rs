@@ -3,9 +3,7 @@ use clockproto::{Op, Request, Status};
 use crate::client::slot_of_badge;
 use crate::gates::{Gate, find};
 
-/// Decides one request from one endpoint. The badge is the kernel's stamp of the client, and the
-/// bytes are the request. The answer names no register: only a gate with proven facts is ever
-/// reported as touchable, and no gate is touched by this function.
+/// Decides one request from one endpoint. The badge is the kernel's stamp of the client. This function touches no gate.
 pub fn answer(gates: &[Gate], badge: u64, bytes: &[u8]) -> Status {
     if slot_of_badge(badge).is_none() {
         return Status::ClientUnknown;

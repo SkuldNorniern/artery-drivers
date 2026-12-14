@@ -103,7 +103,7 @@ pub enum Status {
     Timeout = 110,
     /// The slave did not acknowledge.
     NoAck = 121,
-    /// The master could not start: a fact it needs is not verified on this board.
+    /// The master could not start: a register fact it needs is unknown.
     Unverified = 95,
 }
 

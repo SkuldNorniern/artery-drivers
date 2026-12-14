@@ -1,5 +1,4 @@
-//! The MT6897 USB host as the ROW device tree describes it. Addresses and indices are the ones in
-//! the merged tree of the ROW build. The facts note records where each value comes from.
+//! The MT6897 USB host as the device tree describes it. Addresses and indices come from the tree.
 
 use crate::ippc::Mode;
 

@@ -1,8 +1,6 @@
-//! The register map of the MT6897 SPMI master. Nothing here is verified on the board yet: the
-//! offsets are read from the device before `MAP` becomes `Some`. Until then the master refuses to
-//! start, so no register is written from a guessed offset.
+//! Register map of the MT6897 SPMI master. Offsets are read from the device before `MAP` becomes `Some`. Until then the master refuses to start, so no register is written from a guessed offset.
 
-/// The master's register offsets, once they are read on the board.
+/// The master's register offsets, read from the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Map {
     pub command: u32,
