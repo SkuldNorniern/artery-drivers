@@ -2,11 +2,13 @@
 //! supply are checked before the MSDC registers are touched, and a refusal names the missing fact.
 
 use crate::msdc::host::{self, Port};
+use crate::power::{CARD_RAILS, supply_on};
 use crate::refusal::Refusal;
 use crate::sd::{self, BLOCK_LEN, Card};
 use artery_abi::block_provider::{BlockProviderInfo, BlockRequest, OP_READ, OP_WRITE};
 use artery_abi::capability::{CAPABILITY_DT_IRQ_FIRST, CAPABILITY_DT_REGION_1};
 use artery_abi::console::CAPABILITY_CONSOLE;
+use artery_abi::service::capability_service_connector;
 use artery_abi::wait::{CapabilityHandle, WaitEvent};
 use artery_program::dma::{Dma, dma, set_dma_budget};
 use artery_program::line::{Part, write};
@@ -16,6 +18,8 @@ use blockport::driver::Disk;
 use core::ptr::copy_nonoverlapping;
 use core::slice::from_raw_parts_mut;
 use dtirq::Interrupt;
+use powerport::client::{exchange, open_session};
+use powerport::message::Request;
 
 const BLOCK: usize = BLOCK_LEN as usize;
 const ERRNO_IO: i32 = -5;
@@ -76,10 +80,40 @@ fn clock_gates() -> Result<(), Refusal> {
     Err(Refusal::ClockGatesNotGranted)
 }
 
-/// The card supply is requested from powerd. powerport has no card rail yet, so the supply cannot be
-/// asked for and its state is not proven.
-fn card_power() -> Result<(), Refusal> {
-    Err(Refusal::CardPowerNotProven)
+/// The first connector slot, which the supervisor wires to the power service.
+const POWER_CONNECTOR: u32 = match capability_service_connector(1) {
+    Some(capability) => capability,
+    None => panic!("the first connector slot has no capability"),
+};
+
+/// Asks powerd for the card rails in order. A rail that does not come on turns off the rails before
+/// it, so a refused card leaves no supply on.
+fn card_power(kernel: &mut Kernel, power: &CapabilityHandle) -> Result<(), Refusal> {
+    let session = open_session(kernel, power).ok_or(Refusal::CardPowerNotProven)?;
+    for (index, rail) in CARD_RAILS.iter().enumerate() {
+        let reply = exchange(
+            kernel,
+            &session,
+            Request::Set {
+                rail: *rail,
+                on: true,
+            },
+        );
+        if let Err(refusal) = supply_on(*rail, reply) {
+            for done in CARD_RAILS[..index].iter().rev() {
+                let _ = exchange(
+                    kernel,
+                    &session,
+                    Request::Set {
+                        rail: *done,
+                        on: false,
+                    },
+                );
+            }
+            return Err(refusal);
+        }
+    }
+    Ok(())
 }
 
 fn describe(error: sd::Error) -> &'static [u8] {
@@ -116,10 +150,11 @@ impl Disk for Block {
         if let Err(refusal) = clock_gates() {
             return Err(refusal.reason().as_bytes());
         }
-        if let Err(refusal) = card_power() {
+        let console = require(kernel, CAPABILITY_CONSOLE);
+        let power = require(kernel, POWER_CONNECTOR);
+        if let Err(refusal) = card_power(kernel, &power) {
             return Err(refusal.reason().as_bytes());
         }
-        let console = require(kernel, CAPABILITY_CONSOLE);
         let window = require(kernel, CAPABILITY_DT_REGION_1);
         let authority = require(kernel, CAPABILITY_DT_IRQ_FIRST);
         let Some(interrupt) = Interrupt::open(kernel, &authority) else {

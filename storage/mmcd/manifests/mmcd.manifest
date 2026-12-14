@@ -5,4 +5,7 @@ required console console write
 required dt-region-1 mmio-region/dt read,write dt=mediatek,mt6897-mmc@11240000 dma=1
 # The MSDC interrupt, index 0 (interrupt 166, level high).
 required dt-irq-1 interrupt/dt wait dt=mediatek,mt6897-mmc@11240000 index=0
-required service-control channel/endpoint read,write,wait
+# The clock service, clockd. The kernel stamps this endpoint with badge 3, so clockd knows mmcd.
+required service-control channel/endpoint read,write,wait badge=2
+# The power service, powerd, which holds the card supply rails.
+required service-connector channel/endpoint read,write,wait

@@ -921,6 +921,7 @@ dependencies = [
  "artery-program",
  "blockport",
  "dtirq",
+ "powerport",
 ]
 
 [[package]]

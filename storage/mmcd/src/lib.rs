@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod msdc;
+pub mod power;
 pub mod refusal;
 pub mod sd;
 

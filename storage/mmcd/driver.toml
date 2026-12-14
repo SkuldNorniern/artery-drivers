@@ -4,5 +4,5 @@ role = "storage"
 arch = ["aarch64"]
 interface = "blockport"
 match = ["dt:mediatek,mt6897-mmc@11240000"]
-grants = ["console", "dt-region-1", "dt-irq-1", "service-control"]
+grants = ["console", "dt-region-1", "dt-irq-1", "service-control", "service-connector"]
 firmware = []
