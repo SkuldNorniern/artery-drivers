@@ -7,14 +7,14 @@ pub mod mcu;
 pub mod netd;
 pub mod wfdma;
 
-use artery_abi::capability::{CAPABILITY_DT_IRQ_1, CAPABILITY_DT_REGION_1};
+use artery_abi::capability::CAPABILITY_DT_IRQ_1;
 use artery_abi::console::CAPABILITY_CONSOLE;
 use artery_abi::service::CAPABILITY_SERVICE_BROKER;
 use artery_abi::wait::CapabilityHandle;
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require};
 use conninfraclient::ask;
-use conninfraproto::{Op, Reply, Status};
+use conninfraproto::{Reply, Request, Slice, Status};
 use controlport::channel::connect_named;
 
 const STAYS_DOWN: i32 = 0;
@@ -24,7 +24,6 @@ const CONNINFRA: &[u8] = b"conninfra";
 pub fn run() -> ! {
     let mut kernel = kernel();
     let console = require(&mut kernel, CAPABILITY_CONSOLE);
-    let _window = require(&mut kernel, CAPABILITY_DT_REGION_1);
     let _wfdma = require(&mut kernel, CAPABILITY_DT_IRQ_1);
     let broker = require(&mut kernel, CAPABILITY_SERVICE_BROKER);
     write(
@@ -43,7 +42,7 @@ pub fn run() -> ! {
         );
         exit(&mut kernel, STAYS_DOWN)
     };
-    match ask(&mut kernel, &session, Op::PowerUp) {
+    match ask(&mut kernel, &session, Request::PowerUp) {
         Some(Reply {
             status: Status::Ok, ..
         }) => {
@@ -52,6 +51,7 @@ pub fn run() -> ! {
                 console,
                 &[Part::Text(b"gen4md: step=conninfra outcome=up\n")],
             );
+            lend_wfdma(&mut kernel, &session, console);
             report_netd(&mut kernel, console);
         }
         Some(Reply { status, step }) => {
@@ -76,6 +76,40 @@ pub fn run() -> ! {
         }
     };
     exit(&mut kernel, STAYS_DOWN)
+}
+
+/// Asks conninfrad for the WFDMA slice of the EMI. The slice reaches the driver as a child capability
+/// on the session, and the driver never maps the EMI region itself.
+fn lend_wfdma(kernel: &mut Kernel, session: &CapabilityHandle, console: CapabilityHandle) {
+    let outcome: &[u8] = match ask(kernel, session, Request::Lend(Slice::Wfdma)) {
+        Some(Reply {
+            status: Status::Ok, ..
+        }) => b"lent",
+        Some(Reply { status, step }) => {
+            write(
+                kernel,
+                console,
+                &[
+                    Part::Text(b"gen4md: step=wfdma outcome=refused at="),
+                    Part::Text(step.map_or("none", |step| step.name()).as_bytes()),
+                    Part::Text(b" status="),
+                    Part::Number(status as u32),
+                    Part::Text(b"\n"),
+                ],
+            );
+            return;
+        }
+        None => b"no-answer",
+    };
+    write(
+        kernel,
+        console,
+        &[
+            Part::Text(b"gen4md: step=wfdma outcome="),
+            Part::Text(outcome),
+            Part::Text(b"\n"),
+        ],
+    );
 }
 
 /// Asks netd to register the link. The registration is refused until the join is proven on the device.

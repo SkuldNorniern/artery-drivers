@@ -5,5 +5,5 @@ arch = ["aarch64"]
 interface = "wifiport"
 interface_version = 1
 match = ["dt:mediatek,wifi@18000000"]
-grants = ["console", "dt-region-1", "dt-irq-1", "service-broker"]
+grants = ["console", "dt-irq-1", "service-broker"]
 firmware = []

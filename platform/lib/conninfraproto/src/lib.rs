@@ -1,24 +1,41 @@
 #![cfg_attr(not(test), no_std)]
 
-//! The request and reply format between a conninfra client (the Wi-Fi driver, later Bluetooth) and
-//! `conninfrad`. A request names an operation only. The client is identified by the badge the kernel
+//! The request and reply format between a conninfra client (the Wi-Fi driver, the Bluetooth driver)
+//! and `conninfrad`. A request names one operation. The client is identified by the badge the kernel
 //! stamps on its endpoint, so a client cannot claim to be another client by writing a different id.
 
-pub const REQUEST_BYTES: usize = 1;
+/// The longest request: the lend code and its slice byte.
+pub const REQUEST_BYTES: usize = 2;
 pub const REPLY_BYTES: usize = 5;
 
+const CODE_POWER_UP: u8 = 1;
+const CODE_POWER_DOWN: u8 = 2;
+const CODE_LEND: u8 = 3;
+
+/// A request. Power requests are one byte; a lend request is its code and one slice byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Op {
-    PowerUp = 1,
-    PowerDown = 2,
+pub enum Request {
+    PowerUp,
+    PowerDown,
+    /// Derive a child of the owner's region for one client-facing slice, and pass it on the session.
+    Lend(Slice),
 }
 
-impl Op {
+/// A part of the conninfra EMI that `conninfrad` lends to one client. The codes are the wire contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Slice {
+    /// The Bluetooth shared-memory ring (BEIF).
+    Beif = 1,
+    /// The Wi-Fi WFDMA rings.
+    Wfdma = 2,
+}
+
+impl Slice {
     const fn from_code(code: u8) -> Option<Self> {
         match code {
-            1 => Some(Self::PowerUp),
-            2 => Some(Self::PowerDown),
+            1 => Some(Self::Beif),
+            2 => Some(Self::Wfdma),
             _ => None,
         }
     }
@@ -34,6 +51,7 @@ pub enum Step {
     PowerDomain = 4,
     Sip = 5,
     ADieCheck = 6,
+    Lend = 7,
 }
 
 impl Step {
@@ -45,6 +63,7 @@ impl Step {
             4 => Some(Self::PowerDomain),
             5 => Some(Self::Sip),
             6 => Some(Self::ADieCheck),
+            7 => Some(Self::Lend),
             _ => None,
         }
     }
@@ -57,6 +76,7 @@ impl Step {
             Self::PowerDomain => "power-domain",
             Self::Sip => "sip",
             Self::ADieCheck => "a-die",
+            Self::Lend => "lend",
         }
     }
 }
@@ -96,16 +116,27 @@ pub struct Reply {
     pub step: Option<Step>,
 }
 
-pub fn encode_request(op: Op, out: &mut [u8]) -> Option<usize> {
-    let slot = out.get_mut(..REQUEST_BYTES)?;
-    slot[0] = op as u8;
-    Some(REQUEST_BYTES)
+/// Writes a request. Returns the number of bytes used: one for power, two for a lend.
+pub fn encode_request(request: Request, out: &mut [u8]) -> Option<usize> {
+    match request {
+        Request::PowerUp => write_bytes(out, &[CODE_POWER_UP]),
+        Request::PowerDown => write_bytes(out, &[CODE_POWER_DOWN]),
+        Request::Lend(slice) => write_bytes(out, &[CODE_LEND, slice as u8]),
+    }
 }
 
-/// Reads one request. Extra or missing bytes are refused, so a malformed request is never acted on.
-pub fn decode_request(bytes: &[u8]) -> Option<Op> {
+fn write_bytes(out: &mut [u8], bytes: &[u8]) -> Option<usize> {
+    out.get_mut(..bytes.len())?.copy_from_slice(bytes);
+    Some(bytes.len())
+}
+
+/// Reads one request. Extra or missing bytes, and an unknown code or slice, are refused, so a
+/// malformed request is never acted on.
+pub fn decode_request(bytes: &[u8]) -> Option<Request> {
     match bytes {
-        [code] => Op::from_code(*code),
+        [CODE_POWER_UP] => Some(Request::PowerUp),
+        [CODE_POWER_DOWN] => Some(Request::PowerDown),
+        [CODE_LEND, slice] => Slice::from_code(*slice).map(Request::Lend),
         _ => None,
     }
 }
@@ -133,13 +164,26 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
 mod tests {
     use super::*;
 
-    // Rule: the power-up request is the single byte 1 on the wire. A renumbered op would make an old
-    // client power the block down, so the op codes are fixed.
+    // Rule: the power-up request is the single byte 1 on the wire. A renumbered code would make an old
+    // client power the block down, so the codes are fixed.
     #[test]
     fn power_up_request_is_the_byte_one() {
         let mut out = [0u8; REQUEST_BYTES];
-        assert_eq!(encode_request(Op::PowerUp, &mut out), Some(1));
-        assert_eq!(out, [1]);
+        assert_eq!(encode_request(Request::PowerUp, &mut out), Some(1));
+        assert_eq!(out[..1], [1]);
+    }
+
+    // Rule: a lend request is the lend code followed by one slice byte, and decodes back to the same
+    // slice. A client that asks for the Bluetooth ring must not receive another slice.
+    #[test]
+    fn lend_request_is_the_code_then_the_slice() {
+        let mut out = [0u8; REQUEST_BYTES];
+        assert_eq!(
+            encode_request(Request::Lend(Slice::Beif), &mut out),
+            Some(2)
+        );
+        assert_eq!(out, [3, 1]);
+        assert_eq!(decode_request(&out), Some(Request::Lend(Slice::Beif)));
     }
 
     // Rule: a request with extra bytes is refused, not read as its first byte. Trailing data is how a
@@ -147,7 +191,14 @@ mod tests {
     #[test]
     fn request_with_trailing_bytes_is_refused() {
         assert_eq!(decode_request(&[1, 2]), None);
+        assert_eq!(decode_request(&[3, 1, 1]), None);
         assert_eq!(decode_request(&[]), None);
+    }
+
+    // Rule: a lend for a slice code this build does not have is refused, not mapped to a neighbour.
+    #[test]
+    fn lend_of_an_unknown_slice_is_refused() {
+        assert_eq!(decode_request(&[3, 9]), None);
     }
 
     // Rule: a refusal at the SIP step encodes the bus status 95 as little-endian and the step code 5.

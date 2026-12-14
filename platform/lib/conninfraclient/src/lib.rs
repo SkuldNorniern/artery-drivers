@@ -13,17 +13,17 @@ use artery_abi::wait::{
     CapabilityHandle, WAIT_SOURCE_CHANNEL_READABLE, WAIT_TRIGGER_LEVEL, WaitEvent, WaitRegistration,
 };
 use artery_program::Kernel;
-use conninfraproto::{Op, REPLY_BYTES, REQUEST_BYTES, Reply, decode_reply, encode_request};
+use conninfraproto::{REPLY_BYTES, REQUEST_BYTES, Reply, Request, decode_reply, encode_request};
 
 /// How long the driver waits for conninfrad to answer a power request.
 pub const REPLY_MS: i64 = 5000;
 
-pub fn ask(kernel: &mut Kernel, session: &CapabilityHandle, op: Op) -> Option<Reply> {
+pub fn ask(kernel: &mut Kernel, session: &CapabilityHandle, asked: Request) -> Option<Reply> {
     let mut request = [0u8; REQUEST_BYTES];
-    let size = encode_request(op, &mut request)?;
+    let size = encode_request(asked, &mut request)?;
     let header = ChannelSendHeader {
         channel: *session,
-        key: u64::from(op as u8),
+        key: u64::from(request[0]),
         payload_len: size as u32,
         handle_count: 0,
     };

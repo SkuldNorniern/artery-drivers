@@ -9,6 +9,7 @@ use artery_syscall::heap::Allocator;
 
 pub mod hardware;
 pub mod holds;
+pub mod lend;
 pub mod power;
 
 #[cfg(target_os = "artery")]
@@ -31,7 +32,9 @@ use artery_abi::wait::{
 };
 use artery_program::line::{Part, write};
 use artery_program::{Kernel, exit, kernel, require};
-use conninfraproto::{Op, REPLY_BYTES, Reply, Status, decode_request, encode_reply};
+use conninfraproto::{
+    REPLY_BYTES, Reply, Request, Slice, Status, Step, decode_request, encode_reply,
+};
 use controlport::channel::{ServiceInput, receive_service_input, send_service};
 
 /// Exit status when the endpoint cannot wait for a request.
@@ -95,15 +98,15 @@ fn handle(
     kernel: &mut Kernel,
     console: CapabilityHandle,
     holds: &mut Holds,
-    op: Op,
+    request: Request,
     id: u64,
 ) -> Reply {
     let ok = Reply {
         status: Status::Ok,
         step: None,
     };
-    match op {
-        Op::PowerUp => match holds.hold(id) {
+    match request {
+        Request::PowerUp => match holds.hold(id) {
             Err(_) => Reply {
                 status: Status::Refused,
                 step: None,
@@ -123,12 +126,54 @@ fn handle(
                 }
             },
         },
-        Op::PowerDown => {
+        Request::Lend(slice) => lend(kernel, console, holds, id, slice),
+        Request::PowerDown => {
             if holds.release(id) {
                 power_down(&mut Unproven);
             }
             ok
         }
+    }
+}
+
+/// Lends a slice of the EMI to session `id`. The slice's span and the EMI region are checked first.
+/// The child capability is derived from the region before the lend is recorded, so a refused record
+/// leaves no lend behind.
+fn lend(
+    kernel: &mut Kernel,
+    console: CapabilityHandle,
+    holds: &mut Holds,
+    id: u64,
+    slice: Slice,
+) -> Reply {
+    let refused = |kernel: &mut Kernel, gap: &str, status: Status| {
+        write(
+            kernel,
+            console,
+            &[
+                Part::Text(b"conninfrad: step=lend outcome=refused gap="),
+                Part::Text(gap.as_bytes()),
+                Part::Text(b"\n"),
+            ],
+        );
+        Reply {
+            status,
+            step: Some(Step::Lend),
+        }
+    };
+    let (region, span) = match (hardware::EMI_REGION, hardware::slice_span(slice)) {
+        (Ok(region), Ok(span)) => (region, span),
+        (Err(gap), _) | (_, Err(gap)) => return refused(kernel, gap, Status::Unproven),
+    };
+    if let Err(gap) = hardware::derive(span) {
+        return refused(kernel, gap, Status::Unproven);
+    }
+    match holds.lend(id, slice, span, region) {
+        Ok(()) => Reply {
+            status: Status::Ok,
+            step: None,
+        },
+        Err(_) => refused(kernel, "lend-record", Status::Refused),
     }
 }
 
@@ -259,7 +304,7 @@ fn answer(kernel: &mut Kernel, console: CapabilityHandle, holds: &mut Holds, id:
     }
     let length = (result.bytes as usize).min(payload.len());
     let reply = match decode_request(&payload[..length]) {
-        Some(op) => handle(kernel, console, holds, op, id),
+        Some(request) => handle(kernel, console, holds, request, id),
         None => Reply {
             status: Status::Refused,
             step: None,

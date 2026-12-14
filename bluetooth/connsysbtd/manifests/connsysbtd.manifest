@@ -2,8 +2,6 @@ role bluetooth
 stack-size 65536
 # The log lines the driver writes while it starts and when it refuses a step.
 required console console write
-# The windows of the connsys Bluetooth node, `bt@18000000`.
-required dt-region-1 mmio-region/dt read,write dt=mediatek,bt@18000000
 # The BEIF software interrupt, DT cell 0x266 (index 1 of `bt@18000000`).
 required dt-irq-1 interrupt/dt wait dt=mediatek,bt@18000000 index=1
 # The broker the supervisor connects named services through.

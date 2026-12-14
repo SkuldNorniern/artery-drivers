@@ -2,8 +2,6 @@ role wifi
 stack-size 65536
 # The log lines the driver writes while it starts.
 required console console write
-# The AXI WLAN window of the connsys core, `wifi@18000000`, 7 MiB.
-required dt-region-1 mmio-region/dt read,write dt=mediatek,wifi@18000000
 # The WFDMA interrupt, DT cell 0x379 of `wifi@18000000`.
 required dt-irq-1 interrupt/dt wait dt=mediatek,wifi@18000000 index=0
 # The broker the supervisor connects named services through.

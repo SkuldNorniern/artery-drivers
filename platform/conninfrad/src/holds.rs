@@ -5,8 +5,10 @@
 //! keep the block powered. The table grows with the number of sessions. Growth fails only when the
 //! allocator refuses, and then the new session is refused and no other session is touched.
 
+use crate::lend::{self, Lease, Refusal, Span};
 use alloc::vec::Vec;
 use artery_abi::wait::CapabilityHandle;
+use conninfraproto::Slice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refused;
@@ -21,6 +23,7 @@ pub struct Session {
 #[derive(Debug)]
 pub struct Holds {
     sessions: Vec<Session>,
+    leases: Vec<Lease>,
     next: u64,
 }
 
@@ -34,6 +37,7 @@ impl Holds {
     pub const fn new() -> Self {
         Self {
             sessions: Vec::new(),
+            leases: Vec::new(),
             next: 0,
         }
     }
@@ -87,11 +91,34 @@ impl Holds {
         self.holders() == 0
     }
 
-    /// Removes session `id`, releasing its hold. Returns `true` when that was the last holder.
+    /// Removes session `id`, releasing its hold and every lend it holds. Returns `true` when that was
+    /// the last holder.
     pub fn close(&mut self, id: u64) -> bool {
         let last = self.release(id);
         self.sessions.retain(|session| session.id != id);
+        self.leases.retain(|lease| lease.session != id);
         last
+    }
+
+    /// Records a lend of `slice` at `span` to session `id`, if the region and the live lends allow it.
+    /// The record is removed when the session closes.
+    pub fn lend(&mut self, id: u64, slice: Slice, span: Span, region: Span) -> Result<(), Refusal> {
+        if self.endpoint(id).is_none() {
+            return Err(Refusal::UnknownSession);
+        }
+        lend::admit(&self.leases, region, id, slice, span)?;
+        self.leases.try_reserve(1).map_err(|_| Refusal::NoRoom)?;
+        self.leases.push(Lease {
+            session: id,
+            slice,
+            span,
+        });
+        Ok(())
+    }
+
+    /// The live lends, for checks and tests.
+    pub fn leases(&self) -> &[Lease] {
+        &self.leases
     }
 
     fn holders(&self) -> usize {
