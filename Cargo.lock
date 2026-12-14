@@ -883,6 +883,16 @@ name = "hsi2c"
 version = "0.0.1"
 
 [[package]]
+name = "hx903xd"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"

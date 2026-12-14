@@ -87,6 +87,18 @@ grants = ["console", "dt-region-1", "dt-irq-1", "dt-irq-2", "dt-irq-3", "dt-irq-
 firmware = []
 
 [[driver]]
+name = "hx903xd"
+path = "input/hx903xd"
+version = "0.0.1"
+class = "input"
+role = "input"
+arch = ["aarch64"]
+interface = "none"
+match = []
+grants = ["console"]
+firmware = []
+
+[[driver]]
 name = "mt6363keysd"
 path = "input/mt6363keysd"
 version = "0.0.1"

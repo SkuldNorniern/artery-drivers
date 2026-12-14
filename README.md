@@ -13,6 +13,7 @@ each driver is its own program. it gets only what its `driver.toml` asks for (de
 | `audio/aboxd` | Exynos 9810 audio |
 | `bluetooth/btusbd` | USB bluetooth controllers |
 | `input/eintd` | Exynos 9810 external interrupts |
+| `input/hx903xd` | TYHX HX9036 and HX9031AS cover sensors (refuses until the register layout is proven) |
 | `input/mt6363keysd` | MT6363 power and volume keys |
 | `input/nt36532d` | NT36532 touchscreen |
 | `input/sec_tsd` | Samsung touchscreen on Exynos 9810 |
