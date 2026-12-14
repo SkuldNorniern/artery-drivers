@@ -79,6 +79,7 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "marrow",
  "sha2 0.10.9",
+ "verity",
 ]
 
 [[package]]
@@ -134,6 +135,7 @@ dependencies = [
  "artery-boot",
  "ed25519-dalek 2.2.0",
  "marrow",
+ "verity",
 ]
 
 [[package]]
@@ -731,6 +733,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gen4md"
+version = "0.0.1"
+dependencies = [
+ "artery-abi",
+ "artery-pack",
+ "artery-panic",
+ "artery-program",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -875,6 +887,9 @@ dependencies = [
 [[package]]
 name = "marrow"
 version = "0.0.1"
+dependencies = [
+ "verity",
+]
 
 [[package]]
 name = "max77705d"
@@ -1645,6 +1660,10 @@ dependencies = [
 
 [[package]]
 name = "usispi"
+version = "0.0.1"
+
+[[package]]
+name = "verity"
 version = "0.0.1"
 
 [[package]]

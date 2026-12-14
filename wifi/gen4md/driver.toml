@@ -1,0 +1,9 @@
+name = "gen4md"
+class = "wifi"
+role = "wifi"
+arch = ["aarch64"]
+interface = "wifiport"
+interface_version = 1
+match = ["dt:mediatek,wifi@18000000"]
+grants = ["console", "dt-region-1", "dt-irq-1", "service-control", "service-connector"]
+firmware = []
