@@ -24,6 +24,19 @@ grants = ["console", "usb-interface", "service-control", "service-connector"]
 firmware = []
 
 [[driver]]
+name = "connsysbtd"
+path = "bluetooth/connsysbtd"
+version = "0.0.1"
+class = "bluetooth"
+role = "bluetooth"
+arch = ["aarch64"]
+interface = "hci"
+interface_version = 1
+match = ["dt:mediatek,bt@18000000"]
+grants = ["console", "dt-region-1", "dt-irq-1", "service-broker"]
+firmware = []
+
+[[driver]]
 name = "mtkdispd"
 path = "display/mtkdispd"
 repo = "artery-graphics"
