@@ -17,6 +17,7 @@ bench = false
 [dependencies]
 artery-abi.workspace = true
 artery-program.workspace = true
+dtirq.workspace = true
 artery-syscall.workspace = true
 controlport.workspace = true
 firmwareport.workspace = true

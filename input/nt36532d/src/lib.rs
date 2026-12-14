@@ -20,16 +20,14 @@ use artery_abi::input_source::{SourceRecord, TOUCH_AXIS_X, TOUCH_AXIS_Y};
 use artery_abi::service::{
     CAPABILITY_SERVICE_CONTROL, ServiceMessage, capability_service_connector,
 };
-use artery_abi::wait::{
-    CapabilityHandle, WAIT_SOURCE_INTERRUPT, WAIT_STATUS_READY, WAIT_TRIGGER_LEVEL, WaitEvent,
-    WaitRegistration,
-};
+use artery_abi::wait::{CapabilityHandle, WAIT_STATUS_READY, WaitEvent};
 use artery_program::line::{Part, write};
 use artery_program::time;
 use artery_program::{Kernel, exit, granted, kernel, require};
 #[cfg(target_os = "artery")]
 use artery_syscall::heap::Allocator;
 use controlport::channel::send_service;
+use dtirq::Interrupt;
 use firmwareport::client;
 use firmwareport::message::Request;
 
@@ -295,18 +293,13 @@ pub fn run() -> ! {
         }
     }
 
-    let mut interrupt = CapabilityHandle::empty();
-    if kernel
-        .device_tree_interrupt_open(&authority, &mut interrupt)
-        .status
-        != 0
-    {
+    let Some(irq) = Interrupt::open(&mut kernel, &authority) else {
         fail(
             &mut kernel,
             console,
             b"nt36532: the touch interrupt was refused\n",
         );
-    }
+    };
 
     let variant = pin_high(&mut kernel, &pins, PANEL_VARIANT_LINE);
     write(
@@ -336,30 +329,11 @@ pub fn run() -> ! {
     }
     declare_ready(&mut kernel, console);
 
-    let mut wait = CapabilityHandle::empty();
-    if kernel.wait_create(&mut wait).status != 0 {
-        fail(&mut kernel, console, b"nt36532: no wait object\n");
-    }
-    let registration = WaitRegistration {
-        wait,
-        subject: interrupt,
-        key: 0,
-        trigger: WAIT_TRIGGER_LEVEL,
-        source: WAIT_SOURCE_INTERRUPT,
-    };
-    if kernel.wait_register(&registration).status != 0 {
-        fail(
-            &mut kernel,
-            console,
-            b"nt36532: the touch interrupt could not be waited on\n",
-        );
-    }
-
     let mut down: Down = [None; FINGER_SLOTS];
     let mut failed_reads = 0u32;
     loop {
         let mut events = [WaitEvent::empty(); 1];
-        let reply = kernel.wait(&wait, &mut events, WAIT_MS);
+        let reply = kernel.wait(&irq.wait, &mut events, WAIT_MS);
         if reply.status != 0 {
             fail(&mut kernel, console, b"nt36532: wait failed\n");
         }
@@ -374,7 +348,7 @@ pub fn run() -> ! {
                 &mut failed_reads,
             );
         }
-        if kernel.interrupt_acknowledge(&interrupt).status != 0 {
+        if kernel.interrupt_acknowledge(&irq.interrupt).status != 0 {
             fail(
                 &mut kernel,
                 console,

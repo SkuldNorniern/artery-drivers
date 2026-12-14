@@ -1036,6 +1036,7 @@ dependencies = [
  "artery-program",
  "artery-syscall",
  "controlport",
+ "dtirq",
  "firmwareport",
 ]
 
