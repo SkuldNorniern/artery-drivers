@@ -1,0 +1,7 @@
+role input
+required console console write
+# The input stream the key records go to.
+required input-driver input-source write
+# The endpoint to pinctrld, which owns the keyboard's pins. No client carries a pin grant yet, so
+# every pin request is refused as ClientUnknown until the manifest grammar can name one.
+required service-connector channel/endpoint read,write,wait

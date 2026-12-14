@@ -1,0 +1,8 @@
+name = "tnkbdd"
+class = "input"
+role = "input"
+arch = ["aarch64"]
+interface = "none"
+match = []
+grants = ["console", "input-driver", "service-connector"]
+firmware = []

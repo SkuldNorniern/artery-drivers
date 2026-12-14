@@ -98,6 +98,18 @@ grants = ["console", "dt-region-1", "dt-region-2", "dt-region-3", "dt-region-4",
 firmware = []
 
 [[driver]]
+name = "tnkbdd"
+path = "input/tnkbdd"
+version = "0.0.1"
+class = "input"
+role = "input"
+arch = ["aarch64"]
+interface = "none"
+match = []
+grants = ["console", "input-driver", "service-connector"]
+firmware = []
+
+[[driver]]
 name = "virtioinputd"
 path = "input/virtioinputd"
 version = "0.0.1"
