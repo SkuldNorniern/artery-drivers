@@ -13,7 +13,7 @@ pub const REPLY_BYTES: usize = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Op {
-    /// Reports whether pinctrld holds proven facts for the pin's field of the value's kind.
+    /// Reports whether pinctrld holds known facts for the pin's field of the value's kind.
     Query = 1,
     /// Selects the mux mode of the pin. The value is the mode, zero to fifteen.
     Mode = 2,
@@ -85,9 +85,9 @@ pub fn decode(bytes: &[u8]) -> Option<Request<'_>> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Status {
-    /// The field is in the requested state, or a query found its facts proven.
+    /// The field is in the requested state, or a query found its facts known.
     Ok = 0,
-    /// The pin's register facts for the field are not proven, so pinctrld does not touch it.
+    /// The pin's register facts for the field are not known, so pinctrld does not touch it.
     NotProven = 1,
     /// The name names no pin in pinctrld's table.
     UnknownPin = 2,

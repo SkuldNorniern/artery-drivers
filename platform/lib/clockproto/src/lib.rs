@@ -29,7 +29,7 @@ impl Bank {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Op {
-    /// Reports whether clockd holds proven facts for the gate.
+    /// Reports whether clockd holds known facts for the gate.
     Query = 1,
     /// Asks clockd to ungate the clock.
     Enable = 2,
@@ -77,9 +77,9 @@ impl Request {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Status {
-    /// The gate is in the requested state, or a query found its facts proven.
+    /// The gate is in the requested state, or a query found its facts known.
     Ok = 0,
-    /// The gate's register facts are not proven, so clockd does not touch it.
+    /// The gate's register facts are not known, so clockd does not touch it.
     NotProven = 1,
     /// The bank and index name no gate in clockd's table.
     UnknownGate = 2,

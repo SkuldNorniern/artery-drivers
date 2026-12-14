@@ -32,7 +32,7 @@ pub trait Window {
 }
 
 /// Decides one request from one endpoint. `granted` lists the register blocks the window covers.
-/// No field is touched unless its facts are proven, its block is granted and the client's grant
+/// No field is touched unless its facts are known, its block is granted and the client's grant
 /// covers the pin.
 pub fn answer(
     pins: &[Pin],
