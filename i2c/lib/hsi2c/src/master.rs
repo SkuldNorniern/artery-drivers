@@ -120,7 +120,8 @@ impl<R: Registers, C: FnMut() -> u64> Master<R, C> {
         Ok(())
     }
 
-    /// Enables both FIFOs with trigger levels set to the message length, capped at the trigger criterion.
+    /// Enables both FIFOs with trigger levels set to the message length, capped at the trigger
+    /// criterion.
     fn select(&mut self, address: u8, channel: u32, len: usize) -> Result<(), Error> {
         let trigger = len.min(FIFO_TRIGGER_MAX) as u32;
         let fifo = reg::RXFIFO_EN
@@ -464,8 +465,8 @@ mod tests {
         );
     }
 
-    // The 9810 latches a finished transfer only into an enabled INT_STATUS bit, so it must be enabled.
-    // A bus that forbids repeated starts must end every message with a stop.
+    // The 9810 latches a finished transfer only into an enabled INT_STATUS bit, so it must be
+    // enabled. A bus that forbids repeated starts must end every message with a stop.
     #[test]
     fn a_bus_that_stops_after_every_message_never_leaves_the_bus_open() {
         let mut device = Device::default();
