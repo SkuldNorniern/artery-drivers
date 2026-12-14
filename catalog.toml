@@ -344,6 +344,19 @@ grants = ["console", "usb-interface", "service-control", "service-connector"]
 firmware = ["ar9271-htc@1.4.0"]
 
 [[driver]]
+name = "gen4md"
+path = "wifi/gen4md"
+version = "0.0.1"
+class = "wifi"
+role = "wifi"
+arch = ["aarch64"]
+interface = "wifiport"
+interface_version = 1
+match = ["dt:mediatek,wifi@18000000"]
+grants = ["console", "dt-region-1", "dt-irq-1", "service-control", "service-connector"]
+firmware = []
+
+[[driver]]
 name = "iwxd"
 path = "wifi/iwxd"
 version = "0.0.1"
